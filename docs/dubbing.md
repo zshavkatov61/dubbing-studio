@@ -38,6 +38,11 @@ environments in `~/stt_bench` (the research setup; package lists in `gpu/envs/*.
 `3dspeaker dub fw hf4 hf5 nemotron omnivoice qwenasr tools`), plus `~/stt_bench/bin/ffmpeg`, the CAM++ model
 (`diar/models/campp.onnx`), the 3D-Speaker repo (`diar/repos/3D-Speaker`) and the HF cache (`models/hf`).
 
+The worker installs the backend into `backend/.venv` on Python 3.13 (the image's version; `UV_PYTHON`). One
+dependency (django-stdimage, from git) needs `msgfmt` to build. Without sudo, unpack gettext into user space once:
+`cd /tmp && apt-get download gettext && dpkg -x gettext_*.deb ~/stt_bench/syslibs/root` — the worker script uses it
+only for that install step.
+
 1. Clone this repo on the GPU host and create `.env` with **`./scripts/init_env.sh`** (generates every secret; a
    hand-copied `.env.example` keeps `CHANGE_ME` and prod refuses to start). Then in `.env`: `ENVIRONMENT=prod`
    (the registry image has no dev packages), `DJANGO_BEHIND_TLS=False` when the studio is reached over plain HTTP
@@ -52,8 +57,9 @@ environments in `~/stt_bench` (the research setup; package lists in `gpu/envs/*.
 3. LLM key: the translation scripts read `~/stt_bench/.secrets/llm_url` and `llm_key` (chmod 600) — never put the
    key in `.env`, code or logs. The shared GLM rules (≤ 8 parallel requests, backoff, 300 s timeout, one run per key)
    are enforced in `gpu/scripts/glm_client.py`.
-4. Start the worker: `make gpu-worker` (in tmux, or as a `systemd --user` service with `Restart=always`). On start it
-   marks jobs that a previous worker left running as failed, so they can be resumed.
+4. Start the worker: `tmux new -d -s gpuworker 'make gpu-worker 2>&1 | tee -a gpu_worker.log'` (or a `systemd --user`
+   service with `Restart=always`). Without it jobs stay `queued`. On start it marks jobs that a previous worker left
+   running as failed, so they can be resumed.
 5. Open `http://<host>:${APP_PORT}/` → log in (admin login) → the studio. Through the bastion forward both the app
    and MinIO (uploads and video go straight to the bucket):
    `ssh -N -L 8050:127.0.0.1:8050 -L 9000:127.0.0.1:9000 dubbing` → `http://localhost:8050`

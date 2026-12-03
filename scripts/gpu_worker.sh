@@ -21,11 +21,24 @@ export DUBBING_SCRIPTS_DIR="$PWD/gpu/scripts"
 UV="$(command -v uv || true)"
 [ -n "$UV" ] || UV="${DUBBING_BENCH_DIR:-$HOME/stt_bench}/bin/uv"
 [ -x "$UV" ] || { echo "uv not found (PATH or \$DUBBING_BENCH_DIR/bin/uv)"; exit 1; }
+# The backend's Python (as in the Docker image): requires-python is ">=3.13", so without a pin uv picks the newest
+# CPython, for which some wheels (psycopg-binary) do not exist yet.
+export UV_PYTHON="${UV_PYTHON:-3.13}"
 cd backend
+# Install the backend into backend/.venv (no dev tools). django-stdimage is built from git and needs `msgfmt`
+# (gettext); the GPU host has no sudo, so a user-space copy can sit in $DUBBING_BENCH_DIR/syslibs/root
+# (apt-get download gettext && dpkg -x gettext_*.deb $DUBBING_BENCH_DIR/syslibs/root, docs/dubbing.md).
+# Only this install step sees it: the pipeline steps keep the system libraries.
+SYS="${DUBBING_BENCH_DIR:-$HOME/stt_bench}/syslibs/root"
+if ! command -v msgfmt >/dev/null && [ -x "$SYS/usr/bin/msgfmt" ]; then
+  PATH="$SYS/usr/bin:$PATH" LD_LIBRARY_PATH="$SYS/usr/lib/x86_64-linux-gnu" "$UV" sync --frozen --no-dev
+else
+  "$UV" sync --frozen --no-dev
+fi
 if [ "${1:-}" = "cleanup" ]; then
   if [ "${2:-}" = "delete" ]; then
-    exec "$UV" run python manage.py dubbing_cleanup --delete
+    exec "$UV" run --no-sync python manage.py dubbing_cleanup --delete
   fi
-  exec "$UV" run python manage.py dubbing_cleanup
+  exec "$UV" run --no-sync python manage.py dubbing_cleanup
 fi
-exec "$UV" run celery -A config worker -Q "${DUBBING_GPU_QUEUE:-gpu}" -c 1 -n "gpu@%h" --loglevel=INFO
+exec "$UV" run --no-sync celery -A config worker -Q "${DUBBING_GPU_QUEUE:-gpu}" -c 1 -n "gpu@%h" --loglevel=INFO

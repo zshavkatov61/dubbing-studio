@@ -43,3 +43,6 @@ firebase_credentials/
 
 # Patch/tool backup artifacts
 *.orig
+
+# GPU worker log on the server (README: make gpu-worker)
+gpu_worker.log

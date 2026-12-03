@@ -24,6 +24,15 @@ ssh -N -L 8050:127.0.0.1:8050 -L 9000:127.0.0.1:9000 dubbing
 ```
 
 Then open http://localhost:8050 (login `admin`, password = `DJANGO_SUPERUSER_PASSWORD` in the server's `.env`).
+
+Jobs are processed by the **GPU worker**, which runs on the server outside Docker. Without it a job stays `queued`.
+Start it once, and again after every reboot:
+
+```bash
+cd /webapps/dubbing-studio && tmux new -d -s gpuworker 'make gpu-worker 2>&1 | tee -a gpu_worker.log'
+```
+
+Check it with `tail -f gpu_worker.log` or `tmux attach -t gpuworker` (detach: `Ctrl-b d`).
 Server setup: [docs/dubbing.md](docs/dubbing.md).
 
 ## Tech Stack
