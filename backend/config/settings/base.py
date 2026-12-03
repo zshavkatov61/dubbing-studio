@@ -73,19 +73,25 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # the edge proxy's value (the line is intentionally left commented in nginx/nginx.conf).
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
-SECURE_SSL_REDIRECT = IS_SECURE_ENV
+# DJANGO_BEHIND_TLS=False: stage/prod reached over plain HTTP on a private network or through an SSH tunnel (the
+# dubbing GPU server sits behind a bastion, no edge proxy / certificate). Turns off the HTTPS redirect, secure-only
+# cookies and HSTS; everything else stays prod. Never set it on a host that is reachable from the internet.
+BEHIND_TLS = config("DJANGO_BEHIND_TLS", default=True, cast=bool)
+HTTPS_ONLY = IS_SECURE_ENV and BEHIND_TLS
+
+SECURE_SSL_REDIRECT = HTTPS_ONLY
 SECURE_REDIRECT_EXEMPT = [r"^healthcheck/"]
 
-SESSION_COOKIE_SECURE = IS_SECURE_ENV
-CSRF_COOKIE_SECURE = IS_SECURE_ENV
+SESSION_COOKIE_SECURE = HTTPS_ONLY
+CSRF_COOKIE_SECURE = HTTPS_ONLY
 
 SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
 
 # HSTS is only meaningful once TLS terminates correctly at the reverse proxy.
-SECURE_HSTS_SECONDS = 31536000 if IS_SECURE_ENV else 0
-SECURE_HSTS_INCLUDE_SUBDOMAINS = IS_SECURE_ENV
-SECURE_HSTS_PRELOAD = IS_SECURE_ENV
+SECURE_HSTS_SECONDS = 31536000 if HTTPS_ONLY else 0
+SECURE_HSTS_INCLUDE_SUBDOMAINS = HTTPS_ONLY
+SECURE_HSTS_PRELOAD = HTTPS_ONLY
 
 # Cap request body size (Django default is 2.5 MB); large media goes to S3 directly.
 DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024  # 10 MB

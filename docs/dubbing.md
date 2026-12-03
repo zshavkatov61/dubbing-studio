@@ -38,9 +38,14 @@ environments in `~/stt_bench` (the research setup; package lists in `gpu/envs/*.
 `3dspeaker dub fw hf4 hf5 nemotron omnivoice qwenasr tools`), plus `~/stt_bench/bin/ffmpeg`, the CAM++ model
 (`diar/models/campp.onnx`), the 3D-Speaker repo (`diar/repos/3D-Speaker`) and the HF cache (`models/hf`).
 
-1. Clone this repo on the GPU host, `make init` (or `make prod deploy` with a registry image), then
-   `make createsuperuser`. Postgres and Redis are published on `127.0.0.1:${HOST_DB_PORT}` /
-   `127.0.0.1:${HOST_REDIS_PORT}` for the worker (localhost only).
+1. Clone this repo on the GPU host and create `.env` with **`./scripts/init_env.sh`** (generates every secret; a
+   hand-copied `.env.example` keeps `CHANGE_ME` and prod refuses to start). Then in `.env`: `ENVIRONMENT=prod`
+   (the registry image has no dev packages), `DJANGO_BEHIND_TLS=False` when the studio is reached over plain HTTP
+   (SSH tunnel / private network, no TLS proxy in front). Then `make minio` (shared MinIO + bucket) and
+   `make prod deploy`; the entrypoint migrates and creates the admin from `DJANGO_SUPERUSER_*`.
+   Postgres and Redis are published on `127.0.0.1:${HOST_DB_PORT}` / `127.0.0.1:${HOST_REDIS_PORT}` for the
+   worker (localhost only). Postgres keeps the password it was first started with: if the stack was ever started
+   with a placeholder password, drop the (still empty) volumes once: `docker compose -f docker-compose.prod.yml down -v`.
 2. In `.env`: `DUBBING_BENCH_DIR` (default `~/stt_bench`), and `DJANGO_MINIO_CUSTOM_URL` = the address the
    **browser** uses for the bucket — uploads go straight from the browser to MinIO (presigned PUT), and videos play
    from it. MinIO's default CORS allows any origin; with S3 or a locked-down MinIO allow `PUT` from the studio origin.
@@ -49,7 +54,10 @@ environments in `~/stt_bench` (the research setup; package lists in `gpu/envs/*.
    are enforced in `gpu/scripts/glm_client.py`.
 4. Start the worker: `make gpu-worker` (in tmux, or as a `systemd --user` service with `Restart=always`). On start it
    marks jobs that a previous worker left running as failed, so they can be resumed.
-5. Open `http://<host>:${APP_PORT}/` → log in (admin login) → the studio.
+5. Open `http://<host>:${APP_PORT}/` → log in (admin login) → the studio. Through the bastion forward both the app
+   and MinIO (uploads and video go straight to the bucket):
+   `ssh -N -L 8050:127.0.0.1:8050 -L 9000:127.0.0.1:9000 dubbing` → `http://localhost:8050`
+   (`DJANGO_MINIO_CUSTOM_URL=http://localhost:9000`).
 
 Disk: a 50-minute episode takes ~3 GB on the host (stems, voiced lines, mixes) and ~0.5 GB per language in the bucket.
 Deleting a job in the studio removes its bucket files; `make gpu-cleanup` lists the host work folders of deleted jobs

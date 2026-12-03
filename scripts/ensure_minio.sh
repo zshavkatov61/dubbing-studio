@@ -30,7 +30,9 @@ CONTAINER_NAME="${MINIO_CONTAINER_NAME:-minio}"
 # SILO is the renamed continuation of the pgsty/minio fork — same S3 API, same MINIO_*
 # env vars, same `server /data` arguments, so it is a drop-in swap for the old image.
 IMAGE="${MINIO_IMAGE:-pgsty/silo:RELEASE.2026-08-06T00-00-00Z}"
-MC_IMAGE="${MINIO_MC_IMAGE:-minio/mc:latest}"
+# The MinIO client: the server image ships `mc` (and sh), so the same pinned image does the provisioning.
+# (minio/mc is no longer published on Docker Hub: `pull access denied`.)
+MC_IMAGE="${MINIO_MC_IMAGE:-$IMAGE}"
 VOLUME_NAME="${MINIO_VOLUME_NAME:-minio-data}"
 
 MINIO_ROOT_USER="${MINIO_ROOT_USER:-minioadmin}"
@@ -93,7 +95,7 @@ fi
 #
 # Policy JSON is rendered HERE on the host (the `bucket_name` placeholder is replaced
 # with the real bucket name using pure bash, no external tools) and passed to the
-# container as env vars — the official minio/mc image ships no sed/awk to substitute it.
+# container as env vars — the minimal MinIO client images ship no sed/awk to substitute it.
 echo "Provisioning bucket '$BUCKET' and app user '$APP_USER' on the shared MinIO..."
 
 render_policy() { # print the policy file with `bucket_name` replaced; nothing if absent

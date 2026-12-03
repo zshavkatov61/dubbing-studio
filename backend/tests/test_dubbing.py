@@ -207,3 +207,31 @@ def test_default_worker_restart_leaves_jobs_alone(user):
         signals.mark_interrupted_jobs()
     job.refresh_from_db()
     assert job.state == Job.State.RUNNING
+
+
+def test_behind_tls_switch():
+    """DJANGO_BEHIND_TLS=False keeps prod but drops the HTTPS-only flags (internal access over plain HTTP)."""
+    import subprocess
+    import sys
+
+    code = (
+        "import django,os;os.environ['DJANGO_SETTINGS_MODULE']='config.settings';"
+        "from django.conf import settings as s;"
+        "print(s.SECURE_SSL_REDIRECT, s.SESSION_COOKIE_SECURE, s.SECURE_HSTS_SECONDS, s.DEBUG)"
+    )
+    env = {
+        **os.environ,
+        "ENVIRONMENT": "prod",
+        "DJANGO_SECRET_KEY": "x" * 64,
+        "DJANGO_SETTINGS_MODULE": "config.settings",
+    }
+    on = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True)
+    off = subprocess.run(
+        [sys.executable, "-c", code],
+        env={**env, "DJANGO_BEHIND_TLS": "False"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert on.stdout.split() == ["True", "True", "31536000", "False"]
+    assert off.stdout.split() == ["False", "False", "0", "False"]

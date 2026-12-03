@@ -17,11 +17,15 @@ export POSTGRES_HOST=127.0.0.1 POSTGRES_PORT="${HOST_DB_PORT:-15432}"
 export REDIS_HOST=127.0.0.1 REDIS_PORT="${HOST_REDIS_PORT:-16379}"
 export DJANGO_MINIO_ENDPOINT="http://127.0.0.1:${MINIO_PORT:-9000}"
 export DUBBING_SCRIPTS_DIR="$PWD/gpu/scripts"
+# uv: from PATH, else the copy that ships with the model environments (the GPU server has no system-wide uv).
+UV="$(command -v uv || true)"
+[ -n "$UV" ] || UV="${DUBBING_BENCH_DIR:-$HOME/stt_bench}/bin/uv"
+[ -x "$UV" ] || { echo "uv not found (PATH or \$DUBBING_BENCH_DIR/bin/uv)"; exit 1; }
 cd backend
 if [ "${1:-}" = "cleanup" ]; then
   if [ "${2:-}" = "delete" ]; then
-    exec uv run python manage.py dubbing_cleanup --delete
+    exec "$UV" run python manage.py dubbing_cleanup --delete
   fi
-  exec uv run python manage.py dubbing_cleanup
+  exec "$UV" run python manage.py dubbing_cleanup
 fi
-exec uv run celery -A config worker -Q "${DUBBING_GPU_QUEUE:-gpu}" -c 1 -n "gpu@%h" --loglevel=INFO
+exec "$UV" run celery -A config worker -Q "${DUBBING_GPU_QUEUE:-gpu}" -c 1 -n "gpu@%h" --loglevel=INFO

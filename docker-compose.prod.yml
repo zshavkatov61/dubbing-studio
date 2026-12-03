@@ -2,7 +2,7 @@ name: ${PROJECT_NAME:-dubbing-studio}
 
 # Production deploy compose. The backend image is PULLED from the registry — nothing is
 # built on the server. Pin the exact image/tag via BACKEND_IMAGE in .env, e.g.
-#   BACKEND_IMAGE=ghcr.io/your-org/dubbing-studio:sha-<full-sha>
+#   BACKEND_IMAGE=ghcr.io/zshavkatov61/dubbing-studio:sha-<full-sha>
 # (a moving :latest works too, but pin a sha-/digest for reproducible deploys).
 #
 # Files the server needs: this file + ./.env + ./nginx/nginx.conf
@@ -18,7 +18,7 @@ x-logging: &default-logging
 
 
 x-backend-defaults: &backend-defaults
-  image: ${BACKEND_IMAGE:-ghcr.io/your-org/dubbing-studio:latest}
+  image: ${BACKEND_IMAGE:-ghcr.io/zshavkatov61/dubbing-studio:latest}
   pull_policy: always
   env_file:
     - ./.env

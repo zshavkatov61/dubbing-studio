@@ -14,6 +14,18 @@ GPU host that uses the model environments in `~/stt_bench` — see **[docs/dubbi
 - **Something broke?** [Troubleshooting](#troubleshooting).
 - **Going to a server?** [docs/deploy.md](docs/deploy.md).
 
+## Opening the studio on the GPU server
+
+The server is reachable only through the bastion (`dubbing` in `~/.ssh/config`). Forward both the app and MinIO —
+uploads and the dubbed videos go straight to the bucket:
+
+```bash
+ssh -N -L 8050:127.0.0.1:8050 -L 9000:127.0.0.1:9000 dubbing
+```
+
+Then open http://localhost:8050 (login `admin`, password = `DJANGO_SUPERUSER_PASSWORD` in the server's `.env`).
+Server setup: [docs/dubbing.md](docs/dubbing.md).
+
 ## Tech Stack
 
 - **Python 3.13** / **Django 5.2** / **Django REST Framework**
