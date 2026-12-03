@@ -1,0 +1,202 @@
+{% load i18n %}<!doctype html>
+{% get_current_language as LANG %}
+<html lang="{{ LANG }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% translate "Dubbing Studio" %}</title>
+<style>
+:root{--bg:#f6f6f8;--card:#fff;--fg:#1d1d1f;--muted:#6e6e73;--line:#e3e3e8;--accent:#0a66c2;--ok:#1f8a4c;--bad:#c0392b;--warn:#b26a00;--run:#0a66c2}
+@media(prefers-color-scheme:dark){:root{--bg:#121216;--card:#1b1b21;--fg:#ececf1;--muted:#9a9aa3;--line:#2c2c35;--accent:#5ea2ff;--ok:#4cc38a;--bad:#ff6b5e;--warn:#ffb547;--run:#5ea2ff}}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--fg)}
+header{display:flex;justify-content:space-between;align-items:baseline;gap:16px;flex-wrap:wrap;padding:18px 24px 6px;max-width:1200px;margin:auto}
+h1{font-size:22px;margin:0} .muted{color:var(--muted);font-size:13px} header a{color:var(--accent);text-decoration:none}
+main{display:grid;grid-template-columns:380px 1fr;gap:18px;max-width:1200px;margin:auto;padding:12px 24px 40px}
+@media(max-width:900px){main{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+h2{font-size:16px;margin:0 0 12px}
+label{display:block;font-size:13px;color:var(--muted);margin:12px 0 4px}
+input[type=url],select{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);font:inherit}
+input[type=file]{width:100%;font-size:13px}
+.tabs{display:flex;gap:6px;margin-bottom:4px}.tabs button{flex:1}
+button{font:inherit;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg);cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;width:100%;margin-top:16px;padding:10px}
+button.on{border-color:var(--accent);color:var(--accent);font-weight:600}
+button:disabled{opacity:.5;cursor:default}
+.langs{display:grid;grid-template-columns:1fr 1fr;gap:4px 10px}.langs label{margin:0;color:var(--fg);font-size:14px;display:flex;gap:6px;align-items:center}
+.note{font-size:12.5px;color:var(--muted);margin-top:8px}
+.err{color:var(--bad);font-size:13px;margin-top:8px;white-space:pre-wrap}
+.job{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;cursor:pointer}
+.job.sel{border-color:var(--accent)}
+.job .t{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.badge{display:inline-block;font-size:12px;padding:1px 8px;border-radius:20px;border:1px solid currentColor}
+.s-done{color:var(--ok)}.s-failed{color:var(--bad)}.s-running{color:var(--run)}.s-queued,.s-pending{color:var(--muted)}.s-cancelled{color:var(--warn)}
+.steps{list-style:none;padding:0;margin:8px 0}
+.steps li{display:grid;grid-template-columns:22px 1fr auto;gap:8px;padding:7px 0;border-bottom:1px solid var(--line);align-items:start}
+.ico{font-weight:700;text-align:center}
+.bar{height:6px;background:var(--line);border-radius:4px;overflow:hidden;margin-top:5px}.bar i{display:block;height:100%;background:var(--run)}
+pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;font-size:12px;overflow:auto;max-height:180px;white-space:pre-wrap;margin:6px 0 0}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.outs a{display:inline-block;margin:4px 10px 4px 0;color:var(--accent);text-decoration:none}
+video{width:100%;border-radius:10px;background:#000;margin-top:8px}
+.empty{color:var(--muted);padding:30px 0;text-align:center}
+</style>
+</head>
+<body>
+<header>
+  <h1>{% translate "Dubbing Studio" %}</h1>
+  <span class="muted">{{ request.user.get_username }} · <a href="{% url 'admin:index' %}">{% translate "Admin" %}</a></span>
+</header>
+<main>
+  <section>
+    <div class="card">
+      <h2>{% translate "New job" %}</h2>
+      <div class="tabs"><button id="tUrl" class="on" type="button">{% translate "Link" %}</button><button id="tFile" type="button">{% translate "File" %}</button></div>
+      <div id="pUrl"><label for="url">{% translate "Video link (YouTube and others)" %}</label><input id="url" type="url" placeholder="https://youtu.be/…"></div>
+      <div id="pFile" hidden><label for="file" id="fileLabel"></label><input id="file" type="file" accept="video/*,audio/*"></div>
+      <label for="src">{% translate "Original language" %}</label><select id="src"></select>
+      <div class="note" id="srcNote"></div>
+      <label>{% translate "Translate into" %}</label><div class="langs" id="tg"></div>
+      <button class="primary" id="go">{% translate "Start the full cycle" %}</button>
+      <div class="err" id="formErr"></div>
+      <div class="note">{% translate "Steps: fetch → voice apart from the background → speech recognition → who speaks when → lines and emotions → who is who → translation → voicing with the characters' voices → video with the dub. Jobs run one at a time; a failed or stopped job resumes where it stopped." %}</div>
+    </div>
+    <div class="card" style="margin-top:18px"><h2>{% translate "Jobs" %}</h2><div id="jobs"><div class="empty">{% translate "none yet" %}</div></div></div>
+  </section>
+  <section class="card" id="detail"><div class="empty">{% translate "Pick a job on the left or start a new one" %}</div></section>
+</main>
+{{ studio_config|json_script:"cfg" }}
+<script>
+const CFG = JSON.parse(document.getElementById("cfg").textContent);
+const CSRF = "{{ csrf_token }}";
+const API = "/api/v1/dubbing/";
+const T = {
+  queued: "{% translate 'queued' %}", running: "{% translate 'running' %}", done: "{% translate 'done' %}",
+  failed: "{% translate 'failed' %}", cancelled: "{% translate 'stopped' %}", pending: "{% translate 'waiting' %}",
+  step: "{% translate 'step' %}", of: "{% translate 'of' %}", lines: "{% translate 'lines' %}", none: "{% translate 'none yet' %}",
+  stop: "{% translate 'Stop' %}", resume: "{% translate 'Resume where it stopped' %}", del: "{% translate 'Delete' %}",
+  delAsk: "{% translate 'Delete the job and its files?' %}", deleted: "{% translate 'Deleted' %}",
+  created: "{% translate 'created' %}", work: "{% translate 'work' %}", start: "{% translate 'Start the full cycle' %}",
+  uploading: "{% translate 'Uploading' %}", creating: "{% translate 'Creating…' %}", queue: "{% translate 'waiting in the queue…' %}",
+  asr: "{% translate 'Speech recognition' %}", fileLabel: "{% translate 'Video or audio, up to' %}", gb: "{% translate 'GB' %}",
+  page: "{% translate 'translation table' %}", h: "{% translate 'h' %}", min: "{% translate 'min' %}", s: "{% translate 's' %}",
+};
+const ICON = {done:"✓", failed:"✕", running:"●", pending:"○", cancelled:"■"};
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let sel = null, mode = "url";
+
+function fmtDur(sec){ if(sec == null) return ""; sec = Math.max(0, Math.round(sec)); const m = Math.floor(sec/60), h = Math.floor(m/60);
+  return h ? `${h} ${T.h} ${m%60} ${T.min}` : m ? `${m} ${T.min} ${sec%60} ${T.s}` : `${sec} ${T.s}`; }
+const ts = d => d ? new Date(d).getTime()/1000 : null;
+async function api(path, opt = {}){
+  opt.headers = {...(opt.headers || {}), "X-CSRFToken": CSRF};
+  if(opt.json){ opt.body = JSON.stringify(opt.json); opt.headers["Content-Type"] = "application/json"; delete opt.json; }
+  const r = await fetch(API + path, {credentials: "same-origin", ...opt});
+  if(r.status === 204) return {};
+  const j = await r.json().catch(() => ({}));
+  if(!r.ok){ throw new Error(typeof j === "object" ? Object.values(j).flat().join(" ") || r.statusText : r.statusText); }
+  return j;
+}
+
+$("#fileLabel").textContent = `${T.fileLabel} ${CFG.max_upload_gb} ${T.gb}`;
+$("#src").innerHTML = CFG.src.map(l => `<option value="${l.code}">${esc(l.name)}</option>`).join("");
+function drawTargets(){
+  const src = $("#src").value, s = CFG.src.find(l => l.code === src);
+  $("#srcNote").textContent = `${T.asr}: ${s.asr}`;
+  const was = new Set([...document.querySelectorAll("#tg input:checked")].map(i => i.value));
+  if(!was.size) was.add(src === "ru" ? "en" : "ru");
+  $("#tg").innerHTML = CFG.targets.filter(l => l.code !== src)
+    .map(l => `<label><input type="checkbox" value="${l.code}" ${was.has(l.code) ? "checked" : ""}> ${esc(l.name)}</label>`).join("");
+}
+$("#src").onchange = drawTargets; drawTargets();
+$("#tUrl").onclick = () => { mode = "url"; $("#tUrl").classList.add("on"); $("#tFile").classList.remove("on"); $("#pUrl").hidden = false; $("#pFile").hidden = true; };
+$("#tFile").onclick = () => { mode = "file"; $("#tFile").classList.add("on"); $("#tUrl").classList.remove("on"); $("#pUrl").hidden = true; $("#pFile").hidden = false; };
+
+function putFile(up, file){
+  return new Promise((ok, fail) => {
+    const x = new XMLHttpRequest();
+    x.open(up.method, up.url);
+    Object.entries(up.headers).forEach(([k, v]) => x.setRequestHeader(k, v));
+    x.upload.onprogress = e => { if(e.lengthComputable) $("#go").textContent = `${T.uploading} ${Math.round(100*e.loaded/e.total)}%`; };
+    x.onload = () => x.status < 300 ? ok() : fail(new Error(`upload: HTTP ${x.status}`));
+    x.onerror = () => fail(new Error("upload failed (storage not reachable?)"));
+    x.send(file);
+  });
+}
+$("#go").onclick = async () => {
+  $("#formErr").textContent = "";
+  const body = {src_lang: $("#src").value, target_langs: [...document.querySelectorAll("#tg input:checked")].map(i => i.value)};
+  $("#go").disabled = true;
+  try {
+    if(mode === "url"){ body.source_url = $("#url").value.trim(); $("#go").textContent = T.creating; }
+    else {
+      const f = $("#file").files[0];
+      if(!f) throw new Error("—");
+      const up = await api("uploads/", {method: "POST", json: {filename: f.name, size: f.size, content_type: f.type}});
+      await putFile(up, f);
+      body.upload_key = up.upload_key; $("#go").textContent = T.creating;
+    }
+    const j = await api("jobs/", {method: "POST", json: body});
+    sel = j.uid; $("#url").value = ""; $("#file").value = "";
+    await refresh();
+  } catch(e){ $("#formErr").textContent = e.message; }
+  finally { $("#go").disabled = false; $("#go").textContent = T.start; }
+};
+
+async function refresh(){
+  try {
+    const page = await api("jobs/?limit=50");
+    const jobs = page.results || page;
+    $("#jobs").innerHTML = jobs.length ? jobs.map(j => `
+      <div class="job ${j.uid === sel ? "sel" : ""}" data-id="${j.uid}">
+        <div class="t">${esc(j.title || j.source_url || j.uid)}</div>
+        <div class="muted">${j.src_lang} → ${j.target_langs.join(", ")} · <span class="badge s-${j.state}">${T[j.state] || j.state}</span>
+        ${j.state === "running" && j.current_step ? " · " + esc(j.current_step) : ""} · ${T.step} ${j.steps_done}/${j.steps_total}</div>
+      </div>`).join("") : `<div class="empty">${T.none}</div>`;
+    document.querySelectorAll(".job").forEach(el => el.onclick = () => { sel = el.dataset.id; refresh(); });
+    if(sel) await drawDetail(sel);
+  } catch(e){ console.log(e); }
+}
+
+async function drawDetail(id){
+  const D = $("#detail");
+  let j; try { j = await api(`jobs/${id}/`); } catch(e){ D.dataset.id = ""; D.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  if(D.dataset.id !== id){ D.dataset.id = id; D.dataset.vk = "";
+    D.innerHTML = `<div id="dHead"></div><div class="actions" id="dAct"></div><div id="dVids"></div><div class="outs" id="dOuts"></div><ul class="steps" id="dSteps"></ul>`; }
+  const now = Date.now()/1000;
+  const work = j.started_at ? (ts(j.finished_at) || now) - ts(j.started_at) : null;
+  $("#dHead").innerHTML = `<h2>${esc(j.title || j.source_url || j.uid)}</h2>
+    <div class="muted">${j.src_lang} → ${j.target_langs.join(", ")} · <span class="badge s-${j.state}">${T[j.state] || j.state}</span>
+    · ${T.created} ${new Date(j.created_at).toLocaleString()}${work ? " · " + T.work + " " + fmtDur(work) : ""}</div>
+    ${j.error ? `<div class="err">${esc(j.error)}</div>` : ""}`;
+  const active = ["queued", "running"].includes(j.state);
+  $("#dAct").innerHTML = (active ? `<button id="bStop">${T.stop}</button>` : "")
+    + (["failed", "cancelled"].includes(j.state) ? `<button id="bResume">${T.resume}</button>` : "")
+    + (!active ? `<button id="bDel">${T.del}</button>` : "");
+  const vids = j.outputs.filter(o => o.kind === "video");
+  const vk = vids.map(v => v.url).join("|");
+  if(D.dataset.vk !== vk){ D.dataset.vk = vk;  // re-render players only when the files change (keeps playback)
+    $("#dVids").innerHTML = vids.map(v => `<div class="muted" style="margin-top:10px">${esc(v.name)}</div><video controls preload="metadata" src="${esc(v.url)}"></video>`).join(""); }
+  $("#dOuts").innerHTML = j.outputs.map(o => o.kind === "page"
+    ? `<a href="${esc(o.url)}" target="_blank" rel="noopener">${T.page} (${o.lang}) ↗</a>`
+    : `<a href="${esc(o.url)}" download>${esc(o.name)}</a>`).join("");
+  $("#dSteps").innerHTML = j.steps.map(s => {
+    const took = s.started_at ? fmtDur((ts(s.finished_at) || now) - ts(s.started_at)) : "";
+    const p = s.state === "running" && s.progress_total ? `<div class="bar"><i style="width:${Math.round(100*s.progress_done/Math.max(1, s.progress_total))}%"></i></div><div class="muted">${s.progress_done} ${T.of} ${s.progress_total} ${T.lines}</div>` : "";
+    const lg = s.state === "running" && s.log_tail ? `<pre>${esc(s.log_tail)}</pre>` : "";
+    const er = s.error ? `<pre class="s-failed">${esc(s.error)}</pre>` : "";
+    return `<li><span class="ico s-${s.state}">${ICON[s.state] || "○"}</span><div>${esc(s.title)}${p}${lg}${er}</div><span class="muted">${took}</span></li>`;
+  }).join("") || `<li><span></span><div class="muted">${T.queue}</div><span></span></li>`;
+  const b = (q, f) => { const el = $(q); if(el) el.onclick = f; };
+  b("#bStop", async () => { await api(`jobs/${id}/cancel/`, {method: "POST"}); refresh(); });
+  b("#bResume", async () => { await api(`jobs/${id}/resume/`, {method: "POST"}); refresh(); });
+  b("#bDel", async () => { if(confirm(T.delAsk)){ await api(`jobs/${id}/`, {method: "DELETE"}); sel = null; D.dataset.id = ""; D.innerHTML = `<div class="empty">${T.deleted}</div>`; refresh(); } });
+}
+
+refresh();
+setInterval(refresh, 4000);
+</script>
+</body>
+</html>

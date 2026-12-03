@@ -1,0 +1,414 @@
+"""Dubbing translation with GLM, several lines per request ("scene mode"): the lines go in time order in groups of
+--batch; each keeps its own scene context, speaker, emotion and syllable range, and the model returns all translations
+in one JSON. Lines outside their range are sent back together in one follow-up request with their counts (at most 2
+follow-ups per group; the closest version of each line is kept). One reasoning pass covers the whole group, so far fewer
+requests and tokens than one request per line (dub_translate.py), with the same prompt rules.
+Server rules are enforced by glm_client (<= 8 parallel, > 100 requests need --approved, backoff, 300 s timeout, lock).
+With --episode-script (speaker_words json of the whole episode) every request carries the full episode script as a
+shared prefix (lines to translate are marked [Lxx] in it) instead of per-line context, so a batch can be any size; the
+limit is output time (reasoning ~1k tokens per line at ~50 tok/s under the 300 s timeout). --batch 0 = all lines of a
+language in one request. A request that runs out of tokens before answering is split in two and retried.
+--batch auto: dynamic batches, as many lines as the model can answer within one request. The binding limit is not the
+context (250k tokens; the 51-min script is ~18k) but output time: the server rule caps a request at 300 s and GLM writes
+~40 tok/s per request, so max_tokens = tok/s x (300 s - margin). Lines are packed in time order while their predicted
+reasoning+answer tokens (per line: a + b x target syllables, scaled by what earlier requests actually used) stay within
+--fill of that; the first request runs alone to calibrate, the rest go up to --workers in parallel.
+--count: how the model handles length - exact (count syllables, slowest), quick (count once), free (do not count at all,
+write to ~N words; our code counts and sends misses back with exact counts), none (no numbers in the first request at
+all, only the duration: "about as long as the Uzbek"; exact counts only for the lines that miss) - GLM counts syllables
+whenever it sees a syllable number (even when told not to), and that counting is most of the reasoning tokens.
+Usage: dub_translate_scene.py <set dir> [--batch 8|0|auto] [--langs ru,en] [--workers 4] [--tag glm_scene] [--url local]
+       [--episode-script speaker_words_ovoz.json] [--count exact|quick|free]
+Writes translate_<tag>_log.json + translations_<tag>.json in dub_translate.py's format."""
+import argparse
+import json
+import re
+import threading
+import time
+from pathlib import Path
+
+from dub_text import ADDRESS, LANG, ROLE_EN, SRC_LANG, ctx_lines, episode_script, mmss, src_text, target_range, units
+from glm_client import make_client
+
+ap = argparse.ArgumentParser()
+ap.add_argument("set_dir")
+ap.add_argument("--model", default="GLM-5.3-Flash-NVFP4")
+ap.add_argument("--batch", default="8", help="lines per request; 0 = all; auto = as many as fit (see above)")
+ap.add_argument("--langs", default="ru,en")
+ap.add_argument("--src", default="uz", choices=sorted(SRC_LANG), help="language of the episode")
+ap.add_argument("--workers", type=int, default=4)
+ap.add_argument("--min-interval", type=float, default=2.0)
+ap.add_argument("--approved", action="store_true")
+ap.add_argument("--tag", default="glm_scene")
+ap.add_argument("--url", default="")
+ap.add_argument("--max-tokens", type=int, default=10000,
+                help="per request; 0 = from the measured decode speed so a request ends within the 300 s timeout "
+                     "(always so with --batch auto)")
+ap.add_argument("--roles", default="", help="JSON speaker label -> description (dub_roles.py); default: ROLE_EN")
+ap.add_argument("--tok-s", type=float, default=40.0, help="auto: prior GLM decode speed per request, tokens/s")
+ap.add_argument("--margin-s", type=float, default=30.0, help="auto: seconds kept free of the 300 s timeout (queue, prefill)")
+ap.add_argument("--fill", type=float, default=0.75, help="auto: pack predicted tokens up to this share of max_tokens")
+ap.add_argument("--context", type=int, default=250000, help="model context window, tokens")
+ap.add_argument("--extra", default="")
+ap.add_argument("--limit", type=int, default=0)
+ap.add_argument("--episode-script", default="", help="speaker_words json of the whole episode -> full script as context")
+ap.add_argument("--dry-run", action="store_true", help="print the first request and exit")
+ap.add_argument("--resume", action="store_true", help="keep the groups saved in translate_<tag>_partial.jsonl")
+ap.add_argument("--quick-count", action="store_true", help="= --count quick")
+ap.add_argument("--count", default="exact", choices=["exact", "quick", "free", "none"])
+ap.add_argument("--fix", default="counts", choices=["counts", "versions"],
+                help="lines outside the range: counts = send the exact count and range back; versions = ask for 3 "
+                     "versions about N%% shorter/longer (no syllable numbers) and pick the one in range")
+args = ap.parse_args()
+LABEL = ROLE_EN                                          # how a speaker is named in the script and the line list
+CAST = ""
+if args.roles:                                           # this episode's cast (dub_roles.py): full descriptions once
+    ROLE_EN.clear()                                      # in a cast block, short "Name [gender]" labels everywhere else
+    ROLE_EN.update(json.loads(Path(args.roles).read_text()))
+    LABEL = {}
+    for k, desc in ROLE_EN.items():
+        g = re.search(r"\ba (man|woman|boy|girl)\b", desc)
+        short = " ".join(re.split(r"[(:;/]", desc.split(",")[0])[0].split()[:4]) or k
+        LABEL[k] = f"{short} [{g.group(1) if g else '?'}]"
+    seen = {}
+    for k, v in LABEL.items():                           # two labels with the same short name -> add the label
+        seen.setdefault(v, []).append(k)
+    for v, ks in seen.items():
+        if len(ks) > 1:
+            for k in ks:
+                LABEL[k] = f"{v} {k}"
+    CAST = "\n".join(f"- {LABEL[k]} (diarization label {k}): {ROLE_EN[k]}" for k in ROLE_EN)
+if args.quick_count:
+    args.count = "quick"
+D = Path(args.set_dir)
+m = json.loads((D / "manifest.json").read_text())
+LINES = sorted(m["lines"][: args.limit or None], key=lambda x: x["start"])
+
+SRC = SRC_LANG[args.src]
+SYSTEM = ("You are a professional dubbing adapter for a TV docu-drama. You turn " + SRC + " dialogue into natural spoken "
+          "{lang} that a voice actor will say in the same time slot as the original. You get several lines at once; "
+          "each comes with its own scene context, speaker, emotion and length range.\n"
+          "Rules:\n- Keep the meaning, intent, emotion and register; keep names; keep polite vs familiar address "
+          "(" + ADDRESS[args.src] + ") in the way {lang} speakers would express it.\n"
+          "- Sound like real people talking, not like a written translation; adapt idioms.\n"
+          "- The " + SRC + " text is speech-recognition output and may contain recognition errors: infer the intended "
+          "words from context.\n"
+          "- Fit each line's slot: it must have the given number of {unit} (aim for the middle of the range); lengthen "
+          "or shorten the wording naturally.\n"
+          "- No stage directions, no quotes, no notes.\n"
+          'Reply with JSON only: {{"lines": [{{"id": "...", "translation": "..."}}, ...]}} with every id exactly once.')
+
+
+def unit_name(lang):
+    return "characters" if lang == "zh" else "syllables"
+
+
+def line_block(x, lang):
+    rng = target_range(lang, x["dur"])
+    length = (f"must have {rng[0]}-{rng[1]} {unit_name(lang)} (aim ~{round(sum(rng) / 2)})" if rng else
+              "must be speakable in about that time")
+    return (f"### {x['id']} - speaker: {ROLE_EN.get(x['speaker'], x['speaker'])}; emotion heard: {x['emotion']}; "
+            f"duration {x['dur']:.1f} s; {length}\n"
+            f"Context before:\n{ctx_lines(x['context_before'][-400:])}\n"
+            f"{SRC}: {src_text(x)}\n"
+            f"Context after:\n{ctx_lines(x['context_after'][:200])}")
+
+
+SYLL_PER_WORD = {"ru": 1.9, "en": 1.15, "tr": 2.3, "kk": 2.3, "es": 2.0, "de": 1.7, "fr": 1.5}  # ru/en: our references
+COUNT = {"exact": "",
+         "quick": ("\n- Estimate syllable counts quickly (count vowel groups once); do not recount or polish at length "
+                   "- lines that miss their range come back to you with the exact count."),
+         "free": ("\n- Do NOT count syllables in your reasoning: length is checked automatically after you answer, and "
+                  "any line that misses its range comes back to you with its exact count. Judge the length by ear "
+                  "from the word count given; spend your thinking on meaning, tone and who speaks to whom."),
+         "none": ""}
+LEN_RULE = ("- Fit each line's slot: it must have the given number of {unit} (aim for the middle of the range); lengthen "
+            "or shorten the wording naturally.\n")
+LEN_RULE_NONE = ("- Fit each line's slot: it must take about as long to say as the original line (same duration, similar "
+                 "length); do not count syllables - length is checked automatically after you answer, and a line that "
+                 "misses comes back to you with its exact count and target.\n")
+# predicted completion tokens per line = A + B x target syllables (reasoning + answer); fitted on the 12-line run
+# (quick count: 248 + 19.5/syllable); free is a guess - the calibration request corrects both
+COST = {"exact": (300, 28), "quick": (250, 20), "free": (120, 6), "none": (150, 10)}
+
+
+def line_item(x, lang):
+    rng = target_range(lang, x["dur"])
+    if not rng or args.count == "none":
+        length = "say it in about the same time as the original"
+    elif args.count == "free" and lang in SYLL_PER_WORD:
+        length = f"~{max(1, round(sum(rng) / 2 / SYLL_PER_WORD[lang]))} words ({rng[0]}-{rng[1]} {unit_name(lang)})"
+    else:
+        length = f"{rng[0]}-{rng[1]} {unit_name(lang)} (aim ~{round(sum(rng) / 2)})"
+    return (f"- {x['id']} at {mmss(x['start'])} | {LABEL.get(x['speaker'], x['speaker'])} | emotion heard: "
+            f"{x['emotion']} | {x['dur']:.1f} s | {length}\n  {SRC}: {src_text(x)}")
+
+
+def first_message(xs, lang):
+    if not SCRIPT:
+        return (f"Translate these {len(xs)} lines into {LANG[lang]}.\n\n"
+                + "\n\n".join(line_block(x, lang) for x in xs))
+    cast = (f"Cast (from the whole script; speaker labels come from automatic diarization, notes say where a label "
+            f"mixes people):\n{CAST}\n\n") if CAST else ""
+    return (f"{cast}Full episode script ({SRC} speech recognition, timestamps and speakers; lines to translate are marked "
+            f"[Lxx]):\n\n{SCRIPT}\n\n=== Translate these {len(xs)} marked lines into {LANG[lang]} "
+            f"(use the script for who speaks to whom, names and what happens) ===\n"
+            + "\n".join(line_item(x, lang) for x in xs))
+
+
+def parse(msg):
+    content = re.sub(r"<think>.*?</think>", "", msg.get("content") or "", flags=re.S)
+    mm = re.search(r"\{.*\}", content, re.S)
+    try:
+        out = {}
+        for d in json.loads(mm.group(0))["lines"]:
+            vs = d.get("versions") or [d.get("translation") or ""]
+            vs = [v.strip() for v in (vs if isinstance(vs, list) else [vs]) if isinstance(v, str) and v.strip()]
+            if vs:
+                out[d["id"]] = vs
+        return out
+    except Exception:
+        return {}
+
+
+def miss_of(text, lang, rng):
+    u = units(text, lang)
+    return u, (0 if not rng or u is None else (rng[0] - u if u < rng[0] else u - rng[1] if u > rng[1] else 0))
+
+
+class Planner:
+    """Hands out the next batch. Fixed mode: --batch lines. Auto: lines in time order while the predicted completion
+    tokens stay within fill x max_tokens; predictions are rescaled from the requests that came back."""
+
+    def __init__(self, langs):
+        self.todo = {lang: list(LINES) for lang in langs}
+        self.lock = threading.Lock()
+        self.calibrated = threading.Event()
+        self.rates, self.ratios = [], []
+        self.tok_s, self.scale = args.tok_s, 1.0
+        self.auto = args.batch == "auto"
+        self.speed_cap = self.auto or not args.max_tokens          # max_tokens follows the measured speed
+        self.fixed = (int(args.batch) or len(LINES)) if not self.auto else None
+        self.start, self.light = self.fixed, 0
+        if not self.auto:
+            self.calibrated.set()
+
+    def max_tokens(self):
+        if not self.speed_cap:
+            return args.max_tokens
+        return int(self.tok_s * (300 - args.margin_s))
+
+    def unscaled(self, xs, lang):
+        a, b = COST[args.count]
+        return sum(a + b * (sum(target_range(lang, x["dur"]) or (10, 10)) / 2) for x in xs)
+
+    def next(self):
+        if STOP.exists():                                 # graceful stop: finish the requests in flight, start no more
+            return None
+        with self.lock:
+            lang = next((l for l in self.todo if self.todo[l]), None)
+            if lang is None:
+                return None
+            q = self.todo[lang]
+            if self.auto:
+                budget, n = args.fill * self.max_tokens(), 1
+                while n < len(q) and self.scale * self.unscaled(q[:n + 1], lang) <= budget:
+                    n += 1
+                prompt = len(first_message(q[:n], lang)) / 2      # >= 2 chars per token for this text
+                while n > 1 and prompt + self.max_tokens() > args.context:
+                    n -= 1
+                    prompt = len(first_message(q[:n], lang)) / 2
+            else:
+                n = self.fixed
+            xs, self.todo[lang] = q[:n], q[n:]
+            return xs, lang
+
+    def observe(self, xs, lang, tokens, seconds, finish):
+        with self.lock:
+            if not self.auto:                    # fixed mode: shrink after a batch that did not fit, grow back by
+                if finish == "length" and self.fixed > 3:             # one after 3 in a row that used < 60% of it
+                    self.fixed = min(self.fixed, max(3, round(len(xs) * 0.75)))
+                    print(f"  batch size -> {self.fixed}", flush=True)
+                    self.light = 0
+                elif finish == "stop" and len(xs) == self.fixed and self.fixed < self.start:
+                    self.light = self.light + 1 if tokens and tokens < 0.6 * self.max_tokens() else 0
+                    if self.light >= 3:                     # three light batches of the current size in a row
+                        self.fixed, self.light = self.fixed + 1, 0
+                        print(f"  batch size -> {self.fixed}", flush=True)
+            if tokens and seconds and seconds > 5:
+                self.rates.append(tokens / seconds)
+                rs = sorted(self.rates)
+                self.tok_s = min(args.tok_s * 1.25, rs[len(rs) // 5])      # a slow-ish request, not the mean
+            if tokens:
+                self.ratios.append(tokens / self.unscaled(xs, lang) * (1.3 if finish == "length" else 1.0))
+                rs = sorted(self.ratios)
+                self.scale = rs[-1] if len(rs) < 3 else rs[int(0.8 * (len(rs) - 1))]
+        self.calibrated.set()
+
+
+def group(job, depth=0, low=False):
+    """low=True: no reasoning (reasoning_effort low) - the fallback for 1-2 lines whose reasoning never ends within
+    the request limit (e.g. garbled recognition the model keeps trying to decode)."""
+    xs, lang = job
+    system = SYSTEM.format(lang=LANG[lang], unit=unit_name(lang)) + COUNT[args.count]
+    if args.count == "none":
+        assert LEN_RULE.format(unit=unit_name(lang)) in system
+        system = system.replace(LEN_RULE.format(unit=unit_name(lang)), LEN_RULE_NONE)
+    msgs = [{"role": "system", "content": system}, {"role": "user", "content": first_message(xs, lang)}]
+    best, calls = {}, []
+    mt = planner.max_tokens()
+    for attempt in range(3):
+        t0 = time.perf_counter()
+        try:
+            extra = dict(reasoning_effort="low", max_tokens=3000) if low else dict(max_tokens=mt)
+            r = client.chat(msgs, retry_timeout=not planner.speed_cap, **extra)
+        except Exception as e:
+            calls.append(dict(seconds=round(time.perf_counter() - t0, 1), lines=len(xs) if attempt == 0 else None,
+                              error=f"{type(e).__name__}: {e}"))
+            if attempt == 0 and not low and ("timed out" in str(e) or isinstance(e, TimeoutError)):
+                planner.observe(xs, lang, mt, 300, "length")
+                return split(xs, lang, calls, depth)
+            planner.calibrated.set()
+            break
+        msg = r["choices"][0]["message"]
+        got = parse(msg)
+        reasoning = msg.get("reasoning_content") or msg.get("reasoning") or ""
+        usage = r.get("usage", {})
+        calls.append(dict(seconds=round(time.perf_counter() - t0, 1), lines=len(xs) if attempt == 0 else None,
+                          lang=lang, max_tokens=3000 if low else mt, no_reasoning=low or None,
+                          predicted=round(planner.scale * planner.unscaled(xs, lang)) if attempt == 0 else None,
+                          prompt_tokens=usage.get("prompt_tokens"), tokens=usage.get("completion_tokens"),
+                          finish=r["choices"][0].get("finish_reason"), returned=len(got),
+                          reasoning_chars=len(reasoning), reasoning=reasoning))
+        if attempt == 0 and not low:
+            planner.observe(xs, lang, calls[-1]["tokens"], calls[-1]["seconds"], calls[-1]["finish"])
+            print(f"  {lang} {len(xs)} lines: {calls[-1]['tokens']} tok in {calls[-1]['seconds']} s "
+                  f"({calls[-1]['finish']}, {len(got)} back); next scale {planner.scale:.2f}, "
+                  f"{planner.tok_s:.0f} tok/s", flush=True)
+        if attempt == 0 and not got and calls[-1]["finish"] == "length" and not low:
+            return split(xs, lang, calls, depth)          # ran out of tokens while thinking: split, do not repeat
+        for x in xs:
+            for text in got.get(x["id"], []):
+                rng = target_range(lang, x["dur"])
+                u, miss = miss_of(text, lang, rng)
+                if x["id"] not in best or miss < best[x["id"]]["miss"]:
+                    best[x["id"]] = dict(text=text, units=u, miss=miss, attempt=attempt)
+        todo = [x for x in xs if x["id"] not in best or best[x["id"]]["miss"]]
+        if not todo:
+            break
+        notes = []
+        for x in todo:
+            rng = target_range(lang, x["dur"])
+            if x["id"] not in best:
+                notes.append(f"- {x['id']}: missing - translate it")
+            elif args.fix == "versions":                  # relative target, no syllable numbers -> no counting
+                u, mid = best[x["id"]]["units"], sum(rng) / 2
+                pct = max(10, round(abs(mid - u) / max(u, 1) * 20) * 5)
+                notes.append(f"- {x['id']}: too {'short' if u < mid else 'long'} - make it about {pct}% "
+                             f"{'longer' if u < mid else 'shorter'} (now: {best[x['id']]['text']})")
+            else:
+                notes.append(f"- {x['id']}: has {best[x['id']]['units']} {unit_name(lang)}, must have {rng[0]}-{rng[1]}")
+        if args.fix == "versions":
+            ask = ("\nFor each of these lines give 3 versions around that target, from shorter to longer, same meaning "
+                   "and tone. Do not count syllables - the right one is picked automatically. Reply with JSON only: "
+                   '{"lines": [{"id": "...", "versions": ["...", "...", "..."]}, ...]} for these ids only.')
+        else:
+            ask = "\nRephrase naturally (same meaning, same tone) to fit. Reply with JSON for these ids only."
+        msgs += [{"role": "assistant", "content": msg.get("content") or ""},
+                 {"role": "user", "content": "These lines need another version:\n" + "\n".join(notes) + ask}]
+    sec = sum(c.get("seconds") or 0 for c in calls)
+    tok = sum(c.get("tokens") or 0 for c in calls)
+    out = []
+    for x in xs:
+        b = best.get(x["id"], dict(text="", units=None, miss=None, attempt=None))
+        out.append(dict(id=x["id"], lang=lang, range=target_range(lang, x["dur"]), text=b["text"], units=b["units"],
+                        fits=b["miss"] == 0, fixed_in=b["attempt"], group=[y["id"] for y in xs],
+                        attempts=[dict(seconds=round(sec / len(xs), 2), tokens=round(tok / len(xs)))]))
+    return out, calls
+
+
+def split(xs, lang, calls, depth):
+    if len(xs) <= 2:                                      # even 1-2 lines do not fit: translate them without reasoning
+        print(f"  {lang} {[x['id'] for x in xs]}: no answer within the limit -> without reasoning", flush=True)
+        o, c = group((xs, lang), depth + 1, low=True)
+        for r in o:
+            r["no_reasoning"] = True
+        return o, calls + c
+    half = len(xs) // 2
+    o1, c1 = group((xs[:half], lang), depth + 1)
+    o2, c2 = group((xs[half:], lang), depth + 1)
+    for o in o1 + o2:
+        o["split_from"] = len(xs)
+    return o1 + o2, calls + c1 + c2
+
+
+def worker(k):
+    if k:
+        planner.calibrated.wait()                         # the first request alone sets the batch size
+    while (job := planner.next()) is not None:
+        out, cs = group(job)
+        with done_lock:
+            done.append((out, cs))
+            with PARTIAL.open("a") as f:                  # survives a crash / ssh drop: --resume picks it up
+                f.write(json.dumps(dict(results=out, calls=cs), ensure_ascii=False) + "\n")
+
+
+SCRIPT = episode_script(args.episode_script, LINES, LABEL) if args.episode_script else ""
+langs = args.langs.split(",")
+PARTIAL = D / f"translate_{args.tag}_partial.jsonl"
+STOP = D / f"translate_{args.tag}.stop"                   # touch it to stop after the requests in flight
+STOP.unlink(missing_ok=True)
+done, done_lock = [], threading.Lock()
+if args.resume and PARTIAL.exists():                      # groups finished by an earlier, interrupted run
+    for row in PARTIAL.read_text().splitlines():
+        rec = json.loads(row)
+        if all(r["text"] for r in rec["results"]):
+            done.append((rec["results"], rec["calls"]))
+elif PARTIAL.exists() and not args.dry_run:
+    PARTIAL.unlink()
+have = {(r["id"], r["lang"]) for out, _ in done for r in out}
+planner = Planner(langs)
+for lang in langs:
+    planner.todo[lang] = [x for x in planner.todo[lang] if (x["id"], lang) not in have]
+if have:
+    print(f"resume: {len(have)} lines already translated", flush=True)
+if args.dry_run:
+    xs, lang = planner.next()
+    msg = first_message(xs, lang)
+    print(msg[:1500], "\n...\n", msg[-2500:])
+    marked = set(re.findall(r"\[(L\d+)\]", SCRIPT))
+    print(f"script chars {len(SCRIPT)}, marked {len(marked)}/{len(LINES)}, first request: {len(xs)} lines, "
+          f"{len(msg)} chars, max_tokens {planner.max_tokens()}")
+    raise SystemExit
+est = sum(-(-planner.scale * planner.unscaled(planner.todo[lang], lang) // (args.fill * planner.max_tokens()))
+          for lang in langs if planner.todo[lang]) if planner.auto else \
+    sum(-(-len(planner.todo[lang]) // planner.fixed) for lang in langs)
+client = make_client(args, int(est))
+print(f"{sum(len(q) for q in planner.todo.values())} lines to do, batch {args.batch} (~{int(est)} first requests), count {args.count}, "
+      f"max_tokens {planner.max_tokens()}, {args.workers} parallel, {args.model}", flush=True)
+t0 = time.perf_counter()
+threads = [threading.Thread(target=worker, args=(k,)) for k in range(args.workers)]
+for t in threads:
+    t.start()
+for t in threads:
+    t.join()
+wall = time.perf_counter() - t0
+res = sorted((r for out, _ in done for r in out), key=lambda r: (langs.index(r["lang"]), r["id"]))
+calls = [c for _, cs in done for c in cs]
+log = dict(model=args.model, mode=f"{'episode script' if SCRIPT else 'scene'}, batch {args.batch}, count {args.count}, "
+                                  f"fix {args.fix}",
+           extra=getattr(client, "extra", {}), script_chars=len(SCRIPT),
+           failed=sum(not r["text"] for r in res), wall_s=round(wall, 1), n=len(res), http_requests=client.requests,
+           calls=len(calls), first_requests=sum(1 for c in calls if c.get("lines")),
+           tokens=sum(c.get("tokens") or 0 for c in calls), workers=args.workers,
+           fits=sum(r["fits"] for r in res), fit_first=sum(r["fits"] and r["fixed_in"] == 0 for r in res),
+           with_range=sum(r["range"] is not None for r in res), final_scale=round(planner.scale, 2),
+           final_tok_s=round(planner.tok_s, 1), call_log=calls, results=res)
+(D / f"translate_{args.tag}_log.json").write_text(json.dumps(log, ensure_ascii=False, indent=1))
+tr = {}
+for r in res:
+    tr.setdefault(r["id"], {})[r["lang"]] = r["text"]
+(D / f"translations_{args.tag}.json").write_text(json.dumps(tr, ensure_ascii=False, indent=1))
+print({k: v for k, v in log.items() if k not in ("results", "call_log")})
+for c in calls:
+    print("  call", {k: v for k, v in c.items() if k != "reasoning"})

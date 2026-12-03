@@ -1,0 +1,19 @@
+from django.urls import path
+
+from rest_framework.routers import DefaultRouter
+
+from . import views
+
+app_name = "dubbing"
+
+router = DefaultRouter()
+router.register("jobs", views.JobViewSet, basename="job")
+
+api_urlpatterns = [
+    path("uploads/", views.UploadView.as_view(), name="upload"),
+    *router.urls,
+]
+
+page_urlpatterns = [
+    path("studio/", views.studio, name="studio"),
+]

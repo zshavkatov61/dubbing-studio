@@ -1,0 +1,128 @@
+from pathlib import Path
+
+from django.conf import settings
+from django.core.files.storage import default_storage
+from django.utils.translation import gettext_lazy as _
+
+from rest_framework import serializers
+
+from .languages import SOURCE_LANGUAGES, TARGET_LANGUAGES
+from .models import Job, JobOutput, JobStep
+
+UPLOAD_PREFIX = "dubbing/uploads/"
+
+
+class JobStepSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = JobStep
+        fields = (
+            "key",
+            "title",
+            "order",
+            "state",
+            "started_at",
+            "finished_at",
+            "error",
+            "progress_done",
+            "progress_total",
+            "log_tail",
+        )
+
+
+class JobOutputSerializer(serializers.ModelSerializer):
+    url = serializers.SerializerMethodField()
+    name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = JobOutput
+        fields = ("kind", "lang", "name", "url", "size")
+
+    def get_url(self, obj) -> str:
+        return obj.file.url
+
+    def get_name(self, obj) -> str:
+        return Path(obj.file.name).name
+
+
+class JobListSerializer(serializers.ModelSerializer):
+    current_step = serializers.SerializerMethodField()
+    steps_done = serializers.SerializerMethodField()
+    steps_total = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Job
+        fields = (
+            "uid",
+            "title",
+            "source_url",
+            "src_lang",
+            "target_langs",
+            "state",
+            "error",
+            "created_at",
+            "started_at",
+            "finished_at",
+            "current_step",
+            "steps_done",
+            "steps_total",
+        )
+
+    def _steps(self, obj):
+        return list(obj.steps.all())  # prefetched
+
+    def get_current_step(self, obj) -> str | None:
+        cur = next((s for s in self._steps(obj) if s.state in (JobStep.State.RUNNING, JobStep.State.FAILED)), None)
+        return cur.title if cur else None
+
+    def get_steps_done(self, obj) -> int:
+        return sum(s.state == JobStep.State.DONE for s in self._steps(obj))
+
+    def get_steps_total(self, obj) -> int:
+        return len(self._steps(obj))
+
+
+class JobDetailSerializer(JobListSerializer):
+    steps = JobStepSerializer(many=True, read_only=True)
+    outputs = JobOutputSerializer(many=True, read_only=True)
+
+    class Meta(JobListSerializer.Meta):
+        fields = (*JobListSerializer.Meta.fields, "steps", "outputs", "usage")
+
+
+class JobCreateSerializer(serializers.Serializer):
+    src_lang = serializers.ChoiceField(choices=SOURCE_LANGUAGES)
+    target_langs = serializers.ListField(child=serializers.ChoiceField(choices=TARGET_LANGUAGES), min_length=1)
+    source_url = serializers.URLField(required=False, allow_blank=True, max_length=1000)
+    upload_key = serializers.CharField(required=False, allow_blank=True, max_length=500)
+
+    def validate(self, attrs):
+        url, key = attrs.get("source_url") or "", attrs.get("upload_key") or ""
+        if bool(url) == bool(key):
+            raise serializers.ValidationError(_("Give either a video link or an uploaded file."))
+        if url and not url.lower().startswith(("http://", "https://")):
+            raise serializers.ValidationError({"source_url": _("The link must start with http:// or https://")})
+        if key and (not key.startswith(UPLOAD_PREFIX) or ".." in key or not default_storage.exists(key)):
+            raise serializers.ValidationError({"upload_key": _("The uploaded file was not found; upload it again.")})
+        targets = list(dict.fromkeys(attrs["target_langs"]))
+        if attrs["src_lang"] in targets:
+            raise serializers.ValidationError({"target_langs": _("A target language must differ from the source.")})
+        attrs["target_langs"] = targets
+        return attrs
+
+
+class UploadRequestSerializer(serializers.Serializer):
+    filename = serializers.CharField(max_length=255)
+    size = serializers.IntegerField(min_value=1)
+    content_type = serializers.CharField(max_length=100, required=False, allow_blank=True)
+
+    def validate_filename(self, value):
+        if Path(value).suffix.lower() not in settings.DUBBING_UPLOAD_EXTENSIONS:
+            raise serializers.ValidationError(_("Unsupported file type."))
+        return value
+
+    def validate_size(self, value):
+        if value > settings.DUBBING_MAX_UPLOAD_GB * 2**30:
+            raise serializers.ValidationError(
+                _("The file is larger than %(gb)s GB.") % {"gb": settings.DUBBING_MAX_UPLOAD_GB}
+            )
+        return value

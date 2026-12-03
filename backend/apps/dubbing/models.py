@@ -1,0 +1,112 @@
+from django.conf import settings
+from django.db import models
+from django.utils.translation import gettext_lazy as _
+
+from common.models import TimestampMixin, UIDMixin
+
+from .languages import SOURCE_LANGUAGES
+
+
+def job_input_path(instance, filename):
+    return f"dubbing/{instance.uid}/input/{filename}"
+
+
+def job_output_path(instance, filename):
+    return f"dubbing/{instance.job.uid}/{filename}"
+
+
+class Job(UIDMixin, TimestampMixin):
+    """One video through the full dubbing cycle. The GPU worker runs it step by step (JobStep)."""
+
+    class State(models.TextChoices):
+        QUEUED = "queued", _("Queued")
+        RUNNING = "running", _("Running")
+        DONE = "done", _("Done")
+        FAILED = "failed", _("Failed")
+        CANCELLED = "cancelled", _("Cancelled")
+
+    ACTIVE = (State.QUEUED, State.RUNNING)
+
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="dubbing_jobs",
+        verbose_name=_("Owner"),
+    )
+    title = models.CharField(_("Title"), max_length=300, blank=True)
+    source_url = models.URLField(_("Video link"), max_length=1000, blank=True)
+    source_file = models.FileField(_("Uploaded file"), upload_to=job_input_path, max_length=500, blank=True)
+    src_lang = models.CharField(_("Source language"), max_length=5, choices=SOURCE_LANGUAGES)
+    target_langs = models.JSONField(_("Target languages"), default=list)
+    state = models.CharField(_("State"), max_length=12, choices=State.choices, default=State.QUEUED, db_index=True)
+    error = models.TextField(_("Error"), blank=True)
+    cancel_requested = models.BooleanField(_("Cancel requested"), default=False)
+    task_id = models.CharField(_("Celery task id"), max_length=64, blank=True)
+    work_dir = models.CharField(_("Work folder on the GPU host"), max_length=500, blank=True)
+    started_at = models.DateTimeField(_("Started"), null=True, blank=True)
+    finished_at = models.DateTimeField(_("Finished"), null=True, blank=True)
+    usage = models.JSONField(_("Usage"), default=dict, blank=True, help_text=_("LLM requests and tokens per step"))
+
+    class Meta(TimestampMixin.Meta):
+        verbose_name = _("Dubbing job")
+        verbose_name_plural = _("Dubbing jobs")
+
+    def __str__(self):
+        return self.title or self.source_url or str(self.uid)
+
+    @property
+    def is_active(self) -> bool:
+        return self.state in self.ACTIVE
+
+
+class JobStep(TimestampMixin):
+    class State(models.TextChoices):
+        PENDING = "pending", _("Pending")
+        RUNNING = "running", _("Running")
+        DONE = "done", _("Done")
+        FAILED = "failed", _("Failed")
+        CANCELLED = "cancelled", _("Cancelled")
+
+    job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name="steps", verbose_name=_("Job"))
+    key = models.CharField(_("Key"), max_length=40)
+    title = models.CharField(_("Title"), max_length=200)
+    order = models.PositiveSmallIntegerField(_("Order"), default=0)
+    state = models.CharField(_("State"), max_length=12, choices=State.choices, default=State.PENDING)
+    started_at = models.DateTimeField(_("Started"), null=True, blank=True)
+    finished_at = models.DateTimeField(_("Finished"), null=True, blank=True)
+    error = models.TextField(_("Error"), blank=True)
+    progress_done = models.PositiveIntegerField(_("Done"), null=True, blank=True)
+    progress_total = models.PositiveIntegerField(_("Total"), null=True, blank=True)
+    log_tail = models.TextField(_("Log tail"), blank=True)
+
+    class Meta:
+        ordering = ("job", "order")
+        verbose_name = _("Job step")
+        verbose_name_plural = _("Job steps")
+        constraints = [models.UniqueConstraint(fields=("job", "key"), name="dubbing_step_unique_key")]
+
+    def __str__(self):
+        return f"{self.job_id}:{self.key}"
+
+
+class JobOutput(TimestampMixin):
+    class Kind(models.TextChoices):
+        VIDEO = "video", _("Video")
+        AUDIO = "audio", _("Audio")
+        SUBTITLES = "subtitles", _("Subtitles")
+        PAGE = "page", _("Translation table")
+
+    job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name="outputs", verbose_name=_("Job"))
+    lang = models.CharField(_("Language"), max_length=5, blank=True)
+    kind = models.CharField(_("Kind"), max_length=12, choices=Kind.choices)
+    file = models.FileField(_("File"), upload_to=job_output_path, max_length=500)
+    size = models.BigIntegerField(_("Size, bytes"), default=0)
+
+    class Meta(TimestampMixin.Meta):
+        verbose_name = _("Job output")
+        verbose_name_plural = _("Job outputs")
+
+    def __str__(self):
+        return self.file.name

@@ -1,0 +1,468 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the PACKAGE package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-03 23:30+0500\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Language: ru\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=4; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && "
+"n%10<=4 && (n%100<12 || n%100>14) ? 1 : n%10==0 || (n%10>=5 && n%10<=9) || "
+"(n%100>=11 && n%100<=14)? 2 : 3);\n"
+#: admin.py:30 models.py:42
+msgid "Target languages"
+msgstr ""
+
+#: apps.py:8
+msgid "Dubbing"
+msgstr "Дубляж"
+
+#: languages.py:10 languages.py:22
+msgid "Uzbek"
+msgstr "Узбекский"
+
+#: languages.py:11 languages.py:20
+msgid "Russian"
+msgstr "Русский"
+
+#: languages.py:12 languages.py:21
+msgid "English"
+msgstr "Английский"
+
+#: languages.py:13 languages.py:25
+msgid "Chinese"
+msgstr "Китайский"
+
+#: languages.py:14 languages.py:26
+msgid "Arabic"
+msgstr "Арабский"
+
+#: languages.py:15 languages.py:28
+msgid "French"
+msgstr "Французский"
+
+#: languages.py:16 languages.py:27
+msgid "Spanish"
+msgstr "Испанский"
+
+#: languages.py:23
+msgid "Kazakh"
+msgstr "Казахский"
+
+#: languages.py:24
+msgid "Turkish"
+msgstr "Турецкий"
+
+#: languages.py:29
+msgid "German"
+msgstr "Немецкий"
+
+#: languages.py:30
+msgid "Hindi"
+msgstr "Хинди"
+
+#: models.py:22
+msgid "Queued"
+msgstr "В очереди"
+
+#: models.py:23 models.py:67
+msgid "Running"
+msgstr "Выполняется"
+
+#: models.py:24 models.py:68 models.py:80
+msgid "Done"
+msgstr "Готово"
+
+#: models.py:25 models.py:69
+msgid "Failed"
+msgstr "Ошибка"
+
+#: models.py:26 models.py:70
+msgid "Cancelled"
+msgstr "Остановлено"
+
+#: models.py:36
+msgid "Owner"
+msgstr "Владелец"
+
+#: models.py:38 models.py:74
+msgid "Title"
+msgstr "Название"
+
+#: models.py:39
+msgid "Video link"
+msgstr "Ссылка на видео"
+
+#: models.py:40
+msgid "Uploaded file"
+msgstr "Загруженный файл"
+
+#: models.py:41
+msgid "Source language"
+msgstr "Язык оригинала"
+
+#: models.py:43 models.py:76
+msgid "State"
+msgstr "Состояние"
+
+#: models.py:44 models.py:79
+msgid "Error"
+msgstr "Ошибка"
+
+#: models.py:45
+msgid "Cancel requested"
+msgstr "Запрошена остановка"
+
+#: models.py:46
+msgid "Celery task id"
+msgstr "ID задачи Celery"
+
+#: models.py:47
+msgid "Work folder on the GPU host"
+msgstr "Рабочая папка на GPU-сервере"
+
+#: models.py:48 models.py:77
+msgid "Started"
+msgstr "Начато"
+
+#: models.py:49 models.py:78
+msgid "Finished"
+msgstr "Завершено"
+
+#: models.py:50
+msgid "Usage"
+msgstr "Расход"
+
+#: models.py:50
+msgid "LLM requests and tokens per step"
+msgstr "Запросы к LLM и токены по шагам"
+
+#: models.py:53
+msgid "Dubbing job"
+msgstr "Задача дубляжа"
+
+#: models.py:54
+msgid "Dubbing jobs"
+msgstr "Задачи дубляжа"
+
+#: models.py:66
+msgid "Pending"
+msgstr "Ожидает"
+
+#: models.py:72 models.py:101
+msgid "Job"
+msgstr "Задача"
+
+#: models.py:73
+msgid "Key"
+msgstr "Ключ"
+
+#: models.py:75
+msgid "Order"
+msgstr "Порядок"
+
+#: models.py:81
+msgid "Total"
+msgstr "Всего"
+
+#: models.py:82
+msgid "Log tail"
+msgstr "Конец лога"
+
+#: models.py:86
+msgid "Job step"
+msgstr "Шаг задачи"
+
+#: models.py:87
+msgid "Job steps"
+msgstr "Шаги задачи"
+
+#: models.py:96
+msgid "Video"
+msgstr "Видео"
+
+#: models.py:97
+msgid "Audio"
+msgstr "Аудио"
+
+#: models.py:98
+msgid "Subtitles"
+msgstr "Субтитры"
+
+#: models.py:99
+msgid "Translation table"
+msgstr "Таблица перевода"
+
+#: models.py:102
+msgid "Language"
+msgstr "Язык"
+
+#: models.py:103
+msgid "Kind"
+msgstr "Тип"
+
+#: models.py:104 templates/dubbing/studio.html:55
+msgid "File"
+msgstr "Файл"
+
+#: models.py:105
+msgid "Size, bytes"
+msgstr "Размер, байт"
+
+#: models.py:108
+msgid "Job output"
+msgstr "Результат задачи"
+
+#: models.py:109
+msgid "Job outputs"
+msgstr "Результаты задачи"
+
+#: serializers.py:101
+msgid "Give either a video link or an uploaded file."
+msgstr "Нужна либо ссылка на видео, либо загруженный файл."
+
+#: serializers.py:103
+msgid "The link must start with http:// or https://"
+msgstr "Ссылка должна начинаться с http:// или https://"
+
+#: serializers.py:105
+msgid "The uploaded file was not found; upload it again."
+msgstr "Загруженный файл не найден, загрузите его ещё раз."
+
+#: serializers.py:108
+msgid "A target language must differ from the source."
+msgstr "Язык перевода должен отличаться от языка оригинала."
+
+#: serializers.py:120
+msgid "Unsupported file type."
+msgstr "Неподдерживаемый формат файла."
+
+#: serializers.py:126
+#, python-format
+msgid "The file is larger than %(gb)s GB."
+msgstr "Файл больше %(gb)s ГБ."
+
+#: steps.py:11
+msgid "Fetch the video"
+msgstr "Загрузка видео"
+
+#: steps.py:12
+msgid "Voice apart from the background (Demucs)"
+msgstr "Голос отдельно от фона (Demucs)"
+
+#: steps.py:13
+#, python-format
+msgid "Speech recognition (%(asr)s)"
+msgstr "Распознавание речи (%(asr)s)"
+
+#: steps.py:14
+msgid "Who speaks when (3D-Speaker)"
+msgstr "Кто когда говорит (3D-Speaker)"
+
+#: steps.py:15
+msgid "Lines and emotions"
+msgstr "Реплики и эмоции"
+
+#: steps.py:16
+msgid "Who is who (GLM)"
+msgstr "Кто есть кто (GLM)"
+
+#: steps.py:20
+#, python-format
+msgid "Translation to %(lang)s (GLM)"
+msgstr "Перевод → %(lang)s (GLM)"
+
+#: steps.py:21
+#, python-format
+msgid "Voicing %(lang)s (OmniVoice)"
+msgstr "Озвучка %(lang)s (OmniVoice)"
+
+#: steps.py:22
+#, python-format
+msgid "Mix and video %(lang)s"
+msgstr "Сведение и видео %(lang)s"
+
+#: steps.py:24
+msgid "Translation table and files"
+msgstr "Таблица перевода и файлы"
+
+#: templates/dubbing/studio.html:7 templates/dubbing/studio.html:48
+msgid "Dubbing Studio"
+msgstr "Студия дубляжа"
+
+#: templates/dubbing/studio.html:49
+msgid "Admin"
+msgstr "Админка"
+
+#: templates/dubbing/studio.html:54
+msgid "New job"
+msgstr "Новая задача"
+
+#: templates/dubbing/studio.html:55
+msgid "Link"
+msgstr "Ссылка"
+
+#: templates/dubbing/studio.html:56
+msgid "Video link (YouTube and others)"
+msgstr "Ссылка на видео (YouTube и др.)"
+
+#: templates/dubbing/studio.html:58
+msgid "Original language"
+msgstr "Язык оригинала"
+
+#: templates/dubbing/studio.html:60
+msgid "Translate into"
+msgstr "Перевести на"
+
+#: templates/dubbing/studio.html:61 templates/dubbing/studio.html:80
+msgid "Start the full cycle"
+msgstr "Запустить полный цикл"
+
+#: templates/dubbing/studio.html:63
+msgid ""
+"Steps: fetch → voice apart from the background → speech recognition → who "
+"speaks when → lines and emotions → who is who → translation → voicing with "
+"the characters' voices → video with the dub. Jobs run one at a time; a "
+"failed or stopped job resumes where it stopped."
+msgstr "Шаги: загрузка → голос отдельно от фона → распознавание → кто когда говорит → реплики и эмоции → кто есть кто → перевод → озвучка голосами персонажей → видео с дубляжом. Задачи выполняются по очереди; упавшую или остановленную задачу можно продолжить с того же места."
+
+#: templates/dubbing/studio.html:65
+msgid "Jobs"
+msgstr "Задачи"
+
+#: templates/dubbing/studio.html:65 templates/dubbing/studio.html:77
+msgid "none yet"
+msgstr "пока нет"
+
+#: templates/dubbing/studio.html:67
+msgid "Pick a job on the left or start a new one"
+msgstr "Выберите задачу слева или создайте новую"
+
+#: templates/dubbing/studio.html:75
+msgid "queued"
+msgstr "в очереди"
+
+#: templates/dubbing/studio.html:75
+msgid "running"
+msgstr "идёт"
+
+#: templates/dubbing/studio.html:75
+msgid "done"
+msgstr "готово"
+
+#: templates/dubbing/studio.html:76
+msgid "failed"
+msgstr "ошибка"
+
+#: templates/dubbing/studio.html:76
+msgid "stopped"
+msgstr "остановлено"
+
+#: templates/dubbing/studio.html:76
+msgid "waiting"
+msgstr "ждёт"
+
+#: templates/dubbing/studio.html:77
+msgid "step"
+msgstr "шаг"
+
+#: templates/dubbing/studio.html:77
+msgid "of"
+msgstr "из"
+
+#: templates/dubbing/studio.html:77
+msgid "lines"
+msgstr "реплик"
+
+#: templates/dubbing/studio.html:78
+msgid "Stop"
+msgstr "Остановить"
+
+#: templates/dubbing/studio.html:78
+msgid "Resume where it stopped"
+msgstr "Продолжить с места остановки"
+
+#: templates/dubbing/studio.html:78
+msgid "Delete"
+msgstr "Удалить"
+
+#: templates/dubbing/studio.html:79
+msgid "Delete the job and its files?"
+msgstr "Удалить задачу и все её файлы?"
+
+#: templates/dubbing/studio.html:79
+msgid "Deleted"
+msgstr "Удалено"
+
+#: templates/dubbing/studio.html:80
+msgid "created"
+msgstr "создана"
+
+#: templates/dubbing/studio.html:80
+msgid "work"
+msgstr "работа"
+
+#: templates/dubbing/studio.html:81
+msgid "Uploading"
+msgstr "Загрузка"
+
+#: templates/dubbing/studio.html:81
+msgid "Creating…"
+msgstr "Создаю…"
+
+#: templates/dubbing/studio.html:81
+msgid "waiting in the queue…"
+msgstr "ждёт очереди…"
+
+#: templates/dubbing/studio.html:82
+msgid "Speech recognition"
+msgstr "Распознавание"
+
+#: templates/dubbing/studio.html:82
+msgid "Video or audio, up to"
+msgstr "Видео или аудио, до"
+
+#: templates/dubbing/studio.html:82
+msgid "GB"
+msgstr "ГБ"
+
+#: templates/dubbing/studio.html:83
+msgid "translation table"
+msgstr "таблица перевода"
+
+#: templates/dubbing/studio.html:83
+msgid "h"
+msgstr "ч"
+
+#: templates/dubbing/studio.html:83
+msgid "min"
+msgstr "мин"
+
+#: templates/dubbing/studio.html:83
+msgid "s"
+msgstr "с"
+
+#: views.py:82
+msgid "Stop the job first."
+msgstr "Сначала остановите задачу."
+
+#: views.py:94
+msgid "cancelled"
+msgstr "остановлено"
+
+#: views.py:104
+msgid "The job is already queued or running."
+msgstr "Задача уже в очереди или выполняется."
+
+#: views.py:106
+msgid "The job is finished."
+msgstr "Задача уже завершена."
