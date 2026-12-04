@@ -73,7 +73,6 @@ def ask(user, extra, max_tokens):
         r = glm.chat([{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}])
     finally:
         stop.set()
-        glm._lockf.close()                               # release the per-key lock for the next request
     msg = r["choices"][0]["message"]
     log = dict(model=args.model, extra=extra, seconds=round(time.perf_counter() - t0, 1), usage=r.get("usage"),
                finish=r["choices"][0].get("finish_reason"), content=msg.get("content"),
