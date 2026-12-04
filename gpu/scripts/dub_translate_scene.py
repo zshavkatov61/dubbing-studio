@@ -63,7 +63,9 @@ ap.add_argument("--count", default="exact", choices=["exact", "quick", "free", "
 ap.add_argument("--fix-effort", default="same", choices=["same", "low"],
                 help="length follow-ups: same = like the first request; low = without reasoning (the model gives "
                      "versions, our counter picks - fast, no syllable counting in reasoning)")
-ap.add_argument("--tokens-per-line", type=int, default=2500,
+ap.add_argument("--notes-chars", type=int, default=120000,
+                help="a batch that ran out of tokens while reasoning: last chars of its reasoning given to the answer")
+ap.add_argument("--tokens-per-line", type=int, default=1800,
                 help="reasoning + answer budget per line of a batch (stops reasoning loops early)")
 ap.add_argument("--base-tokens", type=int, default=2000, help="budget per batch on top of --tokens-per-line")
 ap.add_argument("--fallback-at", type=int, default=2,
@@ -205,6 +207,15 @@ class Planner:
         if not self.auto:
             self.calibrated.set()
 
+    def spread(self):
+        """A short video (or the rest of a resumed one): smaller batches, so every parallel slot works - 60 lines with
+        8 workers go 8 per request instead of 12 in 5 requests while 3 slots idle. Never below fallback_at + 1."""
+        if self.auto or args.batch == "0":
+            return
+        total = sum(len(q) for q in self.todo.values())
+        per = -(-total // max(1, args.workers))
+        self.fixed = self.start = max(min(self.fixed, args.fallback_at + 1), min(self.fixed, per))
+
     def max_tokens(self):
         if not self.speed_cap:
             return args.max_tokens
@@ -266,18 +277,27 @@ def model_s(t0):
     return max(0.0, time.perf_counter() - t0 - queued)
 
 
-def group(job, depth=0, low=False):
-    """low=True: no reasoning (reasoning_effort low) - the fallback for 1-2 lines whose reasoning never ends within
-    the request limit (e.g. garbled recognition the model keeps trying to decode)."""
+NOTES = ("Your analysis notes from an earlier pass over these lines (the pass ran out of room before the answer):\n\n"
+         "{notes}\n\nUse them - finish a line where they stop - and now give the answer in the required format for "
+         "every line, without further analysis.")
+
+
+def group(job, depth=0, low=False, notes=""):
+    """low=True: no reasoning (reasoning_effort low) - for lines whose reasoning never ends within the request limit
+    (e.g. garbled recognition the model keeps trying to decode). notes: that reasoning, so the answer without
+    reasoning still builds on it."""
     xs, lang = job
     system = SYSTEM.format(lang=LANG[lang], unit=unit_name(lang)) + COUNT[args.count]
     if args.count == "none":
         assert LEN_RULE.format(unit=unit_name(lang)) in system
         system = system.replace(LEN_RULE.format(unit=unit_name(lang)), LEN_RULE_NONE)
-    msgs = [{"role": "system", "content": system}, {"role": "user", "content": first_message(xs, lang)}]
+    user = first_message(xs, lang)
+    if notes:
+        user += "\n\n" + NOTES.format(notes=notes[-args.notes_chars:])
+    msgs = [{"role": "system", "content": system}, {"role": "user", "content": user}]
     best, calls = {}, []
-    # Reasoning budget per line: a batch whose reasoning loops (seen on comedy: 4 lines -> 32 000 tokens, 13 min,
-    # no answer) stops after ~2.5k tokens per line, and small batches then go without reasoning at once.
+    # Reasoning budget per line: a batch whose reasoning loops (seen on comedy: 12 lines -> 32 000 tokens, 9 min,
+    # no answer) stops after ~1.8k tokens per line (normal 12-line batches: 4-16k) and then answers from its notes.
     mt = min(planner.max_tokens(), args.base_tokens + args.tokens_per_line * len(xs))
     # first answer + up to 2 length follow-ups; follow-ups without reasoning cost seconds, so one more round
     rounds = 4 if args.fix_effort == "low" else 3
@@ -312,7 +332,14 @@ def group(job, depth=0, low=False):
                   f"({calls[-1]['finish']}, {len(got)} back); next scale {planner.scale:.2f}, "
                   f"{planner.tok_s:.0f} tok/s", flush=True)
         if attempt == 0 and not got and calls[-1]["finish"] == "length" and not low:
-            return split(xs, lang, calls, depth)          # ran out of tokens while thinking: split, do not repeat
+            # ran out of tokens while thinking: one request without reasoning answers from those notes (about a
+            # minute) - instead of splitting and re-reasoning each half from scratch, one after another
+            print(f"  {lang} {len(xs)} lines: reasoning hit the limit -> answer from its notes without reasoning",
+                  flush=True)
+            o, c = group((xs, lang), depth + 1, low=True, notes=reasoning)
+            for r in o:
+                r["from_notes"] = True
+            return o, calls + c
         for x in xs:
             for text in got.get(x["id"], []):
                 rng = target_range(lang, x["dur"])
@@ -396,6 +423,7 @@ have = {(r["id"], r["lang"]) for out, _ in done for r in out}
 planner = Planner(langs)
 for lang in langs:
     planner.todo[lang] = [x for x in planner.todo[lang] if (x["id"], lang) not in have]
+planner.spread()
 if have:
     print(f"resume: {len(have)} lines already translated", flush=True)
 if args.dry_run:
@@ -410,7 +438,8 @@ est = sum(-(-planner.scale * planner.unscaled(planner.todo[lang], lang) // (args
           for lang in langs if planner.todo[lang]) if planner.auto else \
     sum(-(-len(planner.todo[lang]) // planner.fixed) for lang in langs)
 client = make_client(args, int(est))
-print(f"{sum(len(q) for q in planner.todo.values())} lines to do, batch {args.batch} (~{int(est)} first requests), count {args.count}, "
+print(f"{sum(len(q) for q in planner.todo.values())} lines to do, batch {planner.fixed or args.batch} "
+      f"(~{int(est)} first requests), count {args.count}, "
       f"max_tokens {planner.max_tokens()}, {args.workers} parallel, {args.model}", flush=True)
 t0 = time.perf_counter()
 _stop_live = threading.Event()

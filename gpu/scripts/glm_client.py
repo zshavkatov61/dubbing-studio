@@ -164,7 +164,7 @@ class GLM:
         # lower = earlier turn for a free slot; a run without one queues behind runs that started before it
         self.priority = float(os.environ.get("GLM_PRIORITY") or time.time())
         self._tls = threading.local()                    # per worker thread: seconds the last chat() queued
-        self.waiting = 0
+        self._waits = {}                                 # request slot id -> when it started waiting
         self.url = (SEC / "llm_url").read_text().strip().rstrip("/") + "/chat/completions"
         self._key = (SEC / "llm_key").read_text().strip()
         self.model, self.min_interval, self.extra = model, min_interval, dict(extra or {})
@@ -178,7 +178,8 @@ class GLM:
         """'3 requests streaming, 21 400 tokens so far (2 reasoning, 1 answering)' or None."""
         with self._live_lock:
             items = list(self.live.values())
-            waiting = self.waiting
+            # the 2 s spacing between request starts is not "waiting for a slot": only waits longer than 5 s count
+            waiting = sum(1 for t in self._waits.values() if time.monotonic() - t > 5)
         if not items and not waiting:
             return None
         ans = sum(1 for x in items if x["answering"])
@@ -189,7 +190,7 @@ class GLM:
             text += (f": {tok:,} tokens so far ({len(items) - ans} reasoning, {ans} answering), "
                      f"longest {longest:.0f} s").replace(",", " ")
         if waiting:
-            text += f"; {waiting} waiting for a free slot of the key (other runs use it)"
+            text += f"; {waiting} waiting for a free slot of the key (all 8 in use by other runs)"
         return text
 
     def queued_s(self):
@@ -198,12 +199,12 @@ class GLM:
 
     def _take_slot(self, rid):
         with self._live_lock:
-            self.waiting += 1
+            self._waits[rid] = time.monotonic()
         try:
             waited = self.slots.acquire(rid, self.priority, self.min_interval)
         finally:
             with self._live_lock:
-                self.waiting -= 1
+                self._waits.pop(rid, None)
         self._tls.queued = getattr(self._tls, "queued", 0.0) + waited
         self.requests += 1
 
