@@ -44,3 +44,6 @@ CELERY_TASK_EAGER_PROPAGATES = True
 # Quieter logs during tests.
 LOG_LEVEL = "WARNING"
 LOGGING["root"]["level"] = "WARNING"
+
+# Steps run one after another in the test thread (SQLite in memory is not shared with worker threads).
+DUBBING_PARALLEL_STEPS = False

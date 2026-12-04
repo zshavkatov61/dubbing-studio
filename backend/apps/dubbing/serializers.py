@@ -72,8 +72,12 @@ class JobListSerializer(serializers.ModelSerializer):
         return list(obj.steps.all())  # prefetched
 
     def get_current_step(self, obj) -> str | None:
-        cur = next((s for s in self._steps(obj) if s.state in (JobStep.State.RUNNING, JobStep.State.FAILED)), None)
-        return cur.title if cur else None
+        """The failed step, else every step running now (several run side by side): "Translation to en · Voicing ru"."""
+        steps = self._steps(obj)
+        failed = next((s for s in steps if s.state == JobStep.State.FAILED), None)
+        if failed:
+            return failed.title
+        return " · ".join(s.title for s in steps if s.state == JobStep.State.RUNNING) or None
 
     def get_steps_done(self, obj) -> int:
         return sum(s.state == JobStep.State.DONE for s in self._steps(obj))

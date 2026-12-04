@@ -259,6 +259,13 @@ class Planner:
         self.calibrated.set()
 
 
+def model_s(t0):
+    """Seconds since t0 without the time the request queued for a free slot of the key (shared with other runs):
+    the planner's speed estimate must see the model's time only."""
+    queued = client.queued_s() if hasattr(client, "queued_s") else 0.0
+    return max(0.0, time.perf_counter() - t0 - queued)
+
+
 def group(job, depth=0, low=False):
     """low=True: no reasoning (reasoning_effort low) - the fallback for 1-2 lines whose reasoning never ends within
     the request limit (e.g. garbled recognition the model keeps trying to decode)."""
@@ -281,7 +288,7 @@ def group(job, depth=0, low=False):
             extra = dict(reasoning_effort="low", max_tokens=3000) if no_think else dict(max_tokens=mt)
             r = client.chat(msgs, retry_timeout=not planner.speed_cap, **extra)
         except Exception as e:
-            calls.append(dict(seconds=round(time.perf_counter() - t0, 1), lines=len(xs) if attempt == 0 else None,
+            calls.append(dict(seconds=round(model_s(t0), 1), lines=len(xs) if attempt == 0 else None,
                               error=f"{type(e).__name__}: {e}"))
             if attempt == 0 and not low and ("timed out" in str(e) or isinstance(e, TimeoutError)):
                 planner.observe(xs, lang, mt, 300, "length")
@@ -292,7 +299,7 @@ def group(job, depth=0, low=False):
         got = parse(msg)
         reasoning = msg.get("reasoning_content") or msg.get("reasoning") or ""
         usage = r.get("usage", {})
-        calls.append(dict(seconds=round(time.perf_counter() - t0, 1), lines=len(xs) if attempt == 0 else None,
+        calls.append(dict(seconds=round(model_s(t0), 1), lines=len(xs) if attempt == 0 else None,
                           lang=lang, max_tokens=3000 if low else mt, no_reasoning=low or None,
                           predicted=round(planner.scale * planner.unscaled(xs, lang)) if attempt == 0 else None,
                           prompt_tokens=usage.get("prompt_tokens"), tokens=usage.get("completion_tokens"),

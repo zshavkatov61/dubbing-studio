@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-04 13:46+0500\n"
+"POT-Creation-Date: 2026-12-04 15:32+0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -19,596 +19,609 @@ msgstr ""
 "n%10<=4 && (n%100<12 || n%100>14) ? 1 : n%10==0 || (n%10>=5 && n%10<=9) || "
 "(n%100>=11 && n%100<=14)? 2 : 3);\n"
 
-#: admin.py:39 models.py:42
+#: apps/dubbing/admin.py:39 apps/dubbing/models.py:42
 msgid "Target languages"
 msgstr "Языки перевода"
 
-#: apps.py:8
+#: apps/dubbing/apps.py:8
 msgid "Dubbing"
 msgstr "Дубляж"
 
-#: languages.py:10 languages.py:22
+#: apps/dubbing/languages.py:10 apps/dubbing/languages.py:22
 msgid "Uzbek"
 msgstr "Узбекский"
 
-#: languages.py:11 languages.py:20
+#: apps/dubbing/languages.py:11 apps/dubbing/languages.py:20
 msgid "Russian"
 msgstr "Русский"
 
-#: languages.py:12 languages.py:21
+#: apps/dubbing/languages.py:12 apps/dubbing/languages.py:21
 msgid "English"
 msgstr "Английский"
 
-#: languages.py:13 languages.py:25
+#: apps/dubbing/languages.py:13 apps/dubbing/languages.py:25
 msgid "Chinese"
 msgstr "Китайский"
 
-#: languages.py:14 languages.py:26
+#: apps/dubbing/languages.py:14 apps/dubbing/languages.py:26
 msgid "Arabic"
 msgstr "Арабский"
 
-#: languages.py:15 languages.py:28
+#: apps/dubbing/languages.py:15 apps/dubbing/languages.py:28
 msgid "French"
 msgstr "Французский"
 
-#: languages.py:16 languages.py:27
+#: apps/dubbing/languages.py:16 apps/dubbing/languages.py:27
 msgid "Spanish"
 msgstr "Испанский"
 
-#: languages.py:23
+#: apps/dubbing/languages.py:23
 msgid "Kazakh"
 msgstr "Казахский"
 
-#: languages.py:24
+#: apps/dubbing/languages.py:24
 msgid "Turkish"
 msgstr "Турецкий"
 
-#: languages.py:29
+#: apps/dubbing/languages.py:29
 msgid "German"
 msgstr "Немецкий"
 
-#: languages.py:30
+#: apps/dubbing/languages.py:30
 msgid "Hindi"
 msgstr "Хинди"
 
-#: models.py:22
+#: apps/dubbing/models.py:22
 msgid "Queued"
 msgstr "В очереди"
 
-#: models.py:23 models.py:70
+#: apps/dubbing/models.py:23 apps/dubbing/models.py:70
 msgid "Running"
 msgstr "Выполняется"
 
-#: models.py:24 models.py:71 models.py:83
+#: apps/dubbing/models.py:24 apps/dubbing/models.py:71
+#: apps/dubbing/models.py:83
 msgid "Done"
 msgstr "Готово"
 
-#: models.py:25 models.py:72
+#: apps/dubbing/models.py:25 apps/dubbing/models.py:72
 msgid "Failed"
 msgstr "Ошибка"
 
-#: models.py:26 models.py:73
+#: apps/dubbing/models.py:26 apps/dubbing/models.py:73
 msgid "Cancelled"
 msgstr "Остановлено"
 
-#: models.py:36
+#: apps/dubbing/models.py:36
 msgid "Owner"
 msgstr "Владелец"
 
-#: models.py:38 models.py:77
+#: apps/dubbing/models.py:38 apps/dubbing/models.py:77
 msgid "Title"
 msgstr "Название"
 
-#: models.py:39
+#: apps/dubbing/models.py:39
 msgid "Video link"
 msgstr "Ссылка на видео"
 
-#: models.py:40
+#: apps/dubbing/models.py:40
 msgid "Uploaded file"
 msgstr "Загруженный файл"
 
-#: models.py:41
+#: apps/dubbing/models.py:41
 msgid "Source language"
 msgstr "Язык оригинала"
 
-#: models.py:43 models.py:79
+#: apps/dubbing/models.py:43 apps/dubbing/models.py:79
 msgid "State"
 msgstr "Состояние"
 
-#: models.py:44 models.py:82
+#: apps/dubbing/models.py:44 apps/dubbing/models.py:82
 msgid "Error"
 msgstr "Ошибка"
 
-#: models.py:45
+#: apps/dubbing/models.py:45
 msgid "Cancel requested"
 msgstr "Запрошена остановка"
 
-#: models.py:46
+#: apps/dubbing/models.py:46
 msgid "Celery task id"
 msgstr "ID задачи Celery"
 
-#: models.py:47
+#: apps/dubbing/models.py:47
 msgid "Work folder on the GPU host"
 msgstr "Рабочая папка на GPU-сервере"
 
-#: models.py:48 models.py:80
+#: apps/dubbing/models.py:48 apps/dubbing/models.py:80
 msgid "Started"
 msgstr "Начато"
 
-#: models.py:49 models.py:81
+#: apps/dubbing/models.py:49 apps/dubbing/models.py:81
 msgid "Finished"
 msgstr "Завершено"
 
-#: models.py:50 models.py:125
+#: apps/dubbing/models.py:50 apps/dubbing/models.py:125
 msgid "Video length, s"
 msgstr "Длина видео, с"
 
-#: models.py:52
+#: apps/dubbing/models.py:52
 msgid "Automatic resumes"
 msgstr "Автоматические возобновления"
 
-#: models.py:52
+#: apps/dubbing/models.py:52
 msgid "Times the watchdog put the job back after its worker died"
 msgstr "Сколько раз сторож вернул задачу в очередь после падения воркера"
 
-#: models.py:56
+#: apps/dubbing/models.py:56
 msgid "Dubbing job"
 msgstr "Задача дубляжа"
 
-#: models.py:57
+#: apps/dubbing/models.py:57
 msgid "Dubbing jobs"
 msgstr "Задачи дубляжа"
 
-#: models.py:69
+#: apps/dubbing/models.py:69
 msgid "Pending"
 msgstr "Ожидает"
 
-#: models.py:75 models.py:104
+#: apps/dubbing/models.py:75 apps/dubbing/models.py:104
 msgid "Job"
 msgstr "Задача"
 
-#: models.py:76
+#: apps/dubbing/models.py:76
 msgid "Key"
 msgstr "Ключ"
 
-#: models.py:78
+#: apps/dubbing/models.py:78
 msgid "Order"
 msgstr "Порядок"
 
-#: models.py:84 templates/dubbing/studio.html:89
-#: templates/dubbing/usage.html:64
+#: apps/dubbing/models.py:84 apps/dubbing/templates/dubbing/studio.html:89
+#: apps/dubbing/templates/dubbing/usage.html:64
 msgid "Total"
 msgstr "Всего"
 
-#: models.py:85
+#: apps/dubbing/models.py:85
 msgid "Log tail"
 msgstr "Конец лога"
 
-#: models.py:89
+#: apps/dubbing/models.py:89
 msgid "Job step"
 msgstr "Шаг задачи"
 
-#: models.py:90
+#: apps/dubbing/models.py:90
 msgid "Job steps"
 msgstr "Шаги задачи"
 
-#: models.py:99
+#: apps/dubbing/models.py:99
 msgid "Video"
 msgstr "Видео"
 
-#: models.py:100
+#: apps/dubbing/models.py:100
 msgid "Audio"
 msgstr "Аудио"
 
-#: models.py:101
+#: apps/dubbing/models.py:101
 msgid "Subtitles"
 msgstr "Субтитры"
 
-#: models.py:102
+#: apps/dubbing/models.py:102
 msgid "Translation table"
 msgstr "Таблица перевода"
 
-#: models.py:105 models.py:130
+#: apps/dubbing/models.py:105 apps/dubbing/models.py:130
 msgid "Language"
 msgstr "Язык"
 
-#: models.py:106
+#: apps/dubbing/models.py:106
 msgid "Kind"
 msgstr "Тип"
 
-#: models.py:107 templates/dubbing/studio.html:58
+#: apps/dubbing/models.py:107 apps/dubbing/templates/dubbing/studio.html:58
 msgid "File"
 msgstr "Файл"
 
-#: models.py:108
+#: apps/dubbing/models.py:108
 msgid "Size, bytes"
 msgstr "Размер, байт"
 
-#: models.py:111
+#: apps/dubbing/models.py:111
 msgid "Job output"
 msgstr "Результат задачи"
 
-#: models.py:112
+#: apps/dubbing/models.py:112
 msgid "Job outputs"
 msgstr "Результаты задачи"
 
-#: models.py:123
+#: apps/dubbing/models.py:123
 msgid "Job uid"
 msgstr "UID задачи"
 
-#: models.py:124
+#: apps/dubbing/models.py:124
 msgid "Job title"
 msgstr "Название задачи"
 
-#: models.py:129
+#: apps/dubbing/models.py:129
 msgid "Step"
 msgstr "Шаг"
 
-#: models.py:131
+#: apps/dubbing/models.py:131
 msgid "Model"
 msgstr "Модель"
 
-#: models.py:132 templates/dubbing/usage.html:52
+#: apps/dubbing/models.py:132 apps/dubbing/templates/dubbing/usage.html:52
 msgid "Requests"
 msgstr "Запросы"
 
-#: models.py:133 templates/dubbing/usage.html:52
+#: apps/dubbing/models.py:133 apps/dubbing/templates/dubbing/usage.html:52
 msgid "Prompt tokens"
 msgstr "Токены запроса"
 
-#: models.py:134 templates/dubbing/usage.html:53
+#: apps/dubbing/models.py:134 apps/dubbing/templates/dubbing/usage.html:53
 msgid "Completion tokens"
 msgstr "Токены ответа"
 
-#: models.py:136
+#: apps/dubbing/models.py:136
 msgid "Reasoning tokens"
 msgstr "Токены рассуждения"
 
-#: models.py:136
+#: apps/dubbing/models.py:136
 msgid "part of completion"
 msgstr "часть токенов ответа"
 
-#: models.py:140 models.py:141 templates/dubbing/studio.html:52
-#: templates/dubbing/studio.html:87 templates/dubbing/usage.html:7
-#: templates/dubbing/usage.html:31
+#: apps/dubbing/models.py:140 apps/dubbing/models.py:141
+#: apps/dubbing/templates/dubbing/studio.html:52
+#: apps/dubbing/templates/dubbing/studio.html:87
+#: apps/dubbing/templates/dubbing/usage.html:7
+#: apps/dubbing/templates/dubbing/usage.html:31
 msgid "LLM usage"
 msgstr "Расход LLM"
 
-#: serializers.py:136
+#: apps/dubbing/serializers.py:140
 msgid "Give either a video link or an uploaded file."
 msgstr "Нужна либо ссылка на видео, либо загруженный файл."
 
-#: serializers.py:138
+#: apps/dubbing/serializers.py:142
 msgid "The link must start with http:// or https://"
 msgstr "Ссылка должна начинаться с http:// или https://"
 
-#: serializers.py:140
+#: apps/dubbing/serializers.py:144
 msgid "The uploaded file was not found; upload it again."
 msgstr "Загруженный файл не найден, загрузите его ещё раз."
 
-#: serializers.py:143
+#: apps/dubbing/serializers.py:147
 msgid "A target language must differ from the source."
 msgstr "Язык перевода должен отличаться от языка оригинала."
 
-#: serializers.py:155
+#: apps/dubbing/serializers.py:159
 msgid "Unsupported file type."
 msgstr "Неподдерживаемый формат файла."
 
-#: serializers.py:161
+#: apps/dubbing/serializers.py:165
 #, python-format
 msgid "The file is larger than %(gb)s GB."
 msgstr "Файл больше %(gb)s ГБ."
 
-#: steps.py:11
+#: apps/dubbing/steps.py:11
 msgid "Fetch the video"
 msgstr "Загрузка видео"
 
-#: steps.py:12
+#: apps/dubbing/steps.py:12
 msgid "Voice apart from the background (Demucs)"
 msgstr "Голос отдельно от фона (Demucs)"
 
-#: steps.py:13
+#: apps/dubbing/steps.py:13
 #, python-format
 msgid "Speech recognition (%(asr)s)"
 msgstr "Распознавание речи (%(asr)s)"
 
-#: steps.py:14
+#: apps/dubbing/steps.py:14
 msgid "Who speaks when (3D-Speaker)"
 msgstr "Кто когда говорит (3D-Speaker)"
 
-#: steps.py:15
+#: apps/dubbing/steps.py:15
 msgid "Lines and emotions"
 msgstr "Реплики и эмоции"
 
-#: steps.py:16
+#: apps/dubbing/steps.py:16
 msgid "Who is who (GLM)"
 msgstr "Кто есть кто (GLM)"
 
-#: steps.py:20
+#: apps/dubbing/steps.py:20
 #, python-format
 msgid "Translation to %(lang)s (GLM)"
 msgstr "Перевод → %(lang)s (GLM)"
 
-#: steps.py:21
+#: apps/dubbing/steps.py:21
 #, python-format
 msgid "Voicing %(lang)s (OmniVoice)"
 msgstr "Озвучка %(lang)s (OmniVoice)"
 
-#: steps.py:22
+#: apps/dubbing/steps.py:22
 #, python-format
 msgid "Mix and video %(lang)s"
 msgstr "Сведение и видео %(lang)s"
 
-#: steps.py:24
+#: apps/dubbing/steps.py:24
 msgid "Translation table and files"
 msgstr "Таблица перевода и файлы"
 
-#: templates/dubbing/studio.html:7 templates/dubbing/studio.html:51
-#: templates/dubbing/usage.html:7 templates/dubbing/usage.html:32
+#: apps/dubbing/templates/dubbing/studio.html:7
+#: apps/dubbing/templates/dubbing/studio.html:51
+#: apps/dubbing/templates/dubbing/usage.html:7
+#: apps/dubbing/templates/dubbing/usage.html:32
 msgid "Dubbing Studio"
 msgstr "Студия дубляжа"
 
-#: templates/dubbing/studio.html:52
+#: apps/dubbing/templates/dubbing/studio.html:52
 msgid "Admin"
 msgstr "Админка"
 
-#: templates/dubbing/studio.html:57
+#: apps/dubbing/templates/dubbing/studio.html:57
 msgid "New job"
 msgstr "Новая задача"
 
-#: templates/dubbing/studio.html:58
+#: apps/dubbing/templates/dubbing/studio.html:58
 msgid "Link"
 msgstr "Ссылка"
 
-#: templates/dubbing/studio.html:59
+#: apps/dubbing/templates/dubbing/studio.html:59
 msgid "Video link (YouTube and others)"
 msgstr "Ссылка на видео (YouTube и др.)"
 
-#: templates/dubbing/studio.html:61
+#: apps/dubbing/templates/dubbing/studio.html:61
 msgid "Original language"
 msgstr "Язык оригинала"
 
-#: templates/dubbing/studio.html:63
+#: apps/dubbing/templates/dubbing/studio.html:63
 msgid "Translate into"
 msgstr "Перевести на"
 
-#: templates/dubbing/studio.html:64 templates/dubbing/studio.html:83
+#: apps/dubbing/templates/dubbing/studio.html:64
+#: apps/dubbing/templates/dubbing/studio.html:83
 msgid "Start the full cycle"
 msgstr "Запустить полный цикл"
 
-#: templates/dubbing/studio.html:66
+#: apps/dubbing/templates/dubbing/studio.html:66
 msgid ""
 "Steps: fetch → voice apart from the background → speech recognition → who "
 "speaks when → lines and emotions → who is who → translation → voicing with "
-"the characters' voices → video with the dub. Jobs run one at a time; a "
-"failed or stopped job resumes where it stopped."
+"the characters' voices → video with the dub. Independent steps and two jobs "
+"run side by side; a failed or stopped job resumes where it stopped."
 msgstr ""
 "Шаги: загрузка → голос отдельно от фона → распознавание → кто когда говорит "
 "→ реплики и эмоции → кто есть кто → перевод → озвучка голосами персонажей → "
-"видео с дубляжом. Задачи выполняются по очереди; упавшую или остановленную "
-"задачу можно продолжить с того же места."
+"видео с дубляжом. Независимые шаги и две задачи идут одновременно; упавшую "
+"или остановленную задачу можно продолжить с того же места."
 
-#: templates/dubbing/studio.html:68 templates/dubbing/usage.html:51
+#: apps/dubbing/templates/dubbing/studio.html:68
+#: apps/dubbing/templates/dubbing/usage.html:51
 msgid "Jobs"
 msgstr "Задачи"
 
-#: templates/dubbing/studio.html:68 templates/dubbing/studio.html:80
+#: apps/dubbing/templates/dubbing/studio.html:68
+#: apps/dubbing/templates/dubbing/studio.html:80
 msgid "none yet"
 msgstr "пока нет"
 
-#: templates/dubbing/studio.html:70
+#: apps/dubbing/templates/dubbing/studio.html:70
 msgid "Pick a job on the left or start a new one"
 msgstr "Выберите задачу слева или создайте новую"
 
-#: templates/dubbing/studio.html:78
+#: apps/dubbing/templates/dubbing/studio.html:78
 msgid "queued"
 msgstr "в очереди"
 
-#: templates/dubbing/studio.html:78
+#: apps/dubbing/templates/dubbing/studio.html:78
 msgid "running"
 msgstr "идёт"
 
-#: templates/dubbing/studio.html:78
+#: apps/dubbing/templates/dubbing/studio.html:78
 msgid "done"
 msgstr "готово"
 
-#: templates/dubbing/studio.html:79
+#: apps/dubbing/templates/dubbing/studio.html:79
 msgid "failed"
 msgstr "ошибка"
 
-#: templates/dubbing/studio.html:79
+#: apps/dubbing/templates/dubbing/studio.html:79
 msgid "stopped"
 msgstr "остановлено"
 
-#: templates/dubbing/studio.html:79
+#: apps/dubbing/templates/dubbing/studio.html:79
 msgid "waiting"
 msgstr "ждёт"
 
-#: templates/dubbing/studio.html:80
+#: apps/dubbing/templates/dubbing/studio.html:80
 msgid "step"
 msgstr "шаг"
 
-#: templates/dubbing/studio.html:80
+#: apps/dubbing/templates/dubbing/studio.html:80
 msgid "of"
 msgstr "из"
 
-#: templates/dubbing/studio.html:80
+#: apps/dubbing/templates/dubbing/studio.html:80
 msgid "lines"
 msgstr "реплик"
 
-#: templates/dubbing/studio.html:81
+#: apps/dubbing/templates/dubbing/studio.html:81
 msgid "Stop"
 msgstr "Остановить"
 
-#: templates/dubbing/studio.html:81
+#: apps/dubbing/templates/dubbing/studio.html:81
 msgid "Resume where it stopped"
 msgstr "Продолжить с места остановки"
 
-#: templates/dubbing/studio.html:81
+#: apps/dubbing/templates/dubbing/studio.html:81
 msgid "Delete"
 msgstr "Удалить"
 
-#: templates/dubbing/studio.html:82
+#: apps/dubbing/templates/dubbing/studio.html:82
 msgid "Delete the job and its files?"
 msgstr "Удалить задачу и все её файлы?"
 
-#: templates/dubbing/studio.html:82
+#: apps/dubbing/templates/dubbing/studio.html:82
 msgid "Deleted"
 msgstr "Удалено"
 
-#: templates/dubbing/studio.html:83
+#: apps/dubbing/templates/dubbing/studio.html:83
 msgid "created"
 msgstr "создана"
 
-#: templates/dubbing/studio.html:83
+#: apps/dubbing/templates/dubbing/studio.html:83
 msgid "work"
 msgstr "работа"
 
-#: templates/dubbing/studio.html:84
+#: apps/dubbing/templates/dubbing/studio.html:84
 msgid "Uploading"
 msgstr "Загрузка"
 
-#: templates/dubbing/studio.html:84
+#: apps/dubbing/templates/dubbing/studio.html:84
 msgid "Creating…"
 msgstr "Создаю…"
 
-#: templates/dubbing/studio.html:84
+#: apps/dubbing/templates/dubbing/studio.html:84
 msgid "waiting in the queue…"
 msgstr "ждёт очереди…"
 
-#: templates/dubbing/studio.html:85
+#: apps/dubbing/templates/dubbing/studio.html:85
 msgid "Speech recognition"
 msgstr "Распознавание"
 
-#: templates/dubbing/studio.html:85
+#: apps/dubbing/templates/dubbing/studio.html:85
 msgid "Video or audio, up to"
 msgstr "Видео или аудио, до"
 
-#: templates/dubbing/studio.html:85
+#: apps/dubbing/templates/dubbing/studio.html:85
 msgid "GB"
 msgstr "ГБ"
 
-#: templates/dubbing/studio.html:86
+#: apps/dubbing/templates/dubbing/studio.html:86
 msgid "translation table"
 msgstr "таблица перевода"
 
-#: templates/dubbing/studio.html:86
+#: apps/dubbing/templates/dubbing/studio.html:86
 msgid "h"
 msgstr "ч"
 
-#: templates/dubbing/studio.html:86
+#: apps/dubbing/templates/dubbing/studio.html:86
 msgid "min"
 msgstr "мин"
 
-#: templates/dubbing/studio.html:86
+#: apps/dubbing/templates/dubbing/studio.html:86
 msgid "s"
 msgstr "с"
 
-#: templates/dubbing/studio.html:87
+#: apps/dubbing/templates/dubbing/studio.html:87
 msgid "requests"
 msgstr "запросы"
 
-#: templates/dubbing/studio.html:87
+#: apps/dubbing/templates/dubbing/studio.html:87
 msgid "prompt tokens"
 msgstr "токены запроса"
 
-#: templates/dubbing/studio.html:88
+#: apps/dubbing/templates/dubbing/studio.html:88
 msgid "completion tokens"
 msgstr "токены ответа"
 
-#: templates/dubbing/studio.html:88 templates/dubbing/usage.html:53
+#: apps/dubbing/templates/dubbing/studio.html:88
+#: apps/dubbing/templates/dubbing/usage.html:53
 msgid "of them reasoning"
 msgstr "из них рассуждение"
 
-#: templates/dubbing/studio.html:88
+#: apps/dubbing/templates/dubbing/studio.html:88
 msgid "cost"
 msgstr "стоимость"
 
-#: templates/dubbing/studio.html:89
+#: apps/dubbing/templates/dubbing/studio.html:89
 msgid "Who is who"
 msgstr "Кто есть кто"
 
-#: templates/dubbing/studio.html:89
+#: apps/dubbing/templates/dubbing/studio.html:89
 msgid "Translation"
 msgstr "Перевод"
 
-#: templates/dubbing/usage.html:37
+#: apps/dubbing/templates/dubbing/usage.html:37
 msgid "Group by"
 msgstr "Группировать по"
 
-#: templates/dubbing/usage.html:39
+#: apps/dubbing/templates/dubbing/usage.html:39
 msgid "month"
 msgstr "месяцам"
 
-#: templates/dubbing/usage.html:40
+#: apps/dubbing/templates/dubbing/usage.html:40
 msgid "day"
 msgstr "дням"
 
-#: templates/dubbing/usage.html:43
+#: apps/dubbing/templates/dubbing/usage.html:43
 msgid "From"
 msgstr "С"
 
-#: templates/dubbing/usage.html:44
+#: apps/dubbing/templates/dubbing/usage.html:44
 msgid "To"
 msgstr "По"
 
-#: templates/dubbing/usage.html:45
+#: apps/dubbing/templates/dubbing/usage.html:45
 msgid "Show"
 msgstr "Показать"
 
-#: templates/dubbing/usage.html:46
+#: apps/dubbing/templates/dubbing/usage.html:46
 msgid "Download CSV"
 msgstr "Скачать CSV"
 
-#: templates/dubbing/usage.html:51
+#: apps/dubbing/templates/dubbing/usage.html:51
 msgid "Period"
 msgstr "Период"
 
-#: templates/dubbing/usage.html:51
+#: apps/dubbing/templates/dubbing/usage.html:51
 msgid "User"
 msgstr "Пользователь"
 
-#: templates/dubbing/usage.html:52
+#: apps/dubbing/templates/dubbing/usage.html:52
 msgid "Video, min"
 msgstr "Видео, мин"
 
-#: templates/dubbing/usage.html:54
+#: apps/dubbing/templates/dubbing/usage.html:54
 msgid "Tokens per video minute"
 msgstr "Токенов на минуту видео"
 
-#: templates/dubbing/usage.html:54
+#: apps/dubbing/templates/dubbing/usage.html:54
 msgid "Cost"
 msgstr "Стоимость"
 
-#: templates/dubbing/usage.html:70
+#: apps/dubbing/templates/dubbing/usage.html:70
 msgid "No LLM usage in this period."
 msgstr "За этот период расхода LLM нет."
 
-#: templates/dubbing/usage.html:72
+#: apps/dubbing/templates/dubbing/usage.html:72
 msgid ""
 "Tokens are counted from the LLM server's own answers (streamed usage). Usage "
 "stays here after a job is deleted."
-msgstr "Токены считаются по ответам самого сервера LLM. Расход остаётся в отчёте и после удаления задачи."
+msgstr ""
+"Токены считаются по ответам самого сервера LLM. Расход остаётся в отчёте и "
+"после удаления задачи."
 
-#: templates/dubbing/usage.html:73
+#: apps/dubbing/templates/dubbing/usage.html:73
 msgid ""
 "Set DUBBING_LLM_PRICE_PROMPT_PER_M / DUBBING_LLM_PRICE_COMPLETION_PER_M to "
 "show the cost."
-msgstr "Чтобы видеть стоимость, задайте DUBBING_LLM_PRICE_PROMPT_PER_M / DUBBING_LLM_PRICE_COMPLETION_PER_M."
+msgstr ""
+"Чтобы видеть стоимость, задайте DUBBING_LLM_PRICE_PROMPT_PER_M / "
+"DUBBING_LLM_PRICE_COMPLETION_PER_M."
 
-#: views.py:83
+#: apps/dubbing/views.py:83
 msgid "Stop the job first."
 msgstr "Сначала остановите задачу."
 
-#: views.py:96
+#: apps/dubbing/views.py:96
 msgid "cancelled"
 msgstr "остановлено"
 
-#: views.py:107
+#: apps/dubbing/views.py:107
 msgid "The job is already queued or running."
 msgstr "Задача уже в очереди или выполняется."
 
-#: views.py:109
+#: apps/dubbing/views.py:109
 msgid "The job is finished."
 msgstr "Задача уже завершена."
 

@@ -2,6 +2,8 @@
 No external services: storage, Celery and the GPU scripts are replaced with fakes."""
 
 import os
+import time
+from pathlib import Path
 from unittest import mock
 
 from django.test import override_settings
@@ -568,3 +570,162 @@ def test_usage_report_groups_and_exports_csv(client, user, superuser):
     client.force_login(superuser)
     r = client.get(reverse("dubbing:usage"))
     assert r.context["total"]["jobs"] == 2 and r.context["total"]["requests"] == 6  # staff see everyone
+
+
+# ---------------------------------------------------------------- parallel work
+
+
+def test_step_graph_runs_independent_steps_side_by_side():
+    keys = [k for k, _ in plan("uz", ["ru", "en"])]
+    assert runner_mod.deps("stt", keys) == ["fetch"] and runner_mod.deps("separate", keys) == ["fetch"]
+    assert set(runner_mod.deps("lines", keys)) == {"diarize", "separate"}
+    assert set(runner_mod.deps("tts:en", keys)) == {"translate:en", "separate"}
+    assert runner_mod.deps("translate:en", keys) == ["cast"]  # not after the other language
+    assert set(runner_mod.deps("report", keys)) == {"mix:ru", "mix:en"}
+    for k in keys:  # every dependency comes earlier in the plan: the graph has no cycles
+        assert all(keys.index(d) < keys.index(k) for d in runner_mod.deps(k, keys))
+
+
+@pytest.mark.django_db(transaction=True)
+def test_parallel_run_overlaps_steps_and_keeps_order(user, tmp_path):
+    """Real threads: Demucs and STT at the same time, a voiced language while the next one translates."""
+    import threading
+
+    job = make_job(user, targets=["ru", "en"])
+    spans, lock = {}, threading.Lock()
+
+    def stub(seconds):
+        def run(step, logfile, lang):
+            t0 = time.monotonic()
+            time.sleep(seconds)
+            with lock:
+                spans[step.key] = (t0, time.monotonic())
+
+        return run
+
+    with override_settings(DUBBING_BENCH_DIR=str(tmp_path), DUBBING_PARALLEL_STEPS=True):
+        r = fake_runner(job, tmp_path)
+        for n in ["fetch", "separate", "stt", "diarize", "lines", "cast", "tts", "mix", "report"]:
+            setattr(r, f"st_{n}", stub(0.3))
+        r.st_translate = lambda step, logfile, lang: stub(0.2 if lang == "ru" else 1.2)(step, logfile, lang)
+        assert r.run() == Job.State.DONE
+    keys = [s.key for s in job.steps.order_by("order")]
+    for k in keys:  # nothing started before what it needs had finished
+        assert all(spans[d][1] <= spans[k][0] for d in runner_mod.deps(k, keys)), k
+    overlap = lambda a, b: spans[a][0] < spans[b][1] and spans[b][0] < spans[a][1]  # noqa: E731
+    assert overlap("separate", "stt")
+    assert overlap("tts:ru", "translate:en") and overlap("translate:ru", "translate:en")
+
+
+def test_resource_ledger_budget_and_dead_holders(tmp_path):
+    import json as _json
+
+    from dubbing import resources
+
+    with override_settings(DUBBING_BENCH_DIR=str(tmp_path), DUBBING_GPU_BUDGET_GB=40, DUBBING_CPU_SLOTS=2):
+        assert resources.try_acquire("gpu", 22, "a/separate")
+        assert resources.try_acquire("gpu", 10, "b/tts")
+        assert not resources.try_acquire("gpu", 10, "c/tts")  # 22 + 10 + 10 > 40
+        resources.release("gpu", "a/separate")
+        assert resources.try_acquire("gpu", 10, "c/tts")
+        assert resources.try_acquire("cpu", 1, "a/mix") and resources.try_acquire("cpu", 1, "b/mix")
+        assert not resources.try_acquire("cpu", 1, "c/mix")
+        # a holder whose process died (crash, reboot) frees its share by itself
+        ledger = tmp_path / "locks/resources.json"
+        state = _json.loads(ledger.read_text())
+        for h in state:
+            h["pid"] = 999_999_999
+        ledger.write_text(_json.dumps(state))
+        assert resources.try_acquire("gpu", 40, "d/big") and resources.holders("gpu")[0]["owner"] == "d/big"
+        resources.release("gpu", "d/big")
+        assert resources.try_acquire("gpu", 100, "e/huge")  # more than the budget: runs alone instead of never
+
+
+@pytest.mark.django_db
+def test_step_waits_for_gpu_memory_and_says_so(user, tmp_path):
+    from dubbing import resources
+
+    job = make_job(user)
+    step = job.steps.get(key="separate")
+    with override_settings(DUBBING_BENCH_DIR=str(tmp_path), DUBBING_GPU_BUDGET_GB=40):
+        assert resources.try_acquire("gpu", 30, "Other video/abc/tts:en")
+        r = fake_runner(job, tmp_path)
+        polls = {"n": 0}
+
+        def fake_sleep(_s):
+            polls["n"] += 1
+            if polls["n"] == 2:  # the other job finishes
+                resources.release("gpu", "Other video/abc/tts:en")
+
+        with mock.patch("dubbing.resources.time.sleep", fake_sleep):
+            r.step_thread(step)
+    step.refresh_from_db()
+    assert "GPU memory" in step.log_tail and "Other video" in step.log_tail
+    assert resources.holders("gpu") == []  # given back after the step
+
+
+@pytest.mark.django_db
+def test_job_message_delivered_twice_runs_once(user):
+    from dubbing import tasks
+
+    job = make_job(user)
+    with mock.patch.object(runner_mod.Runner, "run", return_value=Job.State.DONE) as run:
+        assert tasks.run_job(job.pk) == Job.State.DONE
+        assert tasks.run_job(job.pk) == Job.State.RUNNING  # the duplicate finds it taken
+    assert run.call_count == 1
+
+
+def test_glm_slots_shared_limit_and_older_first(tmp_path):
+    """glm_client: never more than 8 requests in flight per key; a waiting request of the older run goes first."""
+    import sys
+    import threading
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "gpu/scripts"))
+    import glm_client
+
+    slots = glm_client.Slots(tmp_path)
+    inflight, peak, order, lock = [0], [0], [], threading.Lock()
+    release = threading.Event()
+
+    def one(rid, prio):
+        slots.acquire(rid, prio, poll=0.01)
+        with lock:
+            inflight[0] += 1
+            peak[0] = max(peak[0], inflight[0])
+            order.append(rid)
+        release.wait(5) if rid.startswith("new-first") else time.sleep(0.05)
+        with lock:
+            inflight[0] -= 1
+        slots.release(rid)
+
+    first = [threading.Thread(target=one, args=(f"new-first{i}", 2.0)) for i in range(8)]
+    for t in first:
+        t.start()
+    while len(order) < 8:
+        time.sleep(0.01)
+    later = [threading.Thread(target=one, args=(f"new-{i}", 2.0)) for i in range(4)]
+    later += [threading.Thread(target=one, args=(f"old-{i}", 1.0)) for i in range(4)]
+    for t in later:
+        t.start()
+    time.sleep(0.3)  # all are waiting now
+    release.set()
+    for t in first + later:
+        t.join()
+    assert peak[0] <= 8
+    rest = order[8:]
+    assert all(r.startswith("old") for r in rest[:4]), rest  # the older job's requests went first
+
+
+@pytest.mark.django_db
+def test_failed_language_does_not_stop_the_other(user, tmp_path):
+    job = make_job(user, targets=["ru", "en"])
+
+    def translate(step, logfile, lang):
+        if lang == "en":
+            raise runner_mod.InputError("broken")
+
+    with override_settings(DUBBING_BENCH_DIR=str(tmp_path)):
+        assert fake_runner(job, tmp_path, translate=translate).run() == Job.State.FAILED
+    state = dict(job.steps.values_list("key", "state"))
+    assert state["mix:ru"] == JobStep.State.DONE and state["translate:en"] == JobStep.State.FAILED
+    assert state["tts:en"] == state["report"] == JobStep.State.PENDING

@@ -281,12 +281,18 @@ DUBBING_GPU_QUEUE = config("DUBBING_GPU_QUEUE", default="gpu")
 # key answers of any length, so it is only a safety net against a dead connection (an answer this long would be
 # ~140k tokens). Set 300 for a key under the shared rule.
 DUBBING_GLM_TIMEOUT_S = config("DUBBING_GLM_TIMEOUT_S", default=3600, cast=int)
-# A job waits this long for another run on the same LLM key instead of failing (seconds).
-DUBBING_GLM_WAIT_LOCK = config("DUBBING_GLM_WAIT_LOCK", default=4 * 3600, cast=int)
 DUBBING_MAX_HOURS = config("DUBBING_MAX_HOURS", default=3.0, cast=float)
 DUBBING_MIN_FREE_GB = config("DUBBING_MIN_FREE_GB", default=15, cast=int)
 # Uploads go straight from the browser to the bucket (presigned PUT, single request: S3 limit 5 GB).
 DUBBING_MAX_UPLOAD_GB = config("DUBBING_MAX_UPLOAD_GB", default=5, cast=float)
+# Parallel work (runner.py, resources.py): steps of a job run side by side when they do not depend on each other,
+# and the GPU worker takes DUBBING_PARALLEL_JOBS jobs at once (scripts/gpu_worker.sh); what they use together is
+# limited by a ledger shared on the host: GPU memory budget (GB) and CPU slots. The LLM key's 8 request slots are
+# shared between all runs by glm_client.py (oldest job first).
+DUBBING_PARALLEL_JOBS = config("DUBBING_PARALLEL_JOBS", default=2, cast=int)
+DUBBING_PARALLEL_STEPS = config("DUBBING_PARALLEL_STEPS", default=True, cast=bool)
+DUBBING_GPU_BUDGET_GB = config("DUBBING_GPU_BUDGET_GB", default=40, cast=float)
+DUBBING_CPU_SLOTS = config("DUBBING_CPU_SLOTS", default=2, cast=int)
 # Self-healing (runner.py, tasks.watchdog): what a job does instead of failing.
 # LLM unreachable: wait, checking every DUBBING_LLM_CHECK_S, up to DUBBING_LLM_MAX_WAIT_H, then retry the step.
 DUBBING_LLM_URL_FILE = config("DUBBING_LLM_URL_FILE", default="~/stt_bench/.secrets/llm_url")

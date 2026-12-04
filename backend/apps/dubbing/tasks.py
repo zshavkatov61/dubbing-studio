@@ -10,7 +10,7 @@ from celery import shared_task
 
 from .models import Job, JobStep
 from .realtime import notify
-from .runner import Runner, WorkerStopping
+from .runner import Runner
 
 log = structlog.get_logger(__name__)
 
@@ -21,15 +21,19 @@ JOB_TIME_LIMIT = 36 * 60 * 60
 
 @shared_task(name="dubbing.run_job", time_limit=JOB_TIME_LIMIT + 300, soft_time_limit=JOB_TIME_LIMIT)
 def run_job(job_id: int) -> str:
-    """Runs on the GPU host worker (queue settings.DUBBING_GPU_QUEUE, concurrency 1: one job at a time)."""
-    job = Job.objects.filter(pk=job_id).first()
-    if job is None or job.state != Job.State.QUEUED:  # deleted, cancelled, or already taken by another delivery
+    """Runs on the GPU host worker (queue settings.DUBBING_GPU_QUEUE; DUBBING_PARALLEL_JOBS jobs side by side, their
+    steps share the GPU / CPU through resources.py)."""
+    # Claim the job atomically: a second delivery of the same message (watchdog re-send) must not run it twice.
+    if not Job.objects.filter(pk=job_id, state=Job.State.QUEUED).update(
+        state=Job.State.RUNNING, updated_at=timezone.now()
+    ):
+        job = Job.objects.filter(pk=job_id).first()  # deleted, cancelled, or already taken by another delivery
         return job.state if job else "deleted"
+    job = Job.objects.get(pk=job_id)
     runner = Runner(job)
 
-    def on_term(signum, frame):  # make gpu-restart / deploy: stop the step, hand the job to the next worker
-        runner.stop_current()
-        raise WorkerStopping
+    def on_term(signum, frame):  # make gpu-restart / deploy: stop the steps, hand the job to the next worker
+        runner.request_stop()
 
     previous = signal.signal(signal.SIGTERM, on_term)
     try:
@@ -89,9 +93,11 @@ def watchdog() -> dict:
             requeue_interrupted(job, f"no heartbeat since {timezone.localtime(last):%H:%M} (worker stopped?)")
             requeued.append(str(job.uid))
     lost = []
-    if not Job.objects.filter(state=Job.State.RUNNING).exists() and gpu_queue_length() == 0:
+    running = Job.objects.filter(state=Job.State.RUNNING).count()
+    if running < settings.DUBBING_PARALLEL_JOBS and gpu_queue_length() == 0:
+        # the worker has a free place and nothing waits in the queue, yet a job is queued: its message was lost
         waiting = Job.objects.filter(state=Job.State.QUEUED, updated_at__lt=now - timedelta(minutes=5))
-        for job in waiting.order_by("created_at")[:1]:  # one at a time: the worker runs them one by one anyway
+        for job in waiting.order_by("created_at")[:1]:  # one per round: the next one 2 min later if still needed
             Job.objects.filter(pk=job.pk).update(updated_at=now)
             enqueue(job)
             lost.append(str(job.uid))

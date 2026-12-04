@@ -34,7 +34,9 @@ cd /webapps/dubbing-studio && make gpu-cron
 
 Check it with `make gpu-status` and `tail -f gpu_worker.log`; after `git pull` restart it with `make gpu-restart` (not `tmux kill-session` — that leaves the worker running as an orphan; a second `make gpu-worker` refuses to start while one runs). Jobs heal themselves
 (LLM outages, a busy GPU, worker restarts — see [docs/dubbing.md](docs/dubbing.md#self-healing-nobody-has-to-watch-a-job)),
-and the studio page updates live over a WebSocket.
+and the studio page updates live over a WebSocket. Steps that do not depend on each other run side by side, and
+the worker takes 2 jobs at once (GPU memory, CPU and the LLM key's 8 request slots are shared, oldest job first —
+[docs/dubbing.md](docs/dubbing.md#parallel-work-nothing-waits-without-a-reason)).
 Server setup: [docs/dubbing.md](docs/dubbing.md).
 
 ### Updating the server

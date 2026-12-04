@@ -29,7 +29,31 @@ browser ──▶ nginx ──▶ backend (Docker) ──▶ Postgres / Redis (D
 | report | translation table per language; all results uploaded to the bucket | `dub` |
 
 A step whose outputs exist is skipped, so **Resume** continues a failed / stopped job where it stopped. **Stop**
-sets a flag; the worker kills the running step's process group within ~10 s.
+sets a flag; the worker kills the running steps' process groups within ~10 s.
+
+## Parallel work (nothing waits without a reason)
+
+The steps form a graph, not a queue — a step starts as soon as what it needs is done:
+
+```
+fetch ─┬─ separate (Demucs) ─────────────┬─ lines ─ cast ─┬─ translate:ru ─ tts:ru ─ mix:ru ─┐
+       └─ stt ─ diarize ─────────────────┘                └─ translate:en ─ tts:en ─ mix:en ─┴─ report
+                                    (tts also needs separate: voice references come from the voice stem)
+```
+
+- Demucs and speech recognition run at the same time; a translated language is voiced and mixed while the next one
+  is still translating; a failed language does not stop the others (the job fails at the end, resume redoes the rest).
+- The GPU worker runs `DUBBING_PARALLEL_JOBS` jobs at once (default 2: the host has 47 GB RAM), so one job uses the
+  GPU while another one waits for the LLM.
+- What they use together is limited on the host by a shared ledger (`apps/dubbing/resources.py`, `NEEDS` in
+  `runner.py`): GPU memory `DUBBING_GPU_BUDGET_GB` (40 of 48; Demucs 22, voicing 10, speech recognition 8,
+  diarization 6, emotions 4) and `DUBBING_CPU_SLOTS` (2 mixes / reports at once). A step waiting for its turn shows
+  "waiting for 22 GB of GPU memory - in use by <job>: <step>". A holder that died frees its share by itself.
+- The LLM key's **8 request slots are shared by all runs** (`gpu/scripts/glm_client.py`, a ledger under flock):
+  never more than 8 requests in flight per key (the shared rule), and a free slot goes to the oldest job first, then
+  to its earlier step — the next language or the next job only fills slots the first one leaves idle (e.g. while its
+  last slow batches finish). The translation log shows "N waiting for a free slot of the key" meanwhile.
+- `DUBBING_PARALLEL_STEPS=0` runs the steps one after another (debugging).
 
 ## Self-healing (nobody has to watch a job)
 
@@ -82,8 +106,8 @@ only for that install step.
    **browser** uses for the bucket — uploads go straight from the browser to MinIO (presigned PUT), and videos play
    from it. MinIO's default CORS allows any origin; with S3 or a locked-down MinIO allow `PUT` from the studio origin.
 3. LLM key: the translation scripts read `~/stt_bench/.secrets/llm_url` and `llm_key` (chmod 600) — never put the
-   key in `.env`, code or logs. The shared GLM rules (≤ 8 parallel requests, backoff, one run per key) are enforced
-   in `gpu/scripts/glm_client.py`. Request timeout: `DUBBING_GLM_TIMEOUT_S` (3600 — the administrator allowed this key
+   key in `.env`, code or logs. The shared GLM rules (≤ 8 parallel requests per key — shared by all runs on the host,
+   backoff) are enforced in `gpu/scripts/glm_client.py`. Request timeout: `DUBBING_GLM_TIMEOUT_S` (3600 — the administrator allowed this key
    answers of any length; set 300 for a key under the shared 300 s rule).
 4. Keep the worker running: **`make gpu-cron`** (once) — a user crontab, no sudo: it starts the worker in the tmux
    session `gpuworker` at boot and checks every minute that it is alive (`gpu_worker_watchdog.log` lists restarts).
@@ -103,7 +127,8 @@ and `make gpu-cleanup delete` removes them.
 |---|---|
 | translate step fails with "N lines not translated" | the LLM server was unreachable (HTTP 000 / timeouts). Resume when it is back: only those lines are redone. |
 | a step fails with "GPU busy" | another process holds GPU memory (e.g. a vLLM server). Free it and resume. |
-| a job waits at "Who is who" / translation | another run is using the LLM key (`GLM_WAIT_LOCK`, up to `DUBBING_GLM_WAIT_LOCK` s). |
+| translation log: "N waiting for a free slot of the key" | an older job (or the previous language) uses the key's 8 request slots; this run gets every slot they leave idle. |
+| a step says "waiting for … GB of GPU memory" | other jobs' steps use the GPU budget; it starts when they finish. Raise `DUBBING_GPU_BUDGET_GB` only if the GPU has room. |
 | upload fails in the browser | the browser cannot reach `DJANGO_MINIO_CUSTOM_URL`, or CORS on the bucket blocks `PUT`. |
 | video does not play in Safari | the source was AV1; links are fetched as H.264 first, uploaded files are used as they are. |
 | Arabic STT: `libcublas.so.12` not found | the runner sets `LD_LIBRARY_PATH` to the CUDA libs inside `envs/fw`; check they are installed there. |

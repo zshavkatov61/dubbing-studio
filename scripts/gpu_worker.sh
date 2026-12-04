@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The dubbing GPU worker: runs on the GPU HOST, outside Docker, because the pipeline steps use the model
-# environments in DUBBING_BENCH_DIR (~/stt_bench/envs/*) and the GPU directly. It serves only the `gpu` queue with
-# concurrency 1 (one job at a time on the one GPU) and talks to the stack through 127.0.0.1:
+# environments in DUBBING_BENCH_DIR (~/stt_bench/envs/*) and the GPU directly. It serves only the `gpu` queue,
+# DUBBING_PARALLEL_JOBS jobs at once (default 2; their steps share the GPU memory / CPU through a ledger, and the
+# LLM key's 8 request slots, so they never overload anything) and talks to the stack through 127.0.0.1:
 #   Postgres  HOST_DB_PORT (15432)   Redis  HOST_REDIS_PORT (16379)   MinIO  MINIO_PORT (9000)
 # Usage: scripts/gpu_worker.sh            (foreground; run it in tmux or as a systemd --user service)
 #        scripts/gpu_worker.sh cleanup [delete]   (work folders of deleted jobs: list, or delete them)
@@ -50,4 +51,6 @@ if [ "${1:-}" = "cleanup" ]; then
   fi
   exec "$UV" run --no-sync python manage.py dubbing_cleanup
 fi
-exec "$UV" run --no-sync celery -A config worker -Q "${DUBBING_GPU_QUEUE:-gpu}" -c 1 -n "gpu@%h" --loglevel=INFO
+# -O fair: a job message goes to a free process only (none waits behind a long job in a busy one).
+exec "$UV" run --no-sync celery -A config worker -Q "${DUBBING_GPU_QUEUE:-gpu}" -c "${DUBBING_PARALLEL_JOBS:-2}" \
+  -O fair --prefetch-multiplier 1 -n "gpu@%h" --loglevel=INFO

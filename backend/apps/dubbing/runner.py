@@ -19,19 +19,27 @@ Self-healing - a job finishes without anyone watching it:
 - cancel: the API sets Job.cancel_requested; the runner polls it (also while waiting) and kills the step's process
   group;
 - every change is pushed to the studio pages over WebSocket (realtime.notify);
-- the GLM rules (<= 8 parallel, backoff, 300 s timeout, one run per key) are enforced by gpu/scripts/glm_client.py;
-  GLM_WAIT_LOCK makes a job wait for another GLM run instead of failing.
+- the GLM rules (<= 8 parallel requests per key across all runs, backoff) are enforced by gpu/scripts/glm_client.py.
+
+Parallel work: the steps form a graph (deps) - independent steps run at the same time in threads (Demucs next to
+speech recognition; a translated language is voiced and mixed while the next one translates); the GPU worker takes
+several jobs at once. What they may use together - GPU memory, CPU slots - is a ledger shared by all jobs on the host
+(resources.py, NEEDS); a step waiting for its turn says so on the page.
 """
 
+import contextlib
 import json
 import os
 import re
 import shutil
 import signal
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor
+from concurrent.futures import wait as wait_futures
 from pathlib import Path
 
 from django.conf import settings
@@ -41,7 +49,7 @@ from django.utils import timezone
 
 import structlog
 
-from . import usage
+from . import resources, usage
 from .languages import asr_for
 from .models import Job, JobOutput, JobStep
 from .realtime import notify
@@ -113,6 +121,62 @@ def llm_up() -> bool:
         return False
 
 
+def deps(key: str, keys: list[str]) -> list[str]:
+    """Steps that must be done before `key` starts; independent branches run side by side:
+    fetch -> separate (Demucs) || stt -> diarize; lines needs both (emotions are heard on the voice stem); then per
+    language translate -> tts -> mix, so a translated language is voiced and mixed while the next one translates."""
+    name, _, lang = key.partition(":")
+    return {
+        "fetch": [],
+        "separate": ["fetch"],
+        "stt": ["fetch"],
+        "diarize": ["stt"],
+        "lines": ["diarize", "separate"],
+        "cast": ["lines"],
+        "translate": ["cast"],
+        "tts": [f"translate:{lang}", "separate"],
+        "mix": [f"tts:{lang}"],
+        "report": [k for k in keys if k.startswith("mix:")],
+    }[name]
+
+
+# What a step holds on the host while it runs (resources.py), shared with the other jobs: GPU memory in GB, or a
+# CPU slot. LLM steps hold nothing here - glm_client.py shares the key's 8 request slots between all runs.
+NEEDS = {
+    "fetch": None,
+    "separate": ("gpu", 22),
+    "stt": ("gpu", 8),
+    "diarize": ("gpu", 6),
+    "lines": ("gpu", 4),
+    "cast": None,
+    "translate": None,
+    "tts": ("gpu", 10),
+    "mix": ("cpu", 1),
+    "report": ("cpu", 1),
+}
+
+
+class _Inline:
+    """Runs a submitted step at once in the calling thread (DUBBING_PARALLEL_STEPS=False: tests, debugging)."""
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def submit(self, fn, *args):
+        f = Future()
+        try:
+            f.set_result(fn(*args))
+        except BaseException as e:
+            f.set_exception(e)
+        return f
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
 def ensure_steps(job: Job) -> None:
     """Create the job's steps from the plan; keep the state of steps that already exist (resume)."""
     existing = {s.key: s for s in job.steps.all()}
@@ -128,7 +192,9 @@ def ensure_steps(job: Job) -> None:
 class Runner:
     def __init__(self, job: Job):
         self.job = job
-        self.proc = None  # the running step command (killed when the worker stops)
+        self.procs = set()  # running step commands: several steps run side by side
+        self.procs_lock = threading.Lock()
+        self.stopping = threading.Event()  # the worker is being stopped: the job goes to the next worker
         self.B = Path(settings.DUBBING_BENCH_DIR).expanduser()
         self.S = Path(settings.DUBBING_SCRIPTS_DIR).expanduser()
         self.J = self.B / "runs" / f"studio_{job.uid.hex[:12]}"
@@ -158,10 +224,12 @@ class Runner:
         self.changed()
 
     def wait(self, step, seconds, text):
-        """Sleep without going silent: heartbeat + status every 10 s, cancel honoured."""
+        """Sleep without going silent: heartbeat + status every 10 s, cancel and worker stop honoured."""
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             self.note(step, text)
+            if self.stopping.is_set():
+                raise WorkerStopping
             if self.cancel_requested():
                 raise Cancelled
             time.sleep(min(10, max(0.0, end - time.monotonic())))
@@ -216,7 +284,9 @@ class Runner:
             "HF_HOME": str(self.B / "models/hf"),
             "PYTHONUNBUFFERED": "1",
             "TOKENIZERS_PARALLELISM": "false",
-            "GLM_WAIT_LOCK": str(settings.DUBBING_GLM_WAIT_LOCK),
+            # the key's 8 request slots go to the oldest job first, and within a job to the earlier step: a later
+            # language (or the next job) only fills slots the first one leaves idle
+            "GLM_PRIORITY": f"{self.job.created_at.timestamp() + step.order / 1000:.3f}",
             "GLM_TIMEOUT": str(settings.DUBBING_GLM_TIMEOUT_S),
             "PATH": f"{self.B / 'bin'}:{os.environ.get('PATH', '')}",
             **(env or {}),
@@ -232,26 +302,38 @@ class Runner:
                 env=full_env,
                 start_new_session=True,  # own process group: a cancel stops the step and everything it started
             )
-            self.proc = p
-            last = 0.0
-            while p.poll() is None:
-                time.sleep(2)
-                if time.monotonic() - last > 10:
-                    last = time.monotonic()
-                    self.update_step(step, logfile)
-                    if self.cancel_requested():
+            with self.procs_lock:
+                self.procs.add(p)
+            try:
+                last = 0.0
+                while p.poll() is None:
+                    time.sleep(2)
+                    if self.stopping.is_set():
                         self.kill(p)
-                        raise Cancelled
-        self.proc = None
+                        raise WorkerStopping
+                    if time.monotonic() - last > 10:
+                        last = time.monotonic()
+                        self.update_step(step, logfile)
+                        if self.cancel_requested():
+                            self.kill(p)
+                            raise Cancelled
+            finally:
+                with self.procs_lock:
+                    self.procs.discard(p)
         self.update_step(step, logfile)
         if p.returncode != 0:
             tail = Path(logfile).read_text(errors="replace").splitlines()[-25:]
             raise StepError(f"exit code {p.returncode}\n" + "\n".join(tail))
 
-    def stop_current(self):
-        """Called from the worker's SIGTERM handler: stop the step command and everything it started."""
-        if self.proc is not None and self.proc.poll() is None:
-            self.kill(self.proc)
+    def request_stop(self):
+        """The worker's SIGTERM handler: every running step command (and what it started) gets SIGTERM now; the step
+        threads then finish killing them, raise WorkerStopping, and run() hands the job to the next worker."""
+        self.stopping.set()
+        with self.procs_lock:
+            procs = list(self.procs)
+        for p in procs:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(p.pid, signal.SIGTERM)
 
     @staticmethod
     def kill(p):
@@ -280,10 +362,13 @@ class Runner:
             return None
 
     def need_gpu(self, gb, step):
-        """Wait (up to DUBBING_GPU_MAX_WAIT_MIN) until the GPU has `gb` free - another process may hold it."""
+        """Wait until the GPU really has `gb` free (a process outside the studio may hold it): up to
+        DUBBING_GPU_MAX_WAIT_MIN, not counting the time other studio steps hold it (they finish by themselves)."""
         deadline = time.monotonic() + settings.DUBBING_GPU_MAX_WAIT_MIN * 60
         while (free := self.gpu_free_gb()) is not None and free < gb:
-            if time.monotonic() > deadline:
+            if len(resources.holders("gpu")) > 1:  # besides this step: our own steps, not a stranger
+                deadline = time.monotonic() + settings.DUBBING_GPU_MAX_WAIT_MIN * 60
+            elif time.monotonic() > deadline:
                 raise StepError(
                     f"GPU busy for {settings.DUBBING_GPU_MAX_WAIT_MIN} min: {free:.1f} GB free, {gb} needed"
                 )
@@ -595,6 +680,9 @@ class Runner:
 
     # ------------------------------------------------------------------ main loop
     def run(self):
+        """The job's steps as a graph: a step starts as soon as the steps it needs are done (deps) and the host
+        resource it holds is free (NEEDS, shared with the other jobs). A failed step stops only what depends on it -
+        another language goes on being voiced and mixed - and the job then fails; resume redoes the rest."""
         job = self.job
         ensure_steps(job)
         for d in (self.C, self.DUB, self.LOGS):
@@ -609,53 +697,112 @@ class Runner:
             updated_at=timezone.now(),
         )
         self.changed()
-        for step in job.steps.order_by("order"):
-            if step.state == JobStep.State.DONE:
-                continue
-            if self.cancel_requested():
-                return self.finish(Job.State.CANCELLED, "cancelled")
+        steps = {st.key: st for st in job.steps.order_by("order")}
+        keys = list(steps)
+        done = {k for k, st in steps.items() if st.state == JobStep.State.DONE}
+        running, failed, failure, cancelled, handed_over = {}, set(), None, False, False
+        pool = ThreadPoolExecutor if settings.DUBBING_PARALLEL_STEPS else _Inline
+        with pool(max_workers=len(keys)) as ex:
+            while True:
+                if not (cancelled or self.stopping.is_set()):
+                    if self.cancel_requested():
+                        cancelled = True
+                    else:
+                        for k in keys:
+                            if k in done or k in running or k in failed:
+                                continue
+                            if all(d in done for d in deps(k, keys)):
+                                running[k] = ex.submit(self.step_thread, steps[k])
+                if not running:
+                    break
+                wait_futures(list(running.values()), timeout=2, return_when=FIRST_COMPLETED)
+                for k in [k for k, f in running.items() if f.done()]:
+                    exc, step = running.pop(k).exception(), steps[k]
+                    if exc is None:
+                        done.add(k)
+                        db(
+                            JobStep.objects.filter(pk=step.pk).update,
+                            state=JobStep.State.DONE,
+                            finished_at=timezone.now(),
+                        )
+                    elif isinstance(exc, WorkerStopping):
+                        handed_over = True
+                        self.stopping.set()  # nothing new starts; the running steps stop too
+                        db(JobStep.objects.filter(pk=step.pk).update, state=JobStep.State.PENDING, error="")
+                    elif isinstance(exc, Cancelled):
+                        cancelled = True
+                        db(
+                            JobStep.objects.filter(pk=step.pk).update,
+                            state=JobStep.State.CANCELLED,
+                            finished_at=timezone.now(),
+                            error="cancelled",
+                        )
+                    else:
+                        log.warning("dubbing_step_failed", job=str(job.uid), step=k, error=str(exc)[:500])
+                        db(
+                            JobStep.objects.filter(pk=step.pk).update,
+                            state=JobStep.State.FAILED,
+                            finished_at=timezone.now(),
+                            error=str(exc)[-4000:],
+                        )
+                        failed.add(k)
+                        failure = failure or (step, exc)
+                    self.changed()
+        if cancelled:
+            return self.finish(Job.State.CANCELLED, "cancelled")
+        if handed_over or (self.stopping.is_set() and len(done) < len(keys)):
+            # the next worker continues this job: finished steps are kept, interrupted ones start over / resume
+            db(Job.objects.filter(pk=job.pk).update, state=Job.State.QUEUED, error="", updated_at=timezone.now())
+            from .tasks import enqueue  # here: tasks imports this module
+
+            enqueue(job)
+            self.changed()
+            log.warning("dubbing_job_handed_over", job=str(job.uid))
+            return Job.State.QUEUED
+        if failure:
+            step, exc = failure
+            return self.finish(Job.State.FAILED, f"{step.title}: {str(exc).splitlines()[0][:300]}")
+        return self.finish(Job.State.DONE, "")
+
+    def step_thread(self, step):
+        """One step (in its own thread): wait for its host resource - the reason is shown on the page, cancel and
+        worker stop honoured - then run it with the self-healing rules and give the resource back."""
+        try:
             db(
                 JobStep.objects.filter(pk=step.pk).update,
                 state=JobStep.State.RUNNING,
                 started_at=timezone.now(),
                 finished_at=None,
                 error="",
+                log_tail="",
                 updated_at=timezone.now(),
             )
             self.changed()
-            log.info("dubbing_step_start", job=str(job.uid), step=step.key)
-            try:
-                self.run_step(step)
-            except WorkerStopping:
-                # the next worker continues this job: finished steps are kept, this one starts over / resumes
-                db(JobStep.objects.filter(pk=step.pk).update, state=JobStep.State.PENDING, error="")
-                db(Job.objects.filter(pk=job.pk).update, state=Job.State.QUEUED, error="", updated_at=timezone.now())
-                from .tasks import enqueue  # here: tasks imports this module
+            log.info("dubbing_step_start", job=str(self.job.uid), step=step.key)
+            need = NEEDS[step.key.partition(":")[0]]
+            if need is None:
+                return self.run_step(step)
+            kind, amount = need
+            owner = f"{(self.job.title or 'job')[:40]}/{self.job.uid.hex[:8]}/{step.key}"
+            told = {"at": 0.0}
 
-                enqueue(job)
-                self.changed()
-                log.warning("dubbing_job_handed_over", job=str(job.uid), step=step.key)
-                return Job.State.QUEUED
-            except Cancelled:
-                db(
-                    JobStep.objects.filter(pk=step.pk).update,
-                    state=JobStep.State.CANCELLED,
-                    finished_at=timezone.now(),
-                    error="cancelled",
-                )
-                return self.finish(Job.State.CANCELLED, "cancelled")
-            except Exception as e:
-                log.warning("dubbing_step_failed", job=str(job.uid), step=step.key, error=str(e)[:500])
-                db(
-                    JobStep.objects.filter(pk=step.pk).update,
-                    state=JobStep.State.FAILED,
-                    finished_at=timezone.now(),
-                    error=str(e)[-4000:],
-                )
-                return self.finish(Job.State.FAILED, f"{step.title}: {str(e).splitlines()[0][:300]}")
-            db(JobStep.objects.filter(pk=step.pk).update, state=JobStep.State.DONE, finished_at=timezone.now())
-            self.changed()
-        return self.finish(Job.State.DONE, "")
+            def on_wait(text):
+                if self.stopping.is_set():
+                    raise WorkerStopping
+                if time.monotonic() - told["at"] >= 15:  # status + heartbeat, not a DB write every poll
+                    told["at"] = time.monotonic()
+                    self.note(step, text)
+                    if self.cancel_requested():
+                        raise Cancelled
+
+            resources.acquire(kind, amount, owner, on_wait=on_wait)
+            try:
+                return self.run_step(step)
+            finally:
+                resources.release(kind, owner)
+        finally:
+            if settings.DUBBING_PARALLEL_STEPS:
+                connection.close()  # this thread's own database connection
 
     def run_step(self, step):
         """One step with the self-healing rules: wait for the LLM / retry transient failures / fail bad input."""

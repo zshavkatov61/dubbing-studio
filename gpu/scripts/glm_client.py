@@ -1,12 +1,15 @@
 """Client for the shared GLM server (OpenAI-compatible) that enforces the server's rules:
-  - at most 8 parallel requests per key (the caller's thread pool size is checked here);
+  - at most 8 parallel requests per key - across ALL runs on this host: every request takes one of 8 shared slots
+    (a ledger file under flock; holders that died are dropped by pid). Several runs (two languages, the next job)
+    share the slots; a waiting request with the lowest GLM_PRIORITY goes first (the studio: oldest job, earlier
+    step), so a later run only fills slots the first one leaves idle - e.g. while its last slow batches finish;
   - runs above 100 requests need prior agreement with the administrator -> refuse without approved=True;
     large runs in the evening / at night;
   - on 429/502/503/504 or a network timeout: pause 5, 10 s, at most 3 attempts; other errors are not retried;
   - client timeout: GLM_TIMEOUT seconds (default 300, the shared rule). 2026-12-04: the administrator allowed
     answers of any length for the current key -> the studio sets GLM_TIMEOUT=3600 (a safety net against dead
-    connections, not a limit on the answer); one run at a time from this key (lock file);
-  - request starts spaced by min_interval (non-reasoning replies come in ~1 s and otherwise hit 429).
+    connections, not a limit on the answer);
+  - request starts spaced by min_interval across all runs (non-reasoning replies come in ~1 s and otherwise hit 429).
 Streaming (GLM_STREAM=1, default): the answer arrives as server-sent events, so
   - a stalled server is noticed after GLM_IDLE_TIMEOUT s without a chunk (default 120) and the request is retried,
     instead of waiting out the whole timeout;
@@ -26,6 +29,74 @@ from pathlib import Path
 
 SEC = Path.home() / "stt_bench/.secrets"
 RETRY_HTTP = {429, 502, 503, 504}
+MAX_PARALLEL = 8                                         # per key, the shared rule
+
+
+def _alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+class Slots:
+    """The key's request slots, shared by every process on this host (file ledger under flock)."""
+
+    def __init__(self, folder=SEC, size=MAX_PARALLEL):
+        self.lock_path, self.path, self.size = folder / "glm_slots.lock", folder / "glm_slots.json", size
+
+    def _edit(self, fn):
+        with open(self.lock_path, "a") as lk:
+            fcntl.flock(lk, fcntl.LOCK_EX)
+            try:
+                st = json.loads(self.path.read_text()) if self.path.exists() else {}
+            except ValueError:
+                st = {}
+            st = {"inflight": [h for h in st.get("inflight", []) if _alive(h["pid"])],
+                  "waiting": [h for h in st.get("waiting", []) if _alive(h["pid"])],
+                  "last_start": st.get("last_start", 0.0)}
+            out = fn(st)
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(st))
+            os.replace(tmp, self.path)
+            return out
+
+    def acquire(self, rid, priority, min_interval=0.0, poll=0.5):
+        """Blocks until this request may start; returns the seconds it waited."""
+        me = {"pid": os.getpid(), "id": rid, "prio": priority, "ts": time.time()}
+        t0 = time.monotonic()
+
+        def take(st):
+            if not any(h["id"] == rid and h["pid"] == me["pid"] for h in st["waiting"]):
+                st["waiting"].append(me)
+            first = min(st["waiting"], key=lambda h: (h["prio"], h["ts"]))
+            if len(st["inflight"]) >= self.size or first["id"] != rid or first["pid"] != me["pid"]:
+                return False
+            if time.time() - st["last_start"] < min_interval:
+                return False
+            st["waiting"] = [h for h in st["waiting"] if not (h["id"] == rid and h["pid"] == me["pid"])]
+            st["inflight"].append({"pid": me["pid"], "id": rid, "since": time.time()})
+            st["last_start"] = time.time()
+            return True
+
+        try:
+            while not self._edit(take):
+                time.sleep(poll)
+        except BaseException:
+            self._edit(lambda st: st.update(waiting=[h for h in st["waiting"]
+                                                     if not (h["id"] == rid and h["pid"] == me["pid"])]))
+            raise
+        return time.monotonic() - t0
+
+    def release(self, rid):
+        pid = os.getpid()
+        self._edit(lambda st: st.update(inflight=[h for h in st["inflight"] if not (h["id"] == rid and h["pid"] == pid)]))
+
+    def snapshot(self):
+        return self._edit(lambda st: (len(st["inflight"]), len(st["waiting"])))
 # Client timeout per request (seconds). The shared rule is <= 300 s; a key allowed answers of any length sets
 # GLM_TIMEOUT higher (the studio: 3600). Read when a request is sent, so a caller can set it in its environment.
 def timeout_s() -> float:
@@ -89,27 +160,16 @@ class GLM:
             raise SystemExit(f"GLM rules: this run needs {n_jobs}-{3 * n_jobs} requests (> 100). Agree volume, start "
                              f"time and duration with the administrator first (large runs in the evening / at night), "
                              f"then add --approved.")
-        self._lockf = open(SEC / "glm.lock", "w")
-        wait = float(os.environ.get("GLM_WAIT_LOCK", "0"))   # seconds to wait for another run (studio jobs: hours)
-        t_end, told = time.time() + wait, False
-        while True:
-            try:
-                fcntl.flock(self._lockf, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.time() >= t_end:
-                    raise SystemExit("another GLM run is in progress")
-                if not told:
-                    print("another GLM run is in progress - waiting for it to finish", flush=True)
-                    told = True
-                time.sleep(10)
+        self.slots = Slots()
+        # lower = earlier turn for a free slot; a run without one queues behind runs that started before it
+        self.priority = float(os.environ.get("GLM_PRIORITY") or time.time())
+        self._tls = threading.local()                    # per worker thread: seconds the last chat() queued
+        self.waiting = 0
         self.url = (SEC / "llm_url").read_text().strip().rstrip("/") + "/chat/completions"
         self._key = (SEC / "llm_key").read_text().strip()
         self.model, self.min_interval, self.extra = model, min_interval, dict(extra or {})
         self.params = dict(temperature=temperature, max_tokens=max_tokens, **self.extra)
         self.requests = 0
-        self._pace = threading.Lock()
-        self._last = 0.0
         self.live = {}                                   # request id -> {"tokens": n, "answering": bool, "since": t}
         self._live_lock = threading.Lock()
         self._next_id = 0
@@ -118,21 +178,34 @@ class GLM:
         """'3 requests streaming, 21 400 tokens so far (2 reasoning, 1 answering)' or None."""
         with self._live_lock:
             items = list(self.live.values())
-        if not items:
+            waiting = self.waiting
+        if not items and not waiting:
             return None
         ans = sum(1 for x in items if x["answering"])
         tok = sum(x["tokens"] for x in items)
-        longest = max(time.monotonic() - x["since"] for x in items)
-        return (f"{len(items)} request(s) streaming: {tok:,} tokens so far ({len(items) - ans} reasoning, "
-                f"{ans} answering), longest {longest:.0f} s").replace(",", " ")
+        text = f"{len(items)} request(s) streaming"
+        if items:
+            longest = max(time.monotonic() - x["since"] for x in items)
+            text += (f": {tok:,} tokens so far ({len(items) - ans} reasoning, {ans} answering), "
+                     f"longest {longest:.0f} s").replace(",", " ")
+        if waiting:
+            text += f"; {waiting} waiting for a free slot of the key (other runs use it)"
+        return text
 
-    def _wait_turn(self):
-        with self._pace:                                 # space out request starts across all worker threads
-            wait = self._last + self.min_interval - time.monotonic()
-            if wait > 0:
-                time.sleep(wait)
-            self._last = time.monotonic()
-            self.requests += 1
+    def queued_s(self):
+        """Seconds the calling thread's last chat() waited for a slot (not part of the model's time)."""
+        return getattr(self._tls, "queued", 0.0)
+
+    def _take_slot(self, rid):
+        with self._live_lock:
+            self.waiting += 1
+        try:
+            waited = self.slots.acquire(rid, self.priority, self.min_interval)
+        finally:
+            with self._live_lock:
+                self.waiting -= 1
+        self._tls.queued = getattr(self._tls, "queued", 0.0) + waited
+        self.requests += 1
 
     def chat(self, messages, retry_timeout=True, **override):
         """override: per-request params (e.g. max_tokens). retry_timeout=False: a non-streamed request that hit the
@@ -144,15 +217,17 @@ class GLM:
         body = json.dumps(dict(model=self.model, messages=messages, **params)).encode()
         req = urllib.request.Request(self.url, data=body, headers={"Authorization": f"Bearer {self._key}",
                                                                     "Content-Type": "application/json"})
+        self._tls.queued = 0.0
         for k in range(3):                               # at most 3 attempts; pauses 5, 10 s
-            self._wait_turn()
-            rid = None
+            with self._live_lock:
+                rid, self._next_id = self._next_id, self._next_id + 1
+            slot = f"{threading.get_ident()}-{rid}"
+            self._take_slot(slot)
             try:
                 if not stream:
                     with urllib.request.urlopen(req, timeout=timeout_s()) as r:
                         return json.loads(r.read())
                 with self._live_lock:
-                    rid, self._next_id = self._next_id, self._next_id + 1
                     self.live[rid] = {"tokens": 0, "answering": False, "since": time.monotonic()}
 
                 def on_chunk(n, answering, rid=rid):
@@ -169,9 +244,9 @@ class GLM:
                 if k == 2 or (timed_out and not retry_timeout and not stream):
                     raise
             finally:
-                if rid is not None:
-                    with self._live_lock:
-                        self.live.pop(rid, None)
+                self.slots.release(slot)
+                with self._live_lock:
+                    self.live.pop(rid, None)
             time.sleep(5 * 2 ** k)
 
 
