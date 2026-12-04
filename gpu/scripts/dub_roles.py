@@ -11,6 +11,7 @@ import argparse
 import json
 import os
 import re
+import threading
 import time
 from pathlib import Path
 
@@ -59,9 +60,19 @@ USER = (f"Episode: {m['source'].get('episode')}\n\nSpeaker labels with pitch-bas
 def ask(user, extra, max_tokens):
     glm = GLM(args.model, workers=1, n_jobs=1, max_tokens=max_tokens, extra=extra)
     t0 = time.perf_counter()
+    stop = threading.Event()
+
+    def live():  # the whole-episode cast list reasons for minutes: show it is alive
+        while not stop.wait(30):
+            line = glm.live_summary()
+            if line:
+                print(f"  {line}", flush=True)
+
+    threading.Thread(target=live, daemon=True).start()
     try:
         r = glm.chat([{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}])
     finally:
+        stop.set()
         glm._lockf.close()                               # release the per-key lock for the next request
     msg = r["choices"][0]["message"]
     log = dict(model=args.model, extra=extra, seconds=round(time.perf_counter() - t0, 1), usage=r.get("usage"),

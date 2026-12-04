@@ -400,11 +400,24 @@ client = make_client(args, int(est))
 print(f"{sum(len(q) for q in planner.todo.values())} lines to do, batch {args.batch} (~{int(est)} first requests), count {args.count}, "
       f"max_tokens {planner.max_tokens()}, {args.workers} parallel, {args.model}", flush=True)
 t0 = time.perf_counter()
+_stop_live = threading.Event()
+
+
+def live_progress():
+    """Every 30 s: what the streamed requests are doing (shown as the step's log on the studio page)."""
+    while not _stop_live.wait(30):
+        line = client.live_summary() if hasattr(client, "live_summary") else None
+        if line:
+            print(f"  {line}", flush=True)
+
+
+threading.Thread(target=live_progress, daemon=True).start()
 threads = [threading.Thread(target=worker, args=(k,)) for k in range(args.workers)]
 for t in threads:
     t.start()
 for t in threads:
     t.join()
+_stop_live.set()
 wall = time.perf_counter() - t0
 res = sorted((r for out, _ in done for r in out), key=lambda r: (langs.index(r["lang"]), r["id"]))
 calls = [c for _, cs in done for c in cs]
