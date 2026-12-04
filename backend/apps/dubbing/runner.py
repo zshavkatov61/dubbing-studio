@@ -178,7 +178,11 @@ class Runner:
         total = len(json.loads(man.read_text())["lines"])
         if name == "translate":
             part = self.DUB / f"translate_glm_{lang}_partial.jsonl"
-            done = sum(len(json.loads(x)["results"]) for x in part.read_text().splitlines()) if part.exists() else 0
+            done_ids = set()  # a resumed run appends redone groups: count each translated line once
+            if part.exists():
+                for row in part.read_text().splitlines():
+                    done_ids.update(r["id"] for r in json.loads(row)["results"] if r.get("text"))
+            done = len(done_ids)
         else:
             folder = self.DUB / "tts" / lang
             done = len(list(folder.glob("L*.wav"))) if folder.exists() else 0
@@ -202,6 +206,7 @@ class Runner:
             "PYTHONUNBUFFERED": "1",
             "TOKENIZERS_PARALLELISM": "false",
             "GLM_WAIT_LOCK": str(settings.DUBBING_GLM_WAIT_LOCK),
+            "GLM_TIMEOUT": str(settings.DUBBING_GLM_TIMEOUT_S),
             "PATH": f"{self.B / 'bin'}:{os.environ.get('PATH', '')}",
             **(env or {}),
         }
@@ -463,10 +468,19 @@ class Runner:
                     self.spk_words,
                     "--roles",
                     self.DUB / "roles.json",
+                    # Reasoning for meaning only (no syllable numbers: GLM recounts every variant otherwise),
+                    # length fixed without reasoning (3 versions, our counter picks). Test set: same meaning
+                    # quality as counting in the reasoning, ~2-6x fewer tokens (2026-12-04).
                     "--batch",
-                    "6",
+                    "12",
                     "--count",
-                    "quick",
+                    "none",
+                    "--fix",
+                    "versions",
+                    "--fix-effort",
+                    "low",
+                    "--fallback-at",
+                    "3",
                     "--max-tokens",
                     "0",
                     "--tok-s",

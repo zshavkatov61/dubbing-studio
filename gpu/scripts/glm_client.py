@@ -3,7 +3,9 @@
   - runs above 100 requests need prior agreement with the administrator -> refuse without approved=True;
     large runs in the evening / at night;
   - on 429/502/503/504 or a network timeout: pause 5, 10 s, at most 3 attempts; other errors are not retried;
-  - client timeout 300 s; one run at a time from this key (lock file);
+  - client timeout: GLM_TIMEOUT seconds (default 300, the shared rule). 2026-12-04: the administrator allowed
+    answers of any length for the current key -> the studio sets GLM_TIMEOUT=3600 (a safety net against dead
+    connections, not a limit on the answer); one run at a time from this key (lock file);
   - request starts spaced by min_interval (non-reasoning replies come in ~1 s and otherwise hit 429).
 Server notes: `enable_thinking: false` is ignored; `reasoning_effort: "low"` switches the reasoning off.
 URL and key are read from ~/stt_bench/.secrets/llm_url, llm_key (chmod 600) - never from code or the command line."""
@@ -18,7 +20,10 @@ from pathlib import Path
 
 SEC = Path.home() / "stt_bench/.secrets"
 RETRY_HTTP = {429, 502, 503, 504}
-TIMEOUT = 300                                    # server rule: client timeout <= 300 s
+# Client timeout per request (seconds). The shared rule is <= 300 s; a key allowed answers of any length sets
+# GLM_TIMEOUT higher (the studio: 3600). Read when a request is sent, so a caller can set it in its environment.
+def timeout_s() -> float:
+    return float(os.environ.get("GLM_TIMEOUT", "300"))
 
 
 class GLM:
@@ -61,7 +66,7 @@ class GLM:
             self.requests += 1
 
     def chat(self, messages, retry_timeout=True, **override):
-        """override: per-request params (e.g. max_tokens). retry_timeout=False: a request that hit the 300 s timeout
+        """override: per-request params (e.g. max_tokens). retry_timeout=False: a request that hit the timeout
         is not sent again (the caller splits the work instead)."""
         body = json.dumps(dict(model=self.model, messages=messages, **{**self.params, **override})).encode()
         req = urllib.request.Request(self.url, data=body, headers={"Authorization": f"Bearer {self._key}",
@@ -69,7 +74,7 @@ class GLM:
         for k in range(3):                               # at most 3 attempts; pauses 5, 10 s
             self._wait_turn()
             try:
-                with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+                with urllib.request.urlopen(req, timeout=timeout_s()) as r:
                     return json.loads(r.read())
             except urllib.error.HTTPError as e:
                 if e.code not in RETRY_HTTP or k == 2:

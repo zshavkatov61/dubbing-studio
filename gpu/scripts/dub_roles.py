@@ -9,6 +9,7 @@ Usage: dub_roles.py <set dir> [--src uz] [--max-tokens N] [--notes roles_log.jso
 -> <set>/roles.json {label: "Name, role, a man|woman"} for dub_translate_scene.py --roles, + roles_log.json."""
 import argparse
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -20,11 +21,14 @@ ap = argparse.ArgumentParser()
 ap.add_argument("set_dir")
 ap.add_argument("--src", default="", help="language of the episode (default: the manifest's, else uz)")
 ap.add_argument("--model", default="GLM-5.3-Flash-NVFP4")
-ap.add_argument("--max-tokens", type=int, default=10000, help="keep tok/s x this under the 300 s timeout")
+ap.add_argument("--max-tokens", type=int, default=0,
+                help="0 = from GLM_TIMEOUT (300 s -> 10000 tokens; a key allowed any length -> 32000)")
 ap.add_argument("--extra", default="", help='e.g. {"reasoning_effort": "low"}')
 ap.add_argument("--notes", default="", help="roles_log.json of an earlier attempt that ran out of tokens: its reasoning "
                                              "goes in as analysis notes (no reasoning in this request)")
 args = ap.parse_args()
+if not args.max_tokens:  # ~37 tok/s with a margin; the whole-episode cast list needs 10-15k tokens of reasoning
+    args.max_tokens = min(32000, int(37 * (float(os.environ.get("GLM_TIMEOUT", "300")) - 30)))
 D = Path(args.set_dir)
 m = json.loads((D / "manifest.json").read_text())
 SRC = args.src or m.get("lang", "uz")

@@ -3,7 +3,8 @@
 in one JSON. Lines outside their range are sent back together in one follow-up request with their counts (at most 2
 follow-ups per group; the closest version of each line is kept). One reasoning pass covers the whole group, so far fewer
 requests and tokens than one request per line (dub_translate.py), with the same prompt rules.
-Server rules are enforced by glm_client (<= 8 parallel, > 100 requests need --approved, backoff, 300 s timeout, lock).
+Server rules are enforced by glm_client (<= 8 parallel, > 100 requests need --approved, backoff, timeout, lock).
+Request time limit: GLM_TIMEOUT (default 300 s, the shared rule; the studio's key may answer at any length: 3600).
 With --episode-script (speaker_words json of the whole episode) every request carries the full episode script as a
 shared prefix (lines to translate are marked [Lxx] in it) instead of per-line context, so a batch can be any size; the
 limit is output time (reasoning ~1k tokens per line at ~50 tok/s under the 300 s timeout). --batch 0 = all lines of a
@@ -22,6 +23,7 @@ Usage: dub_translate_scene.py <set dir> [--batch 8|0|auto] [--langs ru,en] [--wo
 Writes translate_<tag>_log.json + translations_<tag>.json in dub_translate.py's format."""
 import argparse
 import json
+import os
 import re
 import threading
 import time
@@ -42,11 +44,13 @@ ap.add_argument("--approved", action="store_true")
 ap.add_argument("--tag", default="glm_scene")
 ap.add_argument("--url", default="")
 ap.add_argument("--max-tokens", type=int, default=10000,
-                help="per request; 0 = from the measured decode speed so a request ends within the 300 s timeout "
+                help="per request; 0 = from the measured decode speed so a request ends within GLM_TIMEOUT "
                      "(always so with --batch auto)")
 ap.add_argument("--roles", default="", help="JSON speaker label -> description (dub_roles.py); default: ROLE_EN")
 ap.add_argument("--tok-s", type=float, default=40.0, help="auto: prior GLM decode speed per request, tokens/s")
-ap.add_argument("--margin-s", type=float, default=30.0, help="auto: seconds kept free of the 300 s timeout (queue, prefill)")
+ap.add_argument("--margin-s", type=float, default=30.0, help="auto: seconds kept free of the timeout (queue, prefill)")
+ap.add_argument("--max-tokens-cap", type=int, default=32000,
+                help="auto: never ask for more than this per request (no batch needs more; it is split instead)")
 ap.add_argument("--fill", type=float, default=0.75, help="auto: pack predicted tokens up to this share of max_tokens")
 ap.add_argument("--context", type=int, default=250000, help="model context window, tokens")
 ap.add_argument("--extra", default="")
@@ -56,6 +60,11 @@ ap.add_argument("--dry-run", action="store_true", help="print the first request 
 ap.add_argument("--resume", action="store_true", help="keep the groups saved in translate_<tag>_partial.jsonl")
 ap.add_argument("--quick-count", action="store_true", help="= --count quick")
 ap.add_argument("--count", default="exact", choices=["exact", "quick", "free", "none"])
+ap.add_argument("--fix-effort", default="same", choices=["same", "low"],
+                help="length follow-ups: same = like the first request; low = without reasoning (the model gives "
+                     "versions, our counter picks - fast, no syllable counting in reasoning)")
+ap.add_argument("--fallback-at", type=int, default=2,
+                help="a batch of this many lines or fewer that does not fit the limit goes without reasoning at once")
 ap.add_argument("--fix", default="counts", choices=["counts", "versions"],
                 help="lines outside the range: counts = send the exact count and range back; versions = ask for 3 "
                      "versions about N%% shorter/longer (no syllable numbers) and pick the one in range")
@@ -196,7 +205,8 @@ class Planner:
     def max_tokens(self):
         if not self.speed_cap:
             return args.max_tokens
-        return int(self.tok_s * (300 - args.margin_s))
+        timeout = float(os.environ.get("GLM_TIMEOUT", "300"))
+        return min(args.max_tokens_cap, int(self.tok_s * (timeout - args.margin_s)))
 
     def unscaled(self, xs, lang):
         a, b = COST[args.count]
@@ -257,10 +267,13 @@ def group(job, depth=0, low=False):
     msgs = [{"role": "system", "content": system}, {"role": "user", "content": first_message(xs, lang)}]
     best, calls = {}, []
     mt = planner.max_tokens()
-    for attempt in range(3):
+    # first answer + up to 2 length follow-ups; follow-ups without reasoning cost seconds, so one more round
+    rounds = 4 if args.fix_effort == "low" else 3
+    for attempt in range(rounds):
         t0 = time.perf_counter()
         try:
-            extra = dict(reasoning_effort="low", max_tokens=3000) if low else dict(max_tokens=mt)
+            no_think = low or (attempt > 0 and args.fix_effort == "low")
+            extra = dict(reasoning_effort="low", max_tokens=3000) if no_think else dict(max_tokens=mt)
             r = client.chat(msgs, retry_timeout=not planner.speed_cap, **extra)
         except Exception as e:
             calls.append(dict(seconds=round(time.perf_counter() - t0, 1), lines=len(xs) if attempt == 0 else None,
@@ -328,7 +341,7 @@ def group(job, depth=0, low=False):
 
 
 def split(xs, lang, calls, depth):
-    if len(xs) <= 2:                                      # even 1-2 lines do not fit: translate them without reasoning
+    if len(xs) <= args.fallback_at:                       # even a few lines do not fit: translate them without reasoning
         print(f"  {lang} {[x['id'] for x in xs]}: no answer within the limit -> without reasoning", flush=True)
         o, c = group((xs, lang), depth + 1, low=True)
         for r in o:

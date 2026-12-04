@@ -23,7 +23,7 @@ browser ──▶ nginx ──▶ backend (Docker) ──▶ Postgres / Redis (D
 | diarize | 3D-Speaker CAM++, 1 s overlap at speaker changes, word → speaker with CAM++ voice checks | `3dspeaker`, `nemotron` |
 | lines | lines (one speaker, pauses < 0.8 s, cut at sentence ends), emotion2vec+, speaker pitch | `dub` |
 | cast | who is who (GLM, whole script); if the reasoning runs out of tokens, a second request writes the list from its notes | `dub` |
-| translate:&lt;lang&gt; | GLM with the whole episode script, 6 lines per request (smaller after a request that does not fit the 300 s limit), lines that miss their syllable range are sent back, 1–2 lines that never fit are translated without reasoning; resumes from its partial file | `dub` |
+| translate:&lt;lang&gt; | GLM with the whole episode script, 12 lines per request; the reasoning works on meaning only (no syllable numbers — GLM otherwise recounts every variant: 2–6× the tokens), lines that miss their syllable range get 3 shorter/longer versions **without reasoning** (up to 3 rounds) and our counter picks; a batch of ≤ 3 lines that still does not fit is translated without reasoning; resumes from its partial file | `dub` |
 | tts:&lt;lang&gt; | OmniVoice; voice and emotion cloned from the line itself (≥ 2 s) or the speaker's reference line; duration = the line's slot | `omnivoice` |
 | mix:&lt;lang&gt; | dub over the background stem, loudness matched per line, ×1.3 max speed-up, mp4 with the dub (track 1) and the original (track 2), srt | `dub` |
 | report | translation table per language; all results uploaded to the bucket | `dub` |
@@ -72,8 +72,9 @@ only for that install step.
    **browser** uses for the bucket — uploads go straight from the browser to MinIO (presigned PUT), and videos play
    from it. MinIO's default CORS allows any origin; with S3 or a locked-down MinIO allow `PUT` from the studio origin.
 3. LLM key: the translation scripts read `~/stt_bench/.secrets/llm_url` and `llm_key` (chmod 600) — never put the
-   key in `.env`, code or logs. The shared GLM rules (≤ 8 parallel requests, backoff, 300 s timeout, one run per key)
-   are enforced in `gpu/scripts/glm_client.py`.
+   key in `.env`, code or logs. The shared GLM rules (≤ 8 parallel requests, backoff, one run per key) are enforced
+   in `gpu/scripts/glm_client.py`. Request timeout: `DUBBING_GLM_TIMEOUT_S` (3600 — the administrator allowed this key
+   answers of any length; set 300 for a key under the shared 300 s rule).
 4. Keep the worker running: **`make gpu-cron`** (once) — a user crontab, no sudo: it starts the worker in the tmux
    session `gpuworker` at boot and checks every minute that it is alive (`gpu_worker_watchdog.log` lists restarts).
    Without a worker jobs stay `queued`. By hand: `tmux new -d -s gpuworker 'make gpu-worker 2>&1 | tee -a gpu_worker.log'`.
