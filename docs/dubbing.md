@@ -48,6 +48,16 @@ Live updates: the studio page holds a WebSocket (`/ws/dubbing/`, Django Channels
 and the API publish every change, so the page never reloads. If the socket drops, the page reconnects with backoff
 and asks the REST API every 15 s meanwhile. The backend runs ASGI (gunicorn + uvicorn workers); nginx proxies `/ws/`.
 
+
+## LLM usage (tokens)
+
+Every LLM step records its requests and tokens (prompt, completion, of them reasoning — taken from the server's own
+usage in the streamed answers) in `LLMUsage`, live while the step runs. The studio shows a table per job (by step,
+with totals); **LLM usage** in the studio header opens the report by day or month (users see their own, staff
+everyone's): jobs, video minutes, tokens, tokens per video minute, cost, CSV download. Rows stay after a job is
+deleted. Cost appears when prices are set in `.env`: `DUBBING_LLM_PRICE_PROMPT_PER_M`,
+`DUBBING_LLM_PRICE_COMPLETION_PER_M` (per 1M tokens), `DUBBING_LLM_CURRENCY`.
+
 ## Setting up the GPU host
 
 Requirements: Docker with Compose (installed by the administrator), `uv`, the NVIDIA driver, and the model

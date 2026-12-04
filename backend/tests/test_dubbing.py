@@ -473,3 +473,98 @@ def test_worker_stop_hands_job_to_next_worker(user, tmp_path):
     assert job.steps.get(key="fetch").state == JobStep.State.DONE
     assert job.steps.get(key="stt").state == JobStep.State.PENDING
     enq.assert_called_once()
+
+
+# ---------------------------------------------------------------- LLM usage accounting
+
+
+@pytest.mark.django_db
+def test_usage_from_logs_is_recorded_and_survives_job_deletion(user, tmp_path):
+    import json as _json
+
+    from dubbing import usage
+    from dubbing.models import LLMUsage
+
+    job = make_job(user, title="Episode")
+    Job.objects.filter(pk=job.pk).update(media_seconds=600)
+    job.refresh_from_db()
+    log = tmp_path / "translate_glm_ru_log.json"
+    log.write_text(
+        _json.dumps(
+            {
+                "call_log": [
+                    {"prompt_tokens": 20000, "tokens": 3000, "reasoning_tokens": 2500, "lines": 12},
+                    {"prompt_tokens": 20500, "tokens": 400, "reasoning_tokens": 0},
+                    {"error": "URLError: timed out", "lines": 12},
+                ]
+            }
+        )
+    )
+    numbers = usage.from_translation(log)
+    assert numbers == {"requests": 3, "prompt_tokens": 40500, "completion_tokens": 3400, "reasoning_tokens": 2500}
+    usage.record(job, "translate:ru", lang="ru", **numbers)
+    usage.record(job, "translate:ru", lang="ru", **{**numbers, "requests": 4})  # live update: same row
+    assert LLMUsage.objects.count() == 1 and LLMUsage.objects.get().requests == 4
+
+    roles = tmp_path / "roles_log.json"
+    roles.write_text(
+        _json.dumps(
+            {
+                "tries": [
+                    {
+                        "usage": {
+                            "prompt_tokens": 18000,
+                            "completion_tokens": 10000,
+                            "completion_tokens_details": {"reasoning_tokens": 10000},
+                        }
+                    },
+                    {"usage": {"prompt_tokens": 30000, "completion_tokens": 1900}},
+                ]
+            }
+        )
+    )
+    usage.record(job, "cast", **usage.from_cast(roles))
+    job.delete()
+    rows = LLMUsage.objects.all()
+    assert rows.count() == 2 and all(r.job_id is None and r.job_title == "Episode" for r in rows)  # history kept
+
+
+@pytest.mark.django_db
+def test_job_detail_shows_usage_and_cost(api, user):
+    from django.test import override_settings as ovs
+
+    from dubbing import usage
+
+    job = make_job(user)
+    usage.record(job, "cast", requests=2, prompt_tokens=1_000_000, completion_tokens=500_000, reasoning_tokens=400_000)
+    usage.record(job, "translate:ru", lang="ru", requests=10, prompt_tokens=2_000_000, completion_tokens=1_000_000)
+    r = api.get(f"/api/v1/dubbing/jobs/{job.uid}/")
+    assert [u["step"] for u in r.data["llm_usage"]] == ["cast", "translate:ru"]
+    assert r.data["llm_totals"]["completion_tokens"] == 1_500_000 and r.data["llm_totals"]["cost"] is None
+    with ovs(DUBBING_LLM_PRICE_PROMPT_PER_M=0.5, DUBBING_LLM_PRICE_COMPLETION_PER_M=2.0, DUBBING_LLM_CURRENCY="USD"):
+        r = api.get(f"/api/v1/dubbing/jobs/{job.uid}/")
+    assert r.data["llm_totals"]["cost"] == 4.5 and r.data["currency"] == "USD"  # 3M x 0.5 + 1.5M x 2
+
+
+@pytest.mark.django_db
+def test_usage_report_groups_and_exports_csv(client, user, superuser):
+    from dubbing import usage
+
+    mine = make_job(user)
+    Job.objects.filter(pk=mine.pk).update(media_seconds=1200)
+    mine.refresh_from_db()
+    usage.record(mine, "translate:ru", lang="ru", requests=5, prompt_tokens=100_000, completion_tokens=20_000)
+    theirs = make_job(superuser)
+    usage.record(theirs, "cast", requests=1, prompt_tokens=50_000, completion_tokens=5_000)
+
+    client.force_login(user)
+    r = client.get(reverse("dubbing:usage"))
+    assert r.status_code == 200
+    assert r.context["total"]["jobs"] == 1 and r.context["total"]["prompt_tokens"] == 100_000  # only own usage
+    assert r.context["total"]["video_min"] == 20.0 and r.context["total"]["tokens_per_min"] == 6000
+    csv_text = client.get(reverse("dubbing:usage"), {"format": "csv", "group": "day"}).content.decode()
+    assert csv_text.splitlines()[0].startswith("period,user,jobs,video_min") and "alice0" in csv_text
+
+    client.force_login(superuser)
+    r = client.get(reverse("dubbing:usage"))
+    assert r.context["total"]["jobs"] == 2 and r.context["total"]["requests"] == 6  # staff see everyone

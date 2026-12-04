@@ -16,4 +16,5 @@ api_urlpatterns = [
 
 page_urlpatterns = [
     path("studio/", views.studio, name="studio"),
+    path("studio/usage/", views.usage_report, name="usage"),
 ]

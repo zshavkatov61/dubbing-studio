@@ -48,7 +48,7 @@ class JobViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Destro
     filterset_fields = ("state", "src_lang")
 
     def get_queryset(self):
-        qs = Job.objects.prefetch_related("steps", "outputs")
+        qs = Job.objects.prefetch_related("steps", "outputs", "llm_usage")
         user = self.request.user
         return qs if user.is_staff else qs.filter(owner=user)
 
@@ -145,3 +145,105 @@ class UploadView(APIView):
             ExpiresIn=6 * 3600,
         )
         return Response({"upload_key": key, "url": url, "method": "PUT", "headers": {"Content-Type": content_type}})
+
+
+@login_required
+def usage_report(request):
+    """LLM usage by day or month (and user, for staff): jobs, video minutes, requests, tokens, tokens per video
+    minute, cost. ?format=csv downloads the same table. Users see their own usage, staff everyone's."""
+    import csv
+    from collections import defaultdict
+    from datetime import date, timedelta
+
+    from django.http import HttpResponse
+    from django.utils import timezone
+
+    from . import usage as u
+    from .models import LLMUsage
+
+    group = request.GET.get("group", "month") if request.GET.get("group") in ("day", "month") else "month"
+    today = timezone.localdate()
+    try:
+        since = date.fromisoformat(request.GET["since"]) if request.GET.get("since") else None
+        until = date.fromisoformat(request.GET["until"]) if request.GET.get("until") else today
+    except ValueError:
+        since, until = None, today
+    since = since or (today - timedelta(days=30 if group == "day" else 365))
+    rows = LLMUsage.objects.filter(created_at__date__gte=since, created_at__date__lte=until).select_related("owner")
+    if not request.user.is_staff:
+        rows = rows.filter(owner=request.user)
+    elif request.GET.get("user"):
+        rows = rows.filter(owner_id=request.GET["user"])
+
+    agg = defaultdict(lambda: {**dict.fromkeys(u.FIELDS, 0), "jobs": {}})
+    for r in rows:
+        d = timezone.localtime(r.created_at).date()
+        period = d if group == "day" else d.replace(day=1)
+        who = r.owner.get_username() if r.owner else "—"
+        a = agg[(period, who)]
+        for k in u.FIELDS:
+            a[k] += getattr(r, k)
+        a["jobs"][r.job_uid] = r.job_media_seconds or 0
+    table = []
+    for (period, who), a in sorted(agg.items(), key=lambda kv: (kv[0][0], kv[0][1]), reverse=True):
+        minutes = sum(a["jobs"].values()) / 60
+        tokens = a["prompt_tokens"] + a["completion_tokens"]
+        table.append(
+            {
+                "period": period.isoformat() if group == "day" else period.strftime("%Y-%m"),
+                "user": who,
+                "jobs": len(a["jobs"]),
+                "video_min": round(minutes, 1),
+                "requests": a["requests"],
+                "prompt_tokens": a["prompt_tokens"],
+                "completion_tokens": a["completion_tokens"],
+                "reasoning_tokens": a["reasoning_tokens"],
+                "tokens_per_min": round(tokens / minutes) if minutes else None,
+                "cost": u.cost(a["prompt_tokens"], a["completion_tokens"]),
+            }
+        )
+    total = {
+        k: sum(row[k] for row in table)
+        for k in ("jobs", "video_min", "requests", "prompt_tokens", "completion_tokens", "reasoning_tokens")
+    }
+    total["video_min"] = round(total["video_min"], 1)
+    total["tokens_per_min"] = (
+        round((total["prompt_tokens"] + total["completion_tokens"]) / total["video_min"])
+        if total["video_min"]
+        else None
+    )
+    total["cost"] = u.cost(total["prompt_tokens"], total["completion_tokens"])
+
+    if request.GET.get("format") == "csv":
+        resp = HttpResponse(content_type="text/csv; charset=utf-8")
+        resp["Content-Disposition"] = f'attachment; filename="llm-usage-{since}-{until}.csv"'
+        w = csv.writer(resp)
+        cols = [
+            "period",
+            "user",
+            "jobs",
+            "video_min",
+            "requests",
+            "prompt_tokens",
+            "completion_tokens",
+            "reasoning_tokens",
+            "tokens_per_min",
+            "cost",
+        ]
+        w.writerow(cols)
+        for row in table:
+            w.writerow([row[c] for c in cols])
+        return resp
+    return render(
+        request,
+        "dubbing/usage.html",
+        {
+            "table": table,
+            "total": total,
+            "group": group,
+            "since": since,
+            "until": until,
+            "currency": settings.DUBBING_LLM_CURRENCY if u.priced() else None,
+            "query": request.GET.urlencode(),
+        },
+    )

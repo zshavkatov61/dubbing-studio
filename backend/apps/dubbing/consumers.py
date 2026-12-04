@@ -59,7 +59,7 @@ class JobsConsumer(AsyncJsonWebsocketConsumer):
 
     # --- data (sync ORM in a thread) ---
     def _qs(self):
-        qs = Job.objects.prefetch_related("steps", "outputs")
+        qs = Job.objects.prefetch_related("steps", "outputs", "llm_usage")
         return qs if self.user.is_staff else qs.filter(owner=self.user)
 
     @database_sync_to_async

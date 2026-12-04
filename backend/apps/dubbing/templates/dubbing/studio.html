@@ -41,12 +41,15 @@ pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:
 .outs a{display:inline-block;margin:4px 10px 4px 0;color:var(--accent);text-decoration:none}
 video{width:100%;border-radius:10px;background:#000;margin-top:8px}
 .empty{color:var(--muted);padding:30px 0;text-align:center}
+.usage{width:100%;border-collapse:collapse;margin:10px 0 4px;font-size:13px}
+.usage th,.usage td{padding:4px 6px;border-bottom:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.usage th:first-child,.usage td:first-child{text-align:left}.usage th{color:var(--muted);font-weight:600}.usage tfoot td{font-weight:600}
 </style>
 </head>
 <body>
 <header>
   <h1>{% translate "Dubbing Studio" %}</h1>
-  <span class="muted">{{ request.user.get_username }} · <a href="{% url 'admin:index' %}">{% translate "Admin" %}</a></span>
+  <span class="muted">{{ request.user.get_username }} · <a href="{% url 'dubbing:usage' %}">{% translate "LLM usage" %}</a> · <a href="{% url 'admin:index' %}">{% translate "Admin" %}</a></span>
 </header>
 <main>
   <section>
@@ -81,6 +84,9 @@ const T = {
   uploading: "{% translate 'Uploading' %}", creating: "{% translate 'Creating…' %}", queue: "{% translate 'waiting in the queue…' %}",
   asr: "{% translate 'Speech recognition' %}", fileLabel: "{% translate 'Video or audio, up to' %}", gb: "{% translate 'GB' %}",
   page: "{% translate 'translation table' %}", h: "{% translate 'h' %}", min: "{% translate 'min' %}", s: "{% translate 's' %}",
+  llm: "{% translate 'LLM usage' %}", reqs: "{% translate 'requests' %}", ptok: "{% translate 'prompt tokens' %}",
+  ctok: "{% translate 'completion tokens' %}", rtok: "{% translate 'of them reasoning' %}", cost: "{% translate 'cost' %}",
+  total: "{% translate 'Total' %}", cast: "{% translate 'Who is who' %}", tr: "{% translate 'Translation' %}",
 };
 const ICON = {done:"✓", failed:"✕", running:"●", pending:"○", cancelled:"■"};
 const $ = s => document.querySelector(s);
@@ -206,7 +212,7 @@ function drawDetail(j){
   detail = j;
   const id = j.uid, D = $("#detail");
   if(D.dataset.id !== id){ D.dataset.id = id; D.dataset.vk = ""; D.dataset.ak = "";
-    D.innerHTML = `<div id="dHead"></div><div class="actions" id="dAct"></div><div id="dVids"></div><div class="outs" id="dOuts"></div><ul class="steps" id="dSteps"></ul>`; }
+    D.innerHTML = `<div id="dHead"></div><div class="actions" id="dAct"></div><div id="dVids"></div><div class="outs" id="dOuts"></div><div id="dUsage"></div><ul class="steps" id="dSteps"></ul>`; }
   const now = Date.now()/1000;
   const work = j.started_at ? (ts(j.finished_at) || now) - ts(j.started_at) : null;
   $("#dHead").innerHTML = `<h2>${esc(j.title || j.source_url || j.uid)}</h2>
@@ -231,7 +237,19 @@ function drawDetail(j){
   $("#dOuts").innerHTML = j.outputs.map(o => o.kind === "page"
     ? `<a href="${esc(o.url)}" target="_blank" rel="noopener">${T.page} (${o.lang}) ↗</a>`
     : `<a href="${esc(o.url)}" download>${esc(o.name)}</a>`).join("");
+  drawUsage(j);
   drawSteps();
+}
+function drawUsage(j){
+  const rows = j.llm_usage || [];
+  if(!rows.length){ $("#dUsage").innerHTML = ""; return; }
+  const n = x => (x ?? 0).toLocaleString();
+  const money = x => x == null ? "" : x.toFixed(x < 1 ? 4 : 2);
+  const withCost = j.currency != null;
+  const name = r => r.step === "cast" ? T.cast : `${T.tr} → ${r.lang}`;
+  const tr = (label, r) => `<tr><td>${esc(label)}</td><td>${n(r.requests)}</td><td>${n(r.prompt_tokens)}</td><td>${n(r.completion_tokens)}</td><td>${n(r.reasoning_tokens)}</td>${withCost ? `<td>${money(r.cost)}</td>` : ""}</tr>`;
+  $("#dUsage").innerHTML = `<table class="usage"><thead><tr><th>${T.llm}</th><th>${T.reqs}</th><th>${T.ptok}</th><th>${T.ctok}</th><th>${T.rtok}</th>${withCost ? `<th>${T.cost}, ${esc(j.currency)}</th>` : ""}</tr></thead>
+    <tbody>${rows.map(r => tr(name(r), r)).join("")}</tbody><tfoot>${tr(T.total, j.llm_totals)}</tfoot></table>`;
 }
 function drawSteps(){
   if(!detail || !$("#dSteps")) return;

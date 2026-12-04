@@ -1,0 +1,77 @@
+{% load i18n %}<!doctype html>
+{% get_current_language as LANG %}
+<html lang="{{ LANG }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% translate "LLM usage" %} · {% translate "Dubbing Studio" %}</title>
+<style>
+:root{--bg:#f6f6f8;--card:#fff;--fg:#1d1d1f;--muted:#6e6e73;--line:#e3e3e8;--accent:#0a66c2}
+@media(prefers-color-scheme:dark){:root{--bg:#121216;--card:#1b1b21;--fg:#ececf1;--muted:#9a9aa3;--line:#2c2c35;--accent:#5ea2ff}}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--fg)}
+header{display:flex;justify-content:space-between;align-items:baseline;gap:16px;flex-wrap:wrap;padding:18px 24px 6px;max-width:1200px;margin:auto}
+h1{font-size:22px;margin:0} a{color:var(--accent);text-decoration:none} .muted{color:var(--muted);font-size:13px}
+main{max-width:1200px;margin:auto;padding:12px 24px 40px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;overflow-x:auto}
+form{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin-bottom:14px}
+label{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:4px}
+input,select,button{font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)}
+button{cursor:pointer}
+table{border-collapse:collapse;width:100%}
+th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+th:first-child,td:first-child,th:nth-child(2),td:nth-child(2){text-align:left}
+th{font-size:13px;color:var(--muted);font-weight:600}
+tfoot td{font-weight:600}
+.empty{color:var(--muted);padding:24px;text-align:center}
+</style>
+</head>
+<body>
+<header>
+  <h1>{% translate "LLM usage" %}</h1>
+  <span class="muted"><a href="{% url 'dubbing:studio' %}">← {% translate "Dubbing Studio" %}</a></span>
+</header>
+<main>
+  <div class="card">
+    <form method="get">
+      <label>{% translate "Group by" %}
+        <select name="group">
+          <option value="month" {% if group == "month" %}selected{% endif %}>{% translate "month" %}</option>
+          <option value="day" {% if group == "day" %}selected{% endif %}>{% translate "day" %}</option>
+        </select>
+      </label>
+      <label>{% translate "From" %}<input type="date" name="since" value="{{ since|date:'Y-m-d' }}"></label>
+      <label>{% translate "To" %}<input type="date" name="until" value="{{ until|date:'Y-m-d' }}"></label>
+      <button type="submit">{% translate "Show" %}</button>
+      <a href="?{{ query }}{% if query %}&amp;{% endif %}format=csv">{% translate "Download CSV" %}</a>
+    </form>
+    {% if table %}
+    <table>
+      <thead><tr>
+        <th>{% translate "Period" %}</th><th>{% translate "User" %}</th><th>{% translate "Jobs" %}</th>
+        <th>{% translate "Video, min" %}</th><th>{% translate "Requests" %}</th><th>{% translate "Prompt tokens" %}</th>
+        <th>{% translate "Completion tokens" %}</th><th>{% translate "of them reasoning" %}</th>
+        <th>{% translate "Tokens per video minute" %}</th>{% if currency %}<th>{% translate "Cost" %}, {{ currency }}</th>{% endif %}
+      </tr></thead>
+      <tbody>
+      {% for r in table %}
+        <tr><td>{{ r.period }}</td><td>{{ r.user }}</td><td>{{ r.jobs }}</td><td>{{ r.video_min }}</td>
+          <td>{{ r.requests }}</td><td>{{ r.prompt_tokens }}</td><td>{{ r.completion_tokens }}</td>
+          <td>{{ r.reasoning_tokens }}</td><td>{{ r.tokens_per_min|default_if_none:"—" }}</td>
+          {% if currency %}<td>{{ r.cost|floatformat:2 }}</td>{% endif %}</tr>
+      {% endfor %}
+      </tbody>
+      <tfoot><tr><td>{% translate "Total" %}</td><td></td><td>{{ total.jobs }}</td><td>{{ total.video_min }}</td>
+        <td>{{ total.requests }}</td><td>{{ total.prompt_tokens }}</td><td>{{ total.completion_tokens }}</td>
+        <td>{{ total.reasoning_tokens }}</td><td>{{ total.tokens_per_min|default_if_none:"—" }}</td>
+        {% if currency %}<td>{{ total.cost|floatformat:2 }}</td>{% endif %}</tr></tfoot>
+    </table>
+    {% else %}
+    <div class="empty">{% translate "No LLM usage in this period." %}</div>
+    {% endif %}
+    <p class="muted">{% translate "Tokens are counted from the LLM server's own answers (streamed usage). Usage stays here after a job is deleted." %}
+    {% if not currency %} {% translate "Set DUBBING_LLM_PRICE_PROMPT_PER_M / DUBBING_LLM_PRICE_COMPLETION_PER_M to show the cost." %}{% endif %}</p>
+  </div>
+</main>
+</body>
+</html>

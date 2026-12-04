@@ -300,6 +300,10 @@ DUBBING_STEP_RETRIES = config("DUBBING_STEP_RETRIES", default=2, cast=int)
 # at most DUBBING_AUTO_RESUMES times.
 DUBBING_STALE_MIN = config("DUBBING_STALE_MIN", default=10, cast=int)
 DUBBING_AUTO_RESUMES = config("DUBBING_AUTO_RESUMES", default=3, cast=int)
+# LLM cost shown in the studio (price per 1M tokens; both 0 = no cost column). Reasoning is billed as completion.
+DUBBING_LLM_PRICE_PROMPT_PER_M = config("DUBBING_LLM_PRICE_PROMPT_PER_M", default=0.0, cast=float)
+DUBBING_LLM_PRICE_COMPLETION_PER_M = config("DUBBING_LLM_PRICE_COMPLETION_PER_M", default=0.0, cast=float)
+DUBBING_LLM_CURRENCY = config("DUBBING_LLM_CURRENCY", default="USD")
 DUBBING_UPLOAD_EXTENSIONS = (
     ".mp4",
     ".mkv",

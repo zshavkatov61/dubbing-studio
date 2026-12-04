@@ -291,6 +291,7 @@ def group(job, depth=0, low=False):
                           lang=lang, max_tokens=3000 if low else mt, no_reasoning=low or None,
                           predicted=round(planner.scale * planner.unscaled(xs, lang)) if attempt == 0 else None,
                           prompt_tokens=usage.get("prompt_tokens"), tokens=usage.get("completion_tokens"),
+                          reasoning_tokens=(usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
                           finish=r["choices"][0].get("finish_reason"), returned=len(got),
                           reasoning_chars=len(reasoning), reasoning=reasoning))
         if attempt == 0 and not low:

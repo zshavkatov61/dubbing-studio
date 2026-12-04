@@ -47,7 +47,7 @@ class Job(UIDMixin, TimestampMixin):
     work_dir = models.CharField(_("Work folder on the GPU host"), max_length=500, blank=True)
     started_at = models.DateTimeField(_("Started"), null=True, blank=True)
     finished_at = models.DateTimeField(_("Finished"), null=True, blank=True)
-    usage = models.JSONField(_("Usage"), default=dict, blank=True, help_text=_("LLM requests and tokens per step"))
+    media_seconds = models.FloatField(_("Video length, s"), null=True, blank=True)
     auto_resumes = models.PositiveSmallIntegerField(
         _("Automatic resumes"), default=0, help_text=_("Times the watchdog put the job back after its worker died")
     )
@@ -113,3 +113,33 @@ class JobOutput(TimestampMixin):
 
     def __str__(self):
         return self.file.name
+
+
+class LLMUsage(TimestampMixin):
+    """LLM requests and tokens of one job step (cast list, translation to one language). Kept when the job is deleted:
+    the job's uid, title, owner and video length are copied here, so usage reports stay complete."""
+
+    job = models.ForeignKey(Job, on_delete=models.SET_NULL, null=True, blank=True, related_name="llm_usage")
+    job_uid = models.UUIDField(_("Job uid"), db_index=True)
+    job_title = models.CharField(_("Job title"), max_length=300, blank=True)
+    job_media_seconds = models.FloatField(_("Video length, s"), null=True, blank=True)
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="llm_usage"
+    )
+    step = models.CharField(_("Step"), max_length=40)
+    lang = models.CharField(_("Language"), max_length=5, blank=True)
+    model = models.CharField(_("Model"), max_length=100, blank=True)
+    requests = models.PositiveIntegerField(_("Requests"), default=0)
+    prompt_tokens = models.PositiveBigIntegerField(_("Prompt tokens"), default=0)
+    completion_tokens = models.PositiveBigIntegerField(_("Completion tokens"), default=0)
+    reasoning_tokens = models.PositiveBigIntegerField(
+        _("Reasoning tokens"), default=0, help_text=_("part of completion")
+    )
+
+    class Meta(TimestampMixin.Meta):
+        verbose_name = _("LLM usage")
+        verbose_name_plural = _("LLM usage")
+        constraints = [models.UniqueConstraint(fields=("job_uid", "step"), name="dubbing_llmusage_unique_step")]
+
+    def __str__(self):
+        return f"{self.job_title or self.job_uid}: {self.step}"

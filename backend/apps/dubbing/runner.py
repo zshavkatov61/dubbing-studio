@@ -36,11 +36,12 @@ from pathlib import Path
 
 from django.conf import settings
 from django.core.files import File
-from django.db import InterfaceError, OperationalError, connection, transaction
+from django.db import InterfaceError, OperationalError, connection
 from django.utils import timezone
 
 import structlog
 
+from . import usage
 from .languages import asr_for
 from .models import Job, JobOutput, JobStep
 from .realtime import notify
@@ -76,6 +77,7 @@ class WorkerStopping(BaseException):
 
 
 LLM_STEPS = ("cast", "translate")
+LLM_MODEL = "GLM-5.3-Flash-NVFP4"
 
 
 def db(fn, *args, **kwargs):
@@ -200,6 +202,9 @@ class Runner:
         pr = self.progress(step.key)
         if pr:
             fields.update(progress_done=pr[0], progress_total=pr[1])
+        name, _, lang = step.key.partition(":")
+        if name == "translate":  # tokens spent so far, live on the page
+            self.record_translation_usage(lang)
         db(JobStep.objects.filter(pk=step.pk).update, **fields)
         self.changed()
 
@@ -336,6 +341,9 @@ class Runner:
         dur, probe = self.duration_s(src)
         if dur is None or "Audio:" not in probe:
             raise InputError("the file has no audio track or ffmpeg cannot read it")
+        if self.job.media_seconds != round(dur, 1):
+            self.job.media_seconds = round(dur, 1)
+            db(Job.objects.filter(pk=self.job.pk).update, media_seconds=self.job.media_seconds)
         if dur > settings.DUBBING_MAX_HOURS * 3600:
             raise InputError(f"video too long: {dur / 3600:.1f} h (max {settings.DUBBING_MAX_HOURS} h)")
         if not (self.C / "audio_16k.wav").exists():
@@ -453,15 +461,8 @@ class Runner:
                 if not llm_up():
                     raise LLMUnavailable(str(e)) from e
                 raise
-        rl = self.DUB / "roles_log.json"
-        if rl.exists():
-            tries = [t for t in json.loads(rl.read_text()).get("tries", []) if t]
-            self.add_usage(
-                "cast",
-                requests=len(tries),
-                completion_tokens=sum((t.get("usage") or {}).get("completion_tokens", 0) for t in tries),
-                prompt_tokens=sum((t.get("usage") or {}).get("prompt_tokens", 0) for t in tries),
-            )
+        db(usage.record, self.job, "cast", model=LLM_MODEL, **usage.from_cast(self.DUB / "roles_log.json"))
+        self.changed()
 
     def st_translate(self, step, logfile, lang):
         out = self.DUB / f"translate_glm_{lang}_log.json"
@@ -509,7 +510,7 @@ class Runner:
                 logfile,
             )
         res = json.loads(out.read_text())
-        self.add_usage(f"translate:{lang}", requests=res.get("http_requests"), completion_tokens=res.get("tokens"))
+        self.record_translation_usage(lang)
         if res.get("failed"):
             raise LLMUnavailable(f"{res['failed']} lines not translated (LLM errors)")
 
@@ -585,11 +586,12 @@ class Runner:
                     out = JobOutput(job=self.job, kind=kind, lang=lang, size=path.stat().st_size)
                     out.file.save(path.name, File(f), save=True)
 
-    def add_usage(self, key, **values):
-        with transaction.atomic():
-            job = Job.objects.select_for_update().get(pk=self.job.pk)
-            job.usage[key] = {k: v for k, v in values.items() if v is not None}
-            job.save(update_fields=["usage", "updated_at"])
+    def record_translation_usage(self, lang):
+        numbers = usage.from_translation(
+            self.DUB / f"translate_glm_{lang}_log.json", self.DUB / f"translate_glm_{lang}_partial.jsonl"
+        )
+        if numbers["requests"]:
+            db(usage.record, self.job, f"translate:{lang}", lang=lang, model=LLM_MODEL, **numbers)
 
     # ------------------------------------------------------------------ main loop
     def run(self):

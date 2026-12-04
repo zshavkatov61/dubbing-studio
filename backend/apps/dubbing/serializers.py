@@ -6,8 +6,9 @@ from django.utils.translation import gettext_lazy as _
 
 from rest_framework import serializers
 
+from . import usage
 from .languages import SOURCE_LANGUAGES, TARGET_LANGUAGES
-from .models import Job, JobOutput, JobStep
+from .models import Job, JobOutput, JobStep, LLMUsage
 
 UPLOAD_PREFIX = "dubbing/uploads/"
 
@@ -81,12 +82,46 @@ class JobListSerializer(serializers.ModelSerializer):
         return len(self._steps(obj))
 
 
+class LLMUsageSerializer(serializers.ModelSerializer):
+    cost = serializers.SerializerMethodField()
+
+    class Meta:
+        model = LLMUsage
+        fields = ("step", "lang", "model", "requests", "prompt_tokens", "completion_tokens", "reasoning_tokens", "cost")
+
+    def get_cost(self, obj) -> float | None:
+        return usage.cost(obj.prompt_tokens, obj.completion_tokens)
+
+
 class JobDetailSerializer(JobListSerializer):
     steps = JobStepSerializer(many=True, read_only=True)
     outputs = JobOutputSerializer(many=True, read_only=True)
+    llm_usage = serializers.SerializerMethodField()
+    llm_totals = serializers.SerializerMethodField()
+    currency = serializers.SerializerMethodField()
 
     class Meta(JobListSerializer.Meta):
-        fields = (*JobListSerializer.Meta.fields, "steps", "outputs", "usage")
+        fields = (
+            *JobListSerializer.Meta.fields,
+            "media_seconds",
+            "steps",
+            "outputs",
+            "llm_usage",
+            "llm_totals",
+            "currency",
+        )
+
+    def _rows(self, obj):
+        return sorted(obj.llm_usage.all(), key=lambda r: (r.step != "cast", r.step))
+
+    def get_llm_usage(self, obj) -> list:
+        return LLMUsageSerializer(self._rows(obj), many=True).data
+
+    def get_llm_totals(self, obj) -> dict:
+        return usage.totals(self._rows(obj))
+
+    def get_currency(self, obj) -> str | None:
+        return settings.DUBBING_LLM_CURRENCY if usage.priced() else None
 
 
 class JobCreateSerializer(serializers.Serializer):
