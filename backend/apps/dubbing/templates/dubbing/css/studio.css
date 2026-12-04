@@ -96,15 +96,16 @@ a.wordmark:hover { text-decoration: underline; text-decoration-color: var(--colo
 .block__head { font-size: var(--text-sm); font-weight: 500; color: var(--color-muted); margin-bottom: var(--space-sm); }
 
 /* the dubbed videos: square frames, two across */
-.vids { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-lg); }
-.vid { margin: 0; min-width: 0; }
+/* one language takes the whole width, two share it, a third grows into its own row (flex, not a fixed grid) */
+.vids { display: flex; flex-wrap: wrap; gap: var(--space-lg); }
+.vid { flex: 1 1 22rem; margin: 0; min-width: 0; }
 .vid video { width: 100%; aspect-ratio: 16 / 9; background: var(--color-void); outline: 1px solid color-mix(in oklab, var(--color-ink) 8%, transparent); outline-offset: -1px; }
 .vid figcaption { margin-top: var(--space-xs); font-size: var(--text-sm); color: var(--color-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vid__lang { font-weight: 500; color: var(--color-ink); }
 
 /* the files: hairline rows */
-.files { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-lg); row-gap: var(--space-lg); margin: 0; padding: 0; list-style: none; }
-.files > li { min-width: 0; }
+.files { display: flex; flex-wrap: wrap; gap: var(--space-lg); margin: 0; padding: 0; list-style: none; }
+.files > li { flex: 1 1 22rem; min-width: 0; }
 .files__lang { margin: 0; padding: 0; list-style: none; }
 .files__lang li { border-top: 1px solid var(--color-rule); min-width: 0; }
 .files a { display: flex; align-items: center; min-height: 44px; color: var(--color-ink-2); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -161,7 +162,6 @@ a.wordmark:hover { text-decoration: underline; text-decoration-color: var(--colo
 @media (max-width: 60rem) {
   .studio { grid-template-columns: minmax(0, 1fr); }
   .sheet { padding: var(--space-lg); min-height: 0; }
-  .vids, .files { grid-template-columns: minmax(0, 1fr); }
   .sheet:has(> .empty) { display: none; }
   .facts { flex-direction: column; gap: var(--space-2xs); }
   .facts li { padding-inline: 0; border-left: 0; }
