@@ -1,3 +1,4 @@
+import signal
 from datetime import timedelta
 
 from django.conf import settings
@@ -9,7 +10,7 @@ from celery import shared_task
 
 from .models import Job, JobStep
 from .realtime import notify
-from .runner import Runner
+from .runner import Runner, WorkerStopping
 
 log = structlog.get_logger(__name__)
 
@@ -24,7 +25,17 @@ def run_job(job_id: int) -> str:
     job = Job.objects.filter(pk=job_id).first()
     if job is None or job.state != Job.State.QUEUED:  # deleted, cancelled, or already taken by another delivery
         return job.state if job else "deleted"
-    return Runner(job).run()
+    runner = Runner(job)
+
+    def on_term(signum, frame):  # make gpu-restart / deploy: stop the step, hand the job to the next worker
+        runner.stop_current()
+        raise WorkerStopping
+
+    previous = signal.signal(signal.SIGTERM, on_term)
+    try:
+        return runner.run()
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 def enqueue(job: Job) -> None:

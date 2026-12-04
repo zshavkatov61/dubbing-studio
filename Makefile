@@ -36,7 +36,7 @@ ARGS = $(filter-out dev prod $@,$(MAKECMDGOALS))
 KNOWN_TARGETS := help init up run down down-v build pull deploy logs shell dbshell \
         migrate makemigrations makemessages compilemessages collectstatic \
         createsuperuser test lint format pre-commit-install minio flush-cache \
-        flush-redis dump restore bash bash-db bash-nginx gpu-worker gpu-cleanup gpu-cron
+        flush-redis dump restore bash bash-db bash-nginx gpu-worker gpu-cleanup gpu-cron gpu-restart gpu-status
 
 .PHONY: dev prod $(KNOWN_TARGETS)
 
@@ -61,7 +61,7 @@ help:
 	@echo "  migrate makemigrations makemessages compilemessages collectstatic createsuperuser"
 	@echo "  test lint format pre-commit-install"
 	@echo "  minio flush-cache flush-redis dump restore"
-	@echo "GPU host (docs/dubbing.md): gpu-cron (keep the worker running)  gpu-worker  gpu-cleanup [delete]"
+	@echo "GPU host (docs/dubbing.md): gpu-cron (keep the worker running)  gpu-status  gpu-restart  gpu-worker  gpu-cleanup [delete]"
 
 dev:
 	@:
@@ -215,3 +215,14 @@ gpu-cron:
 	   echo "* * * * * $(CURDIR)/scripts/gpu_worker_watchdog.sh" ) | crontab -
 	@echo "Installed. The worker starts within a minute and after every reboot:"
 	@crontab -l | grep gpu_worker_watchdog
+
+# Is the GPU worker running? (PID, start time; the watchdog log lists automatic restarts)
+gpu-status:
+	@pgrep -u "$$(id -u)" -af 'celery -A config worker -Q' | grep -v pgrep || echo "GPU worker: NOT running (cron starts it within a minute if make gpu-cron was run)"
+	@tail -n 3 gpu_worker_watchdog.log 2>/dev/null || true
+
+# Restart the GPU worker, e.g. after `git pull`: a warm shutdown (a running job is put back in the queue and
+# continues where it stopped), then cron starts the new code within a minute. Not `tmux kill-session`: that
+# leaves the worker process running as an orphan.
+gpu-restart:
+	@pkill -TERM -u "$$(id -u)" -f 'celery -A config worker -Q' && echo "Stopping the GPU worker; cron starts it again within a minute (make gpu-status)." || echo "No GPU worker was running; cron starts one within a minute."

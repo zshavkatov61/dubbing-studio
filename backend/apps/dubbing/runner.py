@@ -70,6 +70,11 @@ class Cancelled(Exception):
     pass
 
 
+class WorkerStopping(BaseException):
+    """The GPU worker is being stopped (make gpu-restart, deploy): the step's processes are killed and the job goes
+    back to the queue to continue under the next worker. BaseException so no retry handler swallows it."""
+
+
 LLM_STEPS = ("cast", "translate")
 
 
@@ -121,6 +126,7 @@ def ensure_steps(job: Job) -> None:
 class Runner:
     def __init__(self, job: Job):
         self.job = job
+        self.proc = None  # the running step command (killed when the worker stops)
         self.B = Path(settings.DUBBING_BENCH_DIR).expanduser()
         self.S = Path(settings.DUBBING_SCRIPTS_DIR).expanduser()
         self.J = self.B / "runs" / f"studio_{job.uid.hex[:12]}"
@@ -221,6 +227,7 @@ class Runner:
                 env=full_env,
                 start_new_session=True,  # own process group: a cancel stops the step and everything it started
             )
+            self.proc = p
             last = 0.0
             while p.poll() is None:
                 time.sleep(2)
@@ -230,10 +237,16 @@ class Runner:
                     if self.cancel_requested():
                         self.kill(p)
                         raise Cancelled
+        self.proc = None
         self.update_step(step, logfile)
         if p.returncode != 0:
             tail = Path(logfile).read_text(errors="replace").splitlines()[-25:]
             raise StepError(f"exit code {p.returncode}\n" + "\n".join(tail))
+
+    def stop_current(self):
+        """Called from the worker's SIGTERM handler: stop the step command and everything it started."""
+        if self.proc is not None and self.proc.poll() is None:
+            self.kill(self.proc)
 
     @staticmethod
     def kill(p):
@@ -606,6 +619,16 @@ class Runner:
             log.info("dubbing_step_start", job=str(job.uid), step=step.key)
             try:
                 self.run_step(step)
+            except WorkerStopping:
+                # the next worker continues this job: finished steps are kept, this one starts over / resumes
+                db(JobStep.objects.filter(pk=step.pk).update, state=JobStep.State.PENDING, error="")
+                db(Job.objects.filter(pk=job.pk).update, state=Job.State.QUEUED, error="", updated_at=timezone.now())
+                from .tasks import enqueue  # here: tasks imports this module
+
+                enqueue(job)
+                self.changed()
+                log.warning("dubbing_job_handed_over", job=str(job.uid), step=step.key)
+                return Job.State.QUEUED
             except Cancelled:
                 db(
                     JobStep.objects.filter(pk=step.pk).update,

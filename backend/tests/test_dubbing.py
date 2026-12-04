@@ -456,3 +456,20 @@ def test_websocket_pushes_job_changes(user, superuser):
         await comm.disconnect()
 
     async_to_sync(scenario)()
+
+
+@pytest.mark.django_db
+def test_worker_stop_hands_job_to_next_worker(user, tmp_path):
+    """make gpu-restart: the running step is stopped and the job goes back to the queue (finished steps kept)."""
+    job = make_job(user)
+
+    def stt(step, logfile, lang):
+        raise runner_mod.WorkerStopping
+
+    with override_settings(DUBBING_BENCH_DIR=str(tmp_path)), mock.patch("dubbing.tasks.enqueue") as enq:
+        assert fake_runner(job, tmp_path, stt=stt).run() == Job.State.QUEUED
+    job.refresh_from_db()
+    assert job.state == Job.State.QUEUED
+    assert job.steps.get(key="fetch").state == JobStep.State.DONE
+    assert job.steps.get(key="stt").state == JobStep.State.PENDING
+    enq.assert_called_once()

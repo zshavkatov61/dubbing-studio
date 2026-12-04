@@ -32,7 +32,7 @@ Install its supervisor once — it starts the worker at boot and restarts it wit
 cd /webapps/dubbing-studio && make gpu-cron
 ```
 
-Check it with `tail -f gpu_worker.log` or `tmux attach -t gpuworker` (detach: `Ctrl-b d`). Jobs heal themselves
+Check it with `make gpu-status` and `tail -f gpu_worker.log`; after `git pull` restart it with `make gpu-restart` (not `tmux kill-session` — that leaves the worker running as an orphan; a second `make gpu-worker` refuses to start while one runs). Jobs heal themselves
 (LLM outages, a busy GPU, worker restarts — see [docs/dubbing.md](docs/dubbing.md#self-healing-nobody-has-to-watch-a-job)),
 and the studio page updates live over a WebSocket.
 Server setup: [docs/dubbing.md](docs/dubbing.md).

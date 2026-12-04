@@ -12,6 +12,15 @@ set -a
 # shellcheck disable=SC1091
 . ./.env
 set +a
+# One GPU worker per host: the lock is held by this process (and the worker it becomes, via exec) for its whole
+# life, so a second `make gpu-worker` or a cron start while one runs exits instead of running jobs side by side.
+if [ "${1:-}" != "cleanup" ]; then
+  exec 8>"/tmp/dubbing-gpu-worker-run-$(id -u).lock"
+  if ! flock -n 8; then
+    echo "A GPU worker is already running (pgrep -af 'celery -A config worker -Q gpu'); restart it with: make gpu-restart"
+    exit 1
+  fi
+fi
 export DUBBING_GPU_WORKER=1
 export POSTGRES_HOST=127.0.0.1 POSTGRES_PORT="${HOST_DB_PORT:-15432}"
 export REDIS_HOST=127.0.0.1 REDIS_PORT="${HOST_REDIS_PORT:-16379}"
