@@ -37,6 +37,33 @@ Check it with `make gpu-status` and `tail -f gpu_worker.log`; after `git pull` r
 and the studio page updates live over a WebSocket.
 Server setup: [docs/dubbing.md](docs/dubbing.md).
 
+### Updating the server
+
+After a push to `master`, wait for the **Build and push backend image** workflow to turn green, then on the server:
+
+```bash
+cd /webapps/dubbing-studio && git pull && make prod deploy && make gpu-restart
+```
+
+- `make prod deploy` pulls the new image, applies migrations and recreates nginx (its config is a single-file
+  mount that a running container would never re-read).
+- `make gpu-restart` puts the GPU worker on the new code: a running job is handed back to the queue and continues
+  where it stopped (finished steps are kept); cron starts the new worker within a minute (`make gpu-status`).
+
+### LLM usage and cost
+
+Every job page shows its LLM usage per step (requests; prompt, completion and reasoning tokens) and the total,
+live while it runs. **LLM usage** in the studio header (`/ru/studio/usage/`) is the report by day or month and user:
+jobs, video minutes, tokens, tokens per video minute, cost, **CSV** download (users see their own, staff everyone's;
+usage stays after a job is deleted). The cost column appears once prices are set in the server's `.env`
+(per 1M tokens; reasoning is billed as completion), then `make prod deploy`:
+
+```bash
+DUBBING_LLM_PRICE_PROMPT_PER_M=0.5       # example values - put your real prices
+DUBBING_LLM_PRICE_COMPLETION_PER_M=2.0
+DUBBING_LLM_CURRENCY=USD
+```
+
 ## Tech Stack
 
 - **Python 3.13** / **Django 5.2** / **Django REST Framework**
