@@ -254,13 +254,22 @@ function drawUsage(j){
 function drawSteps(){
   if(!detail || !$("#dSteps")) return;
   const now = Date.now()/1000;
+  // keep each log box where the reader left it: following the newest lines (like a terminal) unless scrolled up
+  const scroll = {};
+  document.querySelectorAll("#dSteps pre[data-k]").forEach(pre => {
+    scroll[pre.dataset.k] = {top: pre.scrollTop, follow: pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8};
+  });
   $("#dSteps").innerHTML = detail.steps.map(s => {
     const took = s.started_at ? fmtDur((ts(s.finished_at) || now) - ts(s.started_at)) : "";
     const p = s.state === "running" && s.progress_total ? `<div class="bar"><i style="width:${Math.round(100*s.progress_done/Math.max(1, s.progress_total))}%"></i></div><div class="muted">${s.progress_done} ${T.of} ${s.progress_total} ${T.lines}</div>` : "";
-    const lg = s.state === "running" && s.log_tail ? `<pre>${esc(s.log_tail)}</pre>` : "";
+    const lg = s.state === "running" && s.log_tail ? `<pre data-k="${esc(s.key)}">${esc(s.log_tail)}</pre>` : "";
     const er = s.error ? `<pre class="s-failed">${esc(s.error)}</pre>` : "";
     return `<li><span class="ico s-${s.state}">${ICON[s.state] || "○"}</span><div>${esc(s.title)}${p}${lg}${er}</div><span class="muted">${took}</span></li>`;
   }).join("") || `<li><span></span><div class="muted">${T.queue}</div><span></span></li>`;
+  document.querySelectorAll("#dSteps pre[data-k]").forEach(pre => {
+    const st = scroll[pre.dataset.k];
+    pre.scrollTop = !st || st.follow ? pre.scrollHeight : st.top;
+  });
 }
 
 connect();

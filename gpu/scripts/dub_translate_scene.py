@@ -63,6 +63,9 @@ ap.add_argument("--count", default="exact", choices=["exact", "quick", "free", "
 ap.add_argument("--fix-effort", default="same", choices=["same", "low"],
                 help="length follow-ups: same = like the first request; low = without reasoning (the model gives "
                      "versions, our counter picks - fast, no syllable counting in reasoning)")
+ap.add_argument("--tokens-per-line", type=int, default=2500,
+                help="reasoning + answer budget per line of a batch (stops reasoning loops early)")
+ap.add_argument("--base-tokens", type=int, default=2000, help="budget per batch on top of --tokens-per-line")
 ap.add_argument("--fallback-at", type=int, default=2,
                 help="a batch of this many lines or fewer that does not fit the limit goes without reasoning at once")
 ap.add_argument("--fix", default="counts", choices=["counts", "versions"],
@@ -266,7 +269,9 @@ def group(job, depth=0, low=False):
         system = system.replace(LEN_RULE.format(unit=unit_name(lang)), LEN_RULE_NONE)
     msgs = [{"role": "system", "content": system}, {"role": "user", "content": first_message(xs, lang)}]
     best, calls = {}, []
-    mt = planner.max_tokens()
+    # Reasoning budget per line: a batch whose reasoning loops (seen on comedy: 4 lines -> 32 000 tokens, 13 min,
+    # no answer) stops after ~2.5k tokens per line, and small batches then go without reasoning at once.
+    mt = min(planner.max_tokens(), args.base_tokens + args.tokens_per_line * len(xs))
     # first answer + up to 2 length follow-ups; follow-ups without reasoning cost seconds, so one more round
     rounds = 4 if args.fix_effort == "low" else 3
     for attempt in range(rounds):
