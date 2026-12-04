@@ -91,6 +91,7 @@ init:
 # --- Docker lifecycle ---
 up:
 	$(COMPOSE) up -d --build
+	$(COMPOSE) up -d --force-recreate --no-deps nginx
 
 # Dev only: run the Django dev server in the foreground (autoreload) inside the
 # already-running backend container. Reachable via nginx at http://localhost:$APP_PORT.
@@ -113,9 +114,13 @@ pull:
 # Server-side deploy: pull the prebuilt image from the registry and (re)start.
 # Usage on the server:  make prod deploy
 # Pin a tag by exporting BACKEND_IMAGE (or set it in .env) before running.
+# nginx.conf is bind-mounted as a single file: `git pull` writes a new file (new inode) that a running container
+# never sees, so nginx is recreated on every deploy (about a second) - otherwise a config change (e.g. the /ws/
+# WebSocket block) silently does not apply.
 deploy:
 	$(COMPOSE) pull
 	$(COMPOSE) up -d
+	$(COMPOSE) up -d --force-recreate --no-deps nginx
 
 logs:
 	$(COMPOSE) logs -f $(ARGS)

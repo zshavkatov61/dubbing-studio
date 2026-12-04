@@ -517,7 +517,12 @@ class Runner:
         info = self.DUB / "tts" / lang / "runs.json"
         if info.exists():
             data = json.loads(info.read_text())
-            if not data.get("failed") and data.get("translations") == f"translate_glm_{lang}_log.json":
+            # done = this translation, nothing failed, and every line checked by ear (older runs had no check)
+            if (
+                not data.get("failed")
+                and data.get("translations") == f"translate_glm_{lang}_log.json"
+                and "max_cer" in data
+            ):
                 return
         self.need_gpu(10, step)
         self.sh(

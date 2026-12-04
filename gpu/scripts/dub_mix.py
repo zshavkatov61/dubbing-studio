@@ -1,8 +1,12 @@
 """Assemble the dubbed episode: every voiced line (dub_episode_tts.py) goes back to its place on the timeline over the
 Demucs background (music + effects), and the result is muxed into the video.
 Per line: resampled to 44.1 kHz; loudness matched to the original voice of that line (+-12 dB); if it is longer than
-its window (until the next line starts, at most 0.8 s past its own end) it is sped up (up to x1.3, pitch kept), and
-what is still too long is cut with a fade. The whole mix is kept under -1 dBFS.
+its window (until the next line starts - dub_episode_tts.py already sized it to fit) it is sped up a little (up to
+x1.15, pitch kept), may run 0.3 s into the next line rather than lose its last word, and only beyond that is cut.
+Non-speech sound: Demucs puts laughter, applause, crowd reactions and shouts in the VOICE stem, so the original voice
+stem is kept everywhere except where words are spoken (ASR word times +-0.12 s, 40 ms fades) - the original speech
+goes, the laughter between and inside the lines stays (2026-12-04: ~110 s of laughter were lost in a comedy show).
+The whole mix is kept under -1 dBFS.
 Outputs: dub_<lang>.wav (44.1 kHz stereo), dub_<lang>.m4a, <name>.<lang>.mp4 (dubbed audio = track 1, original =
 track 2; only when the input has a video stream), <name>.<lang>.srt, mix_<lang>.json (what was stretched / cut / missing).
 Usage: dub_mix.py <set dir> <lang> <input media> [--name episode] [--translations translate_<tag>_log.json]
@@ -24,7 +28,9 @@ ap.add_argument("lang")
 ap.add_argument("media", help="the original video / audio file")
 ap.add_argument("--name", default="dub")
 ap.add_argument("--translations", default="")
-ap.add_argument("--max-speed", type=float, default=1.3)
+ap.add_argument("--max-speed", type=float, default=1.15)
+ap.add_argument("--overrun", type=float, default=0.3, help="seconds a line may run into the next one before a cut")
+ap.add_argument("--keep-nonspeech", type=int, default=1, help="1 = keep laughter / crowd from the original voice stem")
 args = ap.parse_args()
 D = Path(args.set_dir)
 FF = str(Path.home() / "stt_bench/bin/ffmpeg")
@@ -42,6 +48,38 @@ vo = vo.mean(1)
 assert sr_v == SR
 N = len(bg)
 voice = np.zeros(N, np.float32)
+
+
+def speech_gain():
+    """1 where the original voice stem may stay (no words), 0 under spoken words; 40 ms ramps at the edges."""
+    g = np.ones(N, np.float32)
+    words_path = Path(m["source"].get("transcript", ""))
+    words_path = words_path if words_path.is_absolute() else Path.home() / "stt_bench" / words_path
+    if not words_path.exists():
+        for x in m["lines"]:                              # no word file: mute the whole lines
+            g[int(max(0, x["start"] - 0.12) * SR):int((x["end"] + 0.12) * SR)] = 0
+        return g, "lines"
+    spans = sorted((max(0.0, w["start"] - 0.12), w["end"] + 0.12) for w in json.loads(words_path.read_text()))
+    merged = []
+    for a, b in spans:
+        if merged and a <= merged[-1][1] + 0.15:          # tiny gaps between words stay muted
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    ramp = int(0.04 * SR)
+    for a, b in merged:
+        i, j = int(a * SR), min(N, int(b * SR))
+        if j <= i:
+            continue
+        g[i:j] = 0
+        r0 = max(0, i - ramp)
+        g[r0:i] = np.minimum(g[r0:i], np.linspace(1, 0, i - r0, dtype=np.float32))
+        r1 = min(N, j + ramp)
+        g[j:r1] = np.minimum(g[j:r1], np.linspace(0, 1, r1 - j, dtype=np.float32))
+    return g, "words"
+
+
+keep_gain, keep_by = speech_gain() if args.keep_nonspeech else (np.zeros(N, np.float32), "off")
 lines = sorted(m["lines"], key=lambda x: x["start"])
 starts = [x["start"] for x in lines]
 stats = dict(placed=0, stretched=0, cut=0, missing=[], gain_db=[])
@@ -56,14 +94,15 @@ for i, x in enumerate(lines):
     g = gcd(SR, sr_y)
     y = resample_poly(y, SR // g, sr_y // g).astype(np.float32)
     nxt = next((s for s in starts[i + 1:] if s > x["start"] + 0.05), x["end"] + 10)
-    win_end = max(x["end"], min(nxt - 0.05, x["end"] + 0.8))
+    win_end = max(x["end"], nxt - 0.05)                  # dub_episode_tts.py sized the line to end before this
     win = int((win_end - x["start"]) * SR)
     if len(y) > win * 1.02:
         rate = min(args.max_speed, len(y) / win)
         y = librosa.effects.time_stretch(y, rate=rate).astype(np.float32)
         stats["stretched"] += 1
-    if len(y) > win:
-        y = y[:win]
+    limit = win + int(args.overrun * SR)                 # rather run a little into the next line than lose a word
+    if len(y) > limit:
+        y = y[:limit]
         f = min(len(y), int(0.08 * SR))
         y[-f:] *= np.linspace(1, 0, f, dtype=np.float32)
         stats["cut"] += 1
@@ -81,6 +120,8 @@ for i, x in enumerate(lines):
     seg = y[:max(0, N - a)]
     voice[a:a + len(seg)] += seg
     stats["placed"] += 1
+kept_s = float(np.sum(keep_gain > 0.5) / SR)
+voice += vo[:N] * keep_gain                               # laughter, applause, crowd from the original voice stem
 mix = bg + voice[:, None]
 peak = float(np.max(np.abs(mix))) or 1.0
 if peak > 0.89:
@@ -114,6 +155,7 @@ if has_video:
          "-disposition:a:1", "0", "-movflags", "+faststart", str(out_mp4)])
 info = dict(lang=args.lang, lines=len([x for x in lines if tr.get(x["id"])]), placed=stats["placed"],
             stretched=stats["stretched"], cut=stats["cut"], missing=stats["missing"],
+            nonspeech_kept=keep_by, original_voice_stem_kept_s=round(kept_s, 1),
             median_gain_db=float(np.median(stats["gain_db"])) if stats["gain_db"] else None,
             peak_scaled=peak > 0.89, outputs=[p.name for p in (out_wav, D / f"dub_{args.lang}.m4a", srt, out_mp4) if p])
 (D / f"mix_{args.lang}.json").write_text(json.dumps(info, ensure_ascii=False, indent=1))
