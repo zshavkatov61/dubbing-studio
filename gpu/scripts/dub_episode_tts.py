@@ -5,8 +5,16 @@ clean enough; otherwise one of the speaker's cleanest lines (2.5-10 s, the most 
 show many lines carry laughter / crowd, and the model clones that noise along with the voice).
 Duration: the original slot, but a line whose text needs more time than the slot (syllables / speaking rate) gets
 it, up to the start of the next line - squeezing a long text into a short slot makes the model swallow words.
-Check: Whisper large-v3-turbo transcribes each generated line; CER against the text. A line above --max-cer is
-generated again (another reference, more time if the gap allows, a new seed) and the clearest take is kept.
+Reference clips get 0.15 s of silence before and 0.3 s after: cut tight from the episode they end in the middle of a
+sound, the model continues that sound and the first word is lost or garbled (2026-12-05, A/B on 6 lines x 3 seeds:
+first word right 5/18 -> 15/18; "Эй, а парням" came out "А парням", "Мы пришли" as "Том, мы пришли").
+OmniVoice fades the first and last 0.1 s of its output in/out - with speech starting at once that eats the first
+syllable; here the fades are 10 ms (clicks only).
+Check: Whisper large-v3-turbo transcribes each generated line; CER against the text, and the first and the last word
+must be heard (a short first word lost changes CER by a few % only). A take that fails is generated again (another
+reference, more time if the gap allows, a new seed) and the best take is kept.
+Non-verbal lines (only "о-о-о", "э-э", "ах", ... in the translation): not voiced - the mix keeps the original sound
+there (TTS reads them as letters and Whisper hallucinates on them).
 2026-12-04, comedy episode: short lines from one noisy speaker reference had CER 0.55 (44 of 65 unclear).
 Resumable: lines already voiced and checked are kept; lines voiced by an older version (no check) are checked first
 and redone only if unclear.
@@ -56,9 +64,31 @@ def span(x, pad=(0.05, 0.1)):
     return int(max(0.0, x["start"] - pad[0]) * SR_IN), int((x["end"] + pad[1]) * SR_IN)
 
 
-def clip(x):
+def clip(x, lead=0.15, tail=0.3, fade=0.01):
+    """The line's voice as a reference: silence before and after, 10 ms fades at the cut points."""
     a, b = span(x)
-    return voc[a:b]
+    y = voc[a:b].copy()
+    f = min(len(y) // 2, int(fade * SR_IN))
+    if f:
+        y[:f] *= np.linspace(0, 1, f, dtype=np.float32)
+        y[-f:] *= np.linspace(1, 0, f, dtype=np.float32)
+    return np.concatenate([np.zeros(int(lead * SR_IN), np.float32), y, np.zeros(int(tail * SR_IN), np.float32)])
+
+
+# Non-verbal: the line is only held sounds ("о-о-о", "ну-у-у", "ха-ха") and interjections ("э", "хм", "ах", "ой") -
+# the original sound is kept instead. A lone "а" / "и" / "я" is a word ("А?", "И я!"), so it is voiced.
+INTERJ = re.compile(r"^(?:э+|м+|хм+|ах|ох|эх|ух|ой|ай|oh+|ah+|uh+|um+|hm+)$")
+HELD = re.compile(r"^(?:[аоуэыеияюaeiouy]+|ну|ха|хе|хи|ho|ha|he)$")
+
+
+def non_verbal(text):
+    tokens = re.findall(r"\w+(?:-\w+)*", text.lower().replace("ё", "е"))
+
+    def vocal(t):
+        parts = t.split("-")
+        return (len(parts) > 1 and all(HELD.match(x) or INTERJ.match(x) for x in parts)) or bool(INTERJ.match(t))
+
+    return bool(tokens) and all(vocal(t) for t in tokens)
 
 
 def snr_db(x):
@@ -92,21 +122,23 @@ def natural_s(text):
     return u / RATE[args.lang] if u and args.lang in RATE else None
 
 
-jobs = []
+jobs, kept = [], []
 for i, x in enumerate(lines[: args.limit or None]):
     if x["id"] not in tr:
         continue
     nxt = next((y["start"] for y in lines[i + 1:] if y["start"] > x["start"] + 0.05), x["end"] + 3.0)
     window = max(x["dur"], nxt - x["start"] - 0.08)                 # until the next line starts
+    if non_verbal(tr[x["id"]]):
+        kept.append(x["id"])
+        continue
     need = natural_s(tr[x["id"]]) or x["dur"]
-    base = max(0.6, x["dur"])
-    roomy = max(0.6, min(window, max(base, need)))                   # more time when the text needs it and it fits
+    base = max(0.8, x["dur"])                                        # 2 words in 0.6 s came out garbled
+    roomy = max(0.8, min(window, max(base, need)))                   # more time when the text needs it and it fits
     refs = []
     if x["dur"] >= args.min_ref and snr_db(x) > 3.0:                  # the line's own voice and emotion, if clean
         p = OUT.parent / "linerefs" / f"{x['id']}.wav"
         p.parent.mkdir(parents=True, exist_ok=True)
-        if not p.exists():
-            sf.write(p, clip(x), SR_IN)
+        sf.write(p, clip(x), SR_IN)                                  # always: older runs cut it without silence
         refs.append(("line", (str(p), x[src_key])))
     refs += [(f"speaker{n}", r[:2]) for n, r in enumerate(REFS.get(x["speaker"], []))]
     if not refs:
@@ -152,6 +184,25 @@ def cer(ref, hyp):
     return prev[-1] / max(1, len(a))
 
 
+FILLER = re.compile(r"^(?:э+|м+|хм+|эх|ах|ох|ух|uh+|um+|hm+|eh)$")
+
+
+def edge_misses(ref, hyp):
+    """0-2: the first / last word of the text not heard (fillers like "э" are skipped - Whisper drops them)."""
+    from difflib import SequenceMatcher
+
+    def words(s):
+        return [w for w in re.findall(r"\w+", s.lower().replace("ё", "е")) if not FILLER.match(w)]
+
+    def same(a, b):
+        return a[:3] == b[:3] or (a.isdigit() != b.isdigit()) or SequenceMatcher(None, a, b).ratio() >= 0.6
+
+    t, h = words(ref), words(hyp)
+    if not t or not h:
+        return 0
+    return int(not same(t[0], h[0])) + int(not same(t[-1], h[-1]))
+
+
 def heard(y):
     y16 = librosa.resample(y, orig_sr=SR, target_sr=16000) if SR != 16000 else y
     return asr({"raw": y16, "sampling_rate": 16000},
@@ -160,8 +211,8 @@ def heard(y):
 
 def synth(text, ref, dur, seed):
     torch.manual_seed(seed)
-    return np.asarray(tts.generate(text=text, language=LANG, ref_audio=ref[0], ref_text=ref[1], duration=dur)[0],
-                      dtype=np.float32).reshape(-1)
+    return np.asarray(tts.generate(text=text, language=LANG, ref_audio=ref[0], ref_text=ref[1], duration=dur,
+                                   fade_duration=0.01)[0], dtype=np.float32).reshape(-1)
 
 
 def plan(j):
@@ -181,8 +232,8 @@ redone = 0
 for k, j in enumerate(jobs):
     p = OUT / f"{j['id']}.wav"
     prev = old.get(j["id"])
-    if p.exists() and prev and prev.get("error") is None:
-        if prev.get("cer") is not None and prev["cer"] <= args.max_cer:
+    if p.exists() and prev and prev.get("error") is None and prev.get("edge_misses") is not None:
+        if prev.get("cer") is not None and prev["cer"] <= args.max_cer and not prev["edge_misses"]:
             runs[j["id"]] = prev                                      # voiced and checked before
             continue
         if prev.get("cer") is None:                                   # voiced by an older version: check it first
@@ -205,18 +256,20 @@ for k, j in enumerate(jobs):
             takes.append(dict(ref=name, dur=round(dur, 2), error="empty output"))
             continue
         hyp = heard(y)
-        c = cer(j["text"], hyp)
-        takes.append(dict(ref=name, dur=round(dur, 2), cer=round(c, 3), heard=hyp[:200]))
-        if best is None or c < best[0]:
-            best = (c, y, name, dur, hyp)
-        if c <= args.max_cer:
+        c, e = cer(j["text"], hyp), edge_misses(j["text"], hyp)
+        takes.append(dict(ref=name, dur=round(dur, 2), cer=round(c, 3), edge_misses=e, heard=hyp[:200]))
+        score = c + 0.1 * e                                           # a lost first / last word counts as 10 %
+        if best is None or score < best[5]:
+            best = (c, y, name, dur, hyp, score, e)
+        if c <= args.max_cer and not e:
             break
     if best is not None:
         sf.write(p, best[1], SR)
     runs[j["id"]] = dict(
         id=j["id"], ref=best[2] if best else None, dur=round(best[3], 2) if best else None,
         audio_s=round(len(best[1]) / SR, 2) if best else 0, slot_s=j["base"], window_s=j["window"],
-        cer=round(best[0], 3) if best else None, heard=best[4][:200] if best else None, takes=takes,
+        cer=round(best[0], 3) if best else None, edge_misses=best[6] if best else None,
+        heard=best[4][:200] if best else None, takes=takes,
         gen_s=round(time.perf_counter() - t, 2), error=None if best else (takes[-1]["error"] if takes else "no take"),
     )
     if k % 25 == 0 or not best or best[0] > args.max_cer:
@@ -229,7 +282,9 @@ info = dict(
     lang=args.lang, translations=TR.name, sample_rate=SR, lines=len(jobs),
     voiced=sum(1 for r in runs.values() if r.get("error") is None), failed=[r["id"] for r in runs.values() if r.get("error")],
     redone=redone, max_cer=args.max_cer, cer_median=round(float(np.median(cers)), 3) if cers else None,
-    unclear=[r["id"] for r in runs.values() if r.get("cer") is not None and r["cer"] > args.max_cer],
+    unclear=[r["id"] for r in runs.values() if r.get("cer") is not None and (r["cer"] > args.max_cer
+                                                                             or r.get("edge_misses"))],
+    kept_original=kept,
     gen_s=round(time.perf_counter() - t1, 1), speaker_refs={k: [r[2] for r in v] for k, v in REFS.items()},
     runs=sorted(runs.values(), key=lambda r: r["id"]),
 )

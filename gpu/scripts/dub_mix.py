@@ -6,6 +6,7 @@ x1.15, pitch kept), may run 0.3 s into the next line rather than lose its last w
 Non-speech sound: Demucs puts laughter, applause, crowd reactions and shouts in the VOICE stem, so the original voice
 stem is kept everywhere except where words are spoken (ASR word times +-0.12 s, 40 ms fades) - the original speech
 goes, the laughter between and inside the lines stays (2026-12-04: ~110 s of laughter were lost in a comedy show).
+Non-verbal lines ("о-о-о", "э-э" - dub_episode_tts.py kept_original) are not voiced: the original sound stays there.
 The whole mix is kept under -1 dBFS.
 Outputs: dub_<lang>.wav (44.1 kHz stereo), dub_<lang>.m4a, <name>.<lang>.mp4 (dubbed audio = track 1, original =
 track 2; only when the input has a video stream), <name>.<lang>.srt, mix_<lang>.json (what was stretched / cut / missing).
@@ -79,12 +80,29 @@ def speech_gain():
     return g, "words"
 
 
+def trim_edges(y, thr=10 ** (-50 / 20), keep=0.02):
+    """Drop silence at both ends (below -50 dBFS, 20 ms kept): the dub starts when the line starts and does not
+    spend its window on padding. Soft onsets are far above -50 dB, so no sound is cut."""
+    loud = np.flatnonzero(np.abs(y) > thr)
+    if not len(loud):
+        return y
+    k = int(keep * SR)
+    return y[max(0, loud[0] - k):min(len(y), loud[-1] + 1 + k)]
+
+
 keep_gain, keep_by = speech_gain() if args.keep_nonspeech else (np.zeros(N, np.float32), "off")
+kept = set(tts_info.get("kept_original", []))
+for x in m["lines"]:                                      # non-verbal lines: the original voice, not a dub
+    if x["id"] in kept:
+        a, b = int(max(0.0, x["start"] - 0.05) * SR), min(N, int((x["end"] + 0.12) * SR))
+        keep_gain[a:b] = 1.0
 lines = sorted(m["lines"], key=lambda x: x["start"])
 starts = [x["start"] for x in lines]
 stats = dict(placed=0, stretched=0, cut=0, missing=[], gain_db=[])
 for i, x in enumerate(lines):
     p = TTS / f"{x['id']}.wav"
+    if x["id"] in kept:
+        continue
     if not p.exists():
         if tr.get(x["id"]):                               # translated but not voiced
             stats["missing"].append(x["id"])
@@ -93,6 +111,7 @@ for i, x in enumerate(lines):
     y = y.mean(1)
     g = gcd(SR, sr_y)
     y = resample_poly(y, SR // g, sr_y // g).astype(np.float32)
+    y = trim_edges(y)                                     # OmniVoice pads 0.1 s of silence on each side
     nxt = next((s for s in starts[i + 1:] if s > x["start"] + 0.05), x["end"] + 10)
     win_end = max(x["end"], nxt - 0.05)                  # dub_episode_tts.py sized the line to end before this
     win = int((win_end - x["start"]) * SR)
@@ -102,6 +121,7 @@ for i, x in enumerate(lines):
         stats["stretched"] += 1
     limit = win + int(args.overrun * SR)                 # rather run a little into the next line than lose a word
     if len(y) > limit:
+        stats.setdefault("cut_s", []).append(round((len(y) - limit) / SR, 2))
         y = y[:limit]
         f = min(len(y), int(0.08 * SR))
         y[-f:] *= np.linspace(1, 0, f, dtype=np.float32)
@@ -154,7 +174,8 @@ if has_video:
          "-metadata:s:a:1", f"language={ISO3.get(m.get('lang', ''), 'und')}", "-disposition:a:0", "default",
          "-disposition:a:1", "0", "-movflags", "+faststart", str(out_mp4)])
 info = dict(lang=args.lang, lines=len([x for x in lines if tr.get(x["id"])]), placed=stats["placed"],
-            stretched=stats["stretched"], cut=stats["cut"], missing=stats["missing"],
+            stretched=stats["stretched"], cut=stats["cut"], cut_s=stats.get("cut_s", []), missing=stats["missing"],
+            kept_original=sorted(kept),
             nonspeech_kept=keep_by, original_voice_stem_kept_s=round(kept_s, 1),
             median_gain_db=float(np.median(stats["gain_db"])) if stats["gain_db"] else None,
             peak_scaled=peak > 0.89, outputs=[p.name for p in (out_wav, D / f"dub_{args.lang}.m4a", srt, out_mp4) if p])
