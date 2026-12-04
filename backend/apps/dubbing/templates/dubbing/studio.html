@@ -139,31 +139,73 @@ $("#go").onclick = async () => {
       body.upload_key = up.upload_key; $("#go").textContent = T.creating;
     }
     const j = await api("jobs/", {method: "POST", json: body});
-    sel = j.uid; $("#url").value = ""; $("#file").value = "";
-    await refresh();
+    $("#url").value = ""; $("#file").value = "";
+    upsert(j); select(j.uid);
   } catch(e){ $("#formErr").textContent = e.message; }
   finally { $("#go").disabled = false; $("#go").textContent = T.start; }
 };
 
-async function refresh(){
+// ---- live state: the server pushes job changes over a WebSocket (/ws/dubbing/); no page reloads, no polling.
+// If the socket drops, it reconnects with backoff and, meanwhile, asks the REST API every 15 s.
+let jobs = [], detail = null, ws = null, wsBackoff = 1000, fallbackTimer = null;
+
+function upsert(item){
+  const i = jobs.findIndex(x => x.uid === item.uid);
+  if(i >= 0) jobs[i] = {...jobs[i], ...item}; else jobs.unshift(item);
+  jobs.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+  drawList();
+}
+function drawList(){
+  $("#jobs").innerHTML = jobs.length ? jobs.map(j => `
+    <div class="job ${j.uid === sel ? "sel" : ""}" data-id="${j.uid}">
+      <div class="t">${esc(j.title || j.source_url || j.uid)}</div>
+      <div class="muted">${j.src_lang} → ${j.target_langs.join(", ")} · <span class="badge s-${j.state}">${T[j.state] || j.state}</span>
+      ${j.state === "running" && j.current_step ? " · " + esc(j.current_step) : ""} · ${T.step} ${j.steps_done}/${j.steps_total}</div>
+    </div>`).join("") : `<div class="empty">${T.none}</div>`;
+  document.querySelectorAll(".job").forEach(el => el.onclick = () => select(el.dataset.id));
+}
+function select(uid){
+  sel = uid; drawList();
+  if(ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({watch: uid}));
+  else api(`jobs/${uid}/`).then(drawDetail).catch(e => console.log(e));
+}
+
+function connect(){
+  const url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws/dubbing/";
+  ws = new WebSocket(url);
+  ws.onopen = () => {
+    wsBackoff = 1000;
+    if(fallbackTimer){ clearInterval(fallbackTimer); fallbackTimer = null; }
+    if(sel) ws.send(JSON.stringify({watch: sel}));
+  };
+  ws.onmessage = ev => {
+    const m = JSON.parse(ev.data);
+    if(m.type === "jobs"){ jobs = m.jobs; drawList(); }
+    else if(m.type === "job") upsert(m.job);
+    else if(m.type === "detail" && m.job.uid === sel) drawDetail(m.job);
+    else if(m.type === "deleted"){
+      jobs = jobs.filter(j => j.uid !== m.uid); drawList();
+      if(sel === m.uid){ sel = null; detail = null; const D = $("#detail"); D.dataset.id = ""; D.innerHTML = `<div class="empty">${T.deleted}</div>`; }
+    }
+  };
+  ws.onclose = ev => {
+    ws = null;
+    if(ev.code === 4401){ location.reload(); return; }  // session ended: the page sends you to the login
+    if(!fallbackTimer) fallbackTimer = setInterval(pollOnce, 15000);
+    setTimeout(connect, wsBackoff); wsBackoff = Math.min(wsBackoff * 2, 30000);
+  };
+}
+async function pollOnce(){
   try {
-    const page = await api("jobs/?limit=50");
-    const jobs = page.results || page;
-    $("#jobs").innerHTML = jobs.length ? jobs.map(j => `
-      <div class="job ${j.uid === sel ? "sel" : ""}" data-id="${j.uid}">
-        <div class="t">${esc(j.title || j.source_url || j.uid)}</div>
-        <div class="muted">${j.src_lang} → ${j.target_langs.join(", ")} · <span class="badge s-${j.state}">${T[j.state] || j.state}</span>
-        ${j.state === "running" && j.current_step ? " · " + esc(j.current_step) : ""} · ${T.step} ${j.steps_done}/${j.steps_total}</div>
-      </div>`).join("") : `<div class="empty">${T.none}</div>`;
-    document.querySelectorAll(".job").forEach(el => el.onclick = () => { sel = el.dataset.id; refresh(); });
-    if(sel) await drawDetail(sel);
+    const page = await api("jobs/?limit=50"); jobs = page.results || page; drawList();
+    if(sel) drawDetail(await api(`jobs/${sel}/`));
   } catch(e){ console.log(e); }
 }
 
-async function drawDetail(id){
-  const D = $("#detail");
-  let j; try { j = await api(`jobs/${id}/`); } catch(e){ D.dataset.id = ""; D.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
-  if(D.dataset.id !== id){ D.dataset.id = id; D.dataset.vk = "";
+function drawDetail(j){
+  detail = j;
+  const id = j.uid, D = $("#detail");
+  if(D.dataset.id !== id){ D.dataset.id = id; D.dataset.vk = ""; D.dataset.ak = "";
     D.innerHTML = `<div id="dHead"></div><div class="actions" id="dAct"></div><div id="dVids"></div><div class="outs" id="dOuts"></div><ul class="steps" id="dSteps"></ul>`; }
   const now = Date.now()/1000;
   const work = j.started_at ? (ts(j.finished_at) || now) - ts(j.started_at) : null;
@@ -172,9 +214,16 @@ async function drawDetail(id){
     · ${T.created} ${new Date(j.created_at).toLocaleString()}${work ? " · " + T.work + " " + fmtDur(work) : ""}</div>
     ${j.error ? `<div class="err">${esc(j.error)}</div>` : ""}`;
   const active = ["queued", "running"].includes(j.state);
-  $("#dAct").innerHTML = (active ? `<button id="bStop">${T.stop}</button>` : "")
-    + (["failed", "cancelled"].includes(j.state) ? `<button id="bResume">${T.resume}</button>` : "")
-    + (!active ? `<button id="bDel">${T.del}</button>` : "");
+  const ak = `${j.state}`;
+  if(D.dataset.ak !== ak){ D.dataset.ak = ak;  // buttons re-drawn only when the state changes
+    $("#dAct").innerHTML = (active ? `<button id="bStop">${T.stop}</button>` : "")
+      + (["failed", "cancelled"].includes(j.state) ? `<button id="bResume">${T.resume}</button>` : "")
+      + (!active ? `<button id="bDel">${T.del}</button>` : "");
+    const b = (q, f) => { const el = $(q); if(el) el.onclick = f; };
+    b("#bStop", async () => { await api(`jobs/${id}/cancel/`, {method: "POST"}); });
+    b("#bResume", async () => { await api(`jobs/${id}/resume/`, {method: "POST"}); });
+    b("#bDel", async () => { if(confirm(T.delAsk)){ await api(`jobs/${id}/`, {method: "DELETE"}); } });
+  }
   const vids = j.outputs.filter(o => o.kind === "video");
   const vk = vids.map(v => v.url).join("|");
   if(D.dataset.vk !== vk){ D.dataset.vk = vk;  // re-render players only when the files change (keeps playback)
@@ -182,21 +231,22 @@ async function drawDetail(id){
   $("#dOuts").innerHTML = j.outputs.map(o => o.kind === "page"
     ? `<a href="${esc(o.url)}" target="_blank" rel="noopener">${T.page} (${o.lang}) ↗</a>`
     : `<a href="${esc(o.url)}" download>${esc(o.name)}</a>`).join("");
-  $("#dSteps").innerHTML = j.steps.map(s => {
+  drawSteps();
+}
+function drawSteps(){
+  if(!detail || !$("#dSteps")) return;
+  const now = Date.now()/1000;
+  $("#dSteps").innerHTML = detail.steps.map(s => {
     const took = s.started_at ? fmtDur((ts(s.finished_at) || now) - ts(s.started_at)) : "";
     const p = s.state === "running" && s.progress_total ? `<div class="bar"><i style="width:${Math.round(100*s.progress_done/Math.max(1, s.progress_total))}%"></i></div><div class="muted">${s.progress_done} ${T.of} ${s.progress_total} ${T.lines}</div>` : "";
     const lg = s.state === "running" && s.log_tail ? `<pre>${esc(s.log_tail)}</pre>` : "";
     const er = s.error ? `<pre class="s-failed">${esc(s.error)}</pre>` : "";
     return `<li><span class="ico s-${s.state}">${ICON[s.state] || "○"}</span><div>${esc(s.title)}${p}${lg}${er}</div><span class="muted">${took}</span></li>`;
   }).join("") || `<li><span></span><div class="muted">${T.queue}</div><span></span></li>`;
-  const b = (q, f) => { const el = $(q); if(el) el.onclick = f; };
-  b("#bStop", async () => { await api(`jobs/${id}/cancel/`, {method: "POST"}); refresh(); });
-  b("#bResume", async () => { await api(`jobs/${id}/resume/`, {method: "POST"}); refresh(); });
-  b("#bDel", async () => { if(confirm(T.delAsk)){ await api(`jobs/${id}/`, {method: "DELETE"}); sel = null; D.dataset.id = ""; D.innerHTML = `<div class="empty">${T.deleted}</div>`; refresh(); } });
 }
 
-refresh();
-setInterval(refresh, 4000);
+connect();
+setInterval(() => { if(detail && ["queued", "running"].includes(detail.state)) drawSteps(); }, 5000);  // clocks tick locally
 </script>
 </body>
 </html>

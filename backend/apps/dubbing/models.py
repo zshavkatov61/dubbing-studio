@@ -48,6 +48,9 @@ class Job(UIDMixin, TimestampMixin):
     started_at = models.DateTimeField(_("Started"), null=True, blank=True)
     finished_at = models.DateTimeField(_("Finished"), null=True, blank=True)
     usage = models.JSONField(_("Usage"), default=dict, blank=True, help_text=_("LLM requests and tokens per step"))
+    auto_resumes = models.PositiveSmallIntegerField(
+        _("Automatic resumes"), default=0, help_text=_("Times the watchdog put the job back after its worker died")
+    )
 
     class Meta(TimestampMixin.Meta):
         verbose_name = _("Dubbing job")

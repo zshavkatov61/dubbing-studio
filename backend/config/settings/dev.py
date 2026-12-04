@@ -3,6 +3,9 @@
 from .base import INSTALLED_APPS, MIDDLEWARE
 
 INSTALLED_APPS = [
+    # Daphne first: its runserver serves ASGI, so the studio's WebSockets work under `make dev run` too
+    # (prod runs gunicorn with uvicorn workers, backend/scripts/entrypoint.sh).
+    "daphne",
     *INSTALLED_APPS,
     "debug_toolbar",
 ]

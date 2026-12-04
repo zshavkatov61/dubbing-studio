@@ -1,23 +1,18 @@
 import os
 
-from django.utils import timezone
-
 from celery.signals import worker_ready
 
 
 @worker_ready.connect
-def mark_interrupted_jobs(**_kwargs):
+def requeue_interrupted_jobs(**_kwargs):
     """A GPU worker that (re)starts runs nothing yet, so a job still marked running was cut off by a restart, a crash
-    or a reboot: mark it failed so the user can resume it. Only the GPU worker does this (DUBBING_GPU_WORKER=1) -
-    the default worker in Docker restarting must not touch jobs that the GPU worker is running."""
+    or a reboot: put it back in the queue right away (the watchdog would do it within DUBBING_STALE_MIN anyway).
+    Only the GPU worker does this (DUBBING_GPU_WORKER=1) - the default worker in Docker restarting must not touch
+    jobs that the GPU worker is running."""
     if os.environ.get("DUBBING_GPU_WORKER") != "1":
         return
-    from .models import Job, JobStep
+    from .models import Job
+    from .tasks import requeue_interrupted
 
-    running = Job.objects.filter(state=Job.State.RUNNING)
-    JobStep.objects.filter(job__in=running, state=JobStep.State.RUNNING).update(
-        state=JobStep.State.FAILED, error="interrupted (worker restart)", finished_at=timezone.now()
-    )
-    running.update(
-        state=Job.State.FAILED, error="interrupted (GPU worker restart) - resume the job", finished_at=timezone.now()
-    )
+    for job in Job.objects.filter(state=Job.State.RUNNING):
+        requeue_interrupted(job, "interrupted (GPU worker restarted)")

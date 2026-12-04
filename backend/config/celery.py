@@ -30,6 +30,10 @@ app.conf.task_time_limit = 3 * 60 * 60 + 60  # hard limit (kill after 60s grace)
 app.conf.task_default_queue = "celery"
 # The dubbing pipeline runs on the GPU host worker (outside Docker): `make gpu-worker`, docs/dubbing.md.
 app.conf.task_routes = {"dubbing.run_job": {"queue": settings.DUBBING_GPU_QUEUE}}
+# Self-healing: requeue jobs whose GPU worker died, re-send lost queue messages (dubbing/tasks.py: watchdog).
+app.conf.beat_schedule = {
+    "dubbing-watchdog": {"task": "dubbing.watchdog", "schedule": 120.0, "options": {"expires": 110}},
+}
 
 # Serialization
 app.conf.accept_content = ["application/json"]

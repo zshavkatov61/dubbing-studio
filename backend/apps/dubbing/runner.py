@@ -4,12 +4,21 @@ Every step is a subprocess in its own model environment under DUBBING_BENCH_DIR 
 script from DUBBING_SCRIPTS_DIR (the repo's gpu/scripts). Work files live in <bench>/runs/studio_<uid>/ (the layout the
 STT / diarization scripts expect).
 
-Robustness:
-- a step is skipped when its outputs exist, so a resumed job continues where it stopped (translation also resumes
-  inside the step from its partial file);
-- cancel: the API sets Job.cancel_requested; the runner polls it while a step runs and kills the step's process group;
-- a failed step stores the log tail as the error; the job can be resumed after the cause is fixed;
-- GPU memory and disk space are checked before the heavy steps;
+Self-healing - a job finishes without anyone watching it:
+- LLM (GLM) unreachable: the step does not fail; the job waits, probing the server every DUBBING_LLM_CHECK_S
+  (an unauthenticated GET, no tokens), and re-runs the step when it answers - translation then redoes only the
+  lines that failed (partial file). Gives up after DUBBING_LLM_MAX_WAIT_H, or if the LLM answers but lines keep
+  failing for 3 rounds.
+- GPU memory taken by another process: waits up to DUBBING_GPU_MAX_WAIT_MIN instead of failing.
+- any other failure: the step is retried DUBBING_STEP_RETRIES times (pause 2, 4 min); bad input (no audio track,
+  video too long, no source) fails at once (InputError) - retrying cannot fix it.
+- heartbeat: the running step's updated_at moves every ~10 s (also while waiting); the watchdog (tasks.watchdog,
+  Celery beat) puts a job back in the queue when the heartbeat stops (worker died, host rebooted);
+- the database connection is re-opened when Postgres restarts under a long job;
+- a step is skipped when its outputs exist, so a resumed job continues where it stopped;
+- cancel: the API sets Job.cancel_requested; the runner polls it (also while waiting) and kills the step's process
+  group;
+- every change is pushed to the studio pages over WebSocket (realtime.notify);
 - the GLM rules (<= 8 parallel, backoff, 300 s timeout, one run per key) are enforced by gpu/scripts/glm_client.py;
   GLM_WAIT_LOCK makes a job wait for another GLM run instead of failing.
 """
@@ -21,17 +30,20 @@ import shutil
 import signal
 import subprocess
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from django.conf import settings
 from django.core.files import File
-from django.db import transaction
+from django.db import InterfaceError, OperationalError, connection, transaction
 from django.utils import timezone
 
 import structlog
 
 from .languages import asr_for
 from .models import Job, JobOutput, JobStep
+from .realtime import notify
 from .steps import plan
 
 log = structlog.get_logger(__name__)
@@ -43,11 +55,55 @@ YTDLP_FORMAT = (
 
 
 class StepError(Exception):
-    pass
+    """A step failed; retried DUBBING_STEP_RETRIES times."""
+
+
+class InputError(StepError):
+    """The input cannot be processed (no audio, too long, no source): fail at once, retrying cannot help."""
+
+
+class LLMUnavailable(StepError):
+    """The LLM did not answer (some lines untranslated, or the call failed): wait for it, then re-run the step."""
 
 
 class Cancelled(Exception):
     pass
+
+
+LLM_STEPS = ("cast", "translate")
+
+
+def db(fn, *args, **kwargs):
+    """Run a DB call; if Postgres went away under a long job (restart, network), reconnect and retry."""
+    for attempt in range(4):
+        try:
+            return fn(*args, **kwargs)
+        except (OperationalError, InterfaceError):
+            if attempt == 3:
+                raise
+            connection.close()
+            time.sleep(5 * (attempt + 1))
+    return None
+
+
+def llm_url() -> str | None:
+    f = Path(settings.DUBBING_LLM_URL_FILE).expanduser()
+    return f.read_text().strip().rstrip("/") if f.exists() else None
+
+
+def llm_up() -> bool:
+    """Does the LLM server answer at all? An unauthenticated GET /models: 200/401/404 = up, no answer or 5xx = down.
+    No key, no tokens - cheap enough to ask every couple of minutes."""
+    url = llm_url()
+    if not url:
+        return True  # nothing to check against: let the step itself find out
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url + "/models", method="GET"), timeout=15):
+            return True
+    except urllib.error.HTTPError as e:
+        return e.code < 500
+    except Exception:
+        return False
 
 
 def ensure_steps(job: Job) -> None:
@@ -83,7 +139,36 @@ class Runner:
         return files[0] if files else None
 
     def cancel_requested(self) -> bool:
-        return Job.objects.filter(pk=self.job.pk, cancel_requested=True).exists()
+        return db(Job.objects.filter(pk=self.job.pk, cancel_requested=True).exists)
+
+    def changed(self):
+        notify(self.job)
+
+    def note(self, step, text):
+        """A status line shown on the page while the step waits (and a heartbeat for the watchdog)."""
+        db(JobStep.objects.filter(pk=step.pk).update, log_tail=text, updated_at=timezone.now())
+        self.changed()
+
+    def wait(self, step, seconds, text):
+        """Sleep without going silent: heartbeat + status every 10 s, cancel honoured."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            self.note(step, text)
+            if self.cancel_requested():
+                raise Cancelled
+            time.sleep(min(10, max(0.0, end - time.monotonic())))
+
+    def wait_for_llm(self, step, deadline):
+        since = timezone.localtime().strftime("%H:%M")
+        while not llm_up():
+            if time.monotonic() > deadline:
+                raise StepError(f"the LLM server has not answered for {settings.DUBBING_LLM_MAX_WAIT_H:g} h")
+            self.wait(
+                step,
+                settings.DUBBING_LLM_CHECK_S,
+                f"LLM server unavailable since {since} - waiting, checking every {settings.DUBBING_LLM_CHECK_S} s; "
+                "the step continues by itself when it answers",
+            )
 
     def progress(self, key):
         name, _, lang = key.partition(":")
@@ -105,7 +190,8 @@ class Runner:
         pr = self.progress(step.key)
         if pr:
             fields.update(progress_done=pr[0], progress_total=pr[1])
-        JobStep.objects.filter(pk=step.pk).update(**fields)
+        db(JobStep.objects.filter(pk=step.pk).update, **fields)
+        self.changed()
 
     def sh(self, cmd, step, logfile, env=None):
         """Run one command of a step: output to the step log, cancel polled every 2 s, StepError with the log tail."""
@@ -157,7 +243,8 @@ class Runner:
             except subprocess.TimeoutExpired:
                 continue
 
-    def need_gpu(self, gb):
+    @staticmethod
+    def gpu_free_gb():
         try:
             out = subprocess.run(
                 ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
@@ -165,11 +252,19 @@ class Runner:
                 text=True,
                 timeout=20,
             ).stdout
-            free = float(out.split()[0]) / 1024
+            return float(out.split()[0]) / 1024
         except Exception:
-            return
-        if free < gb:
-            raise StepError(f"GPU busy: {free:.1f} GB free, {gb} GB needed (another process on the GPU?)")
+            return None
+
+    def need_gpu(self, gb, step):
+        """Wait (up to DUBBING_GPU_MAX_WAIT_MIN) until the GPU has `gb` free - another process may hold it."""
+        deadline = time.monotonic() + settings.DUBBING_GPU_MAX_WAIT_MIN * 60
+        while (free := self.gpu_free_gb()) is not None and free < gb:
+            if time.monotonic() > deadline:
+                raise StepError(
+                    f"GPU busy for {settings.DUBBING_GPU_MAX_WAIT_MIN} min: {free:.1f} GB free, {gb} needed"
+                )
+            self.wait(step, 60, f"GPU busy: {free:.1f} GB free, {gb} GB needed - waiting for another process")
 
     def duration_s(self, path):
         err = subprocess.run([self.ff, "-i", str(path)], capture_output=True, text=True).stderr
@@ -216,15 +311,15 @@ class Runner:
                     job.title = (json.loads(info.read_text()).get("title") or "")[:300]
                     job.save(update_fields=["title", "updated_at"])
             else:
-                raise StepError("neither a link nor an uploaded file")
+                raise InputError("neither a link nor an uploaded file")
         src = self.media()
         if not src:
-            raise StepError("the download produced no file")
+            raise StepError("the download produced no file")  # network hiccup: retried
         dur, probe = self.duration_s(src)
         if dur is None or "Audio:" not in probe:
-            raise StepError("the file has no audio track or ffmpeg cannot read it")
+            raise InputError("the file has no audio track or ffmpeg cannot read it")
         if dur > settings.DUBBING_MAX_HOURS * 3600:
-            raise StepError(f"video too long: {dur / 3600:.1f} h (max {settings.DUBBING_MAX_HOURS} h)")
+            raise InputError(f"video too long: {dur / 3600:.1f} h (max {settings.DUBBING_MAX_HOURS} h)")
         if not (self.C / "audio_16k.wav").exists():
             tmp = self.C / "audio_16k.tmp.wav"
             self.sh(
@@ -244,7 +339,7 @@ class Runner:
 
     def st_separate(self, step, logfile, _lang):
         if not (self.DUB / "stems/separate.json").exists():
-            self.need_gpu(22)
+            self.need_gpu(22, step)
             self.sh([self.py("dub"), self.S / "dub_separate.py", self.media(), self.DUB / "stems"], step, logfile)
 
     def st_stt(self, step, logfile, _lang):
@@ -253,7 +348,7 @@ class Runner:
             return
         if not (self.C / "segments.json").exists():
             self.sh([self.py("hf4"), self.S / "vad_segment.py"], step, logfile, env={"STT_RUN": self.J.name})
-        self.need_gpu(8)
+        self.need_gpu(8, step)
         if self.src == "uz":
             self.sh([self.py("hf5"), self.S / "asr_words.py", "--asr", "ovoz", "--items", self.C], step, logfile)
         else:
@@ -285,7 +380,7 @@ class Runner:
     def st_diarize(self, step, logfile, _lang):
         if self.spk_words.exists():
             return
-        self.need_gpu(6)
+        self.need_gpu(6, step)
         if not (self.J / "diar_results/offline/3D-Speaker__campp/diarization.rttm").exists():
             self.sh([self.py("3dspeaker"), self.S / "diar_misc.py", "3dspeaker", "--items", self.C], step, logfile)
         if not (self.J / "diar_results/offline/3D-Speaker__campp__overlap1s/diarization.rttm").exists():
@@ -334,7 +429,12 @@ class Runner:
 
     def st_cast(self, step, logfile, _lang):
         if not (self.DUB / "roles.json").exists():
-            self.sh([self.py("dub"), self.S / "dub_roles.py", self.DUB, "--src", self.src], step, logfile)
+            try:
+                self.sh([self.py("dub"), self.S / "dub_roles.py", self.DUB, "--src", self.src], step, logfile)
+            except StepError as e:
+                if not llm_up():
+                    raise LLMUnavailable(str(e)) from e
+                raise
         rl = self.DUB / "roles_log.json"
         if rl.exists():
             tries = [t for t in json.loads(rl.read_text()).get("tries", []) if t]
@@ -348,6 +448,8 @@ class Runner:
     def st_translate(self, step, logfile, lang):
         out = self.DUB / f"translate_glm_{lang}_log.json"
         if not (out.exists() and json.loads(out.read_text()).get("failed") == 0):
+            if not llm_up():  # do not start a run that can only fail: wait for the server first
+                raise LLMUnavailable("the LLM server does not answer")
             self.sh(
                 [
                     self.py("dub"),
@@ -382,7 +484,7 @@ class Runner:
         res = json.loads(out.read_text())
         self.add_usage(f"translate:{lang}", requests=res.get("http_requests"), completion_tokens=res.get("tokens"))
         if res.get("failed"):
-            raise StepError(f"{res['failed']} lines not translated (LLM unavailable?) - resume the job to retry them")
+            raise LLMUnavailable(f"{res['failed']} lines not translated (LLM errors)")
 
     def st_tts(self, step, logfile, lang):
         info = self.DUB / "tts" / lang / "runs.json"
@@ -390,7 +492,7 @@ class Runner:
             data = json.loads(info.read_text())
             if not data.get("failed") and data.get("translations") == f"translate_glm_{lang}_log.json":
                 return
-        self.need_gpu(10)
+        self.need_gpu(10, step)
         self.sh(
             [
                 self.py("omnivoice"),
@@ -463,7 +565,8 @@ class Runner:
         ensure_steps(job)
         for d in (self.C, self.DUB, self.LOGS):
             d.mkdir(parents=True, exist_ok=True)
-        Job.objects.filter(pk=job.pk).update(
+        db(
+            Job.objects.filter(pk=job.pk).update,
             state=Job.State.RUNNING,
             error="",
             started_at=job.started_at or timezone.now(),
@@ -471,6 +574,47 @@ class Runner:
             work_dir=str(self.J),
             updated_at=timezone.now(),
         )
+        self.changed()
+        for step in job.steps.order_by("order"):
+            if step.state == JobStep.State.DONE:
+                continue
+            if self.cancel_requested():
+                return self.finish(Job.State.CANCELLED, "cancelled")
+            db(
+                JobStep.objects.filter(pk=step.pk).update,
+                state=JobStep.State.RUNNING,
+                started_at=timezone.now(),
+                finished_at=None,
+                error="",
+                updated_at=timezone.now(),
+            )
+            self.changed()
+            log.info("dubbing_step_start", job=str(job.uid), step=step.key)
+            try:
+                self.run_step(step)
+            except Cancelled:
+                db(
+                    JobStep.objects.filter(pk=step.pk).update,
+                    state=JobStep.State.CANCELLED,
+                    finished_at=timezone.now(),
+                    error="cancelled",
+                )
+                return self.finish(Job.State.CANCELLED, "cancelled")
+            except Exception as e:
+                log.warning("dubbing_step_failed", job=str(job.uid), step=step.key, error=str(e)[:500])
+                db(
+                    JobStep.objects.filter(pk=step.pk).update,
+                    state=JobStep.State.FAILED,
+                    finished_at=timezone.now(),
+                    error=str(e)[-4000:],
+                )
+                return self.finish(Job.State.FAILED, f"{step.title}: {str(e).splitlines()[0][:300]}")
+            db(JobStep.objects.filter(pk=step.pk).update, state=JobStep.State.DONE, finished_at=timezone.now())
+            self.changed()
+        return self.finish(Job.State.DONE, "")
+
+    def run_step(self, step):
+        """One step with the self-healing rules: wait for the LLM / retry transient failures / fail bad input."""
         runners = {
             "fetch": self.st_fetch,
             "separate": self.st_separate,
@@ -483,40 +627,53 @@ class Runner:
             "mix": self.st_mix,
             "report": self.st_report,
         }
-        for step in job.steps.order_by("order"):
-            if step.state == JobStep.State.DONE:
-                continue
-            name, _, lang = step.key.partition(":")
-            if self.cancel_requested():
-                return self.finish(Job.State.CANCELLED, "cancelled")
-            JobStep.objects.filter(pk=step.pk).update(
-                state=JobStep.State.RUNNING,
-                started_at=timezone.now(),
-                finished_at=None,
-                error="",
-                updated_at=timezone.now(),
-            )
-            logfile = self.LOGS / f"{step.key.replace(':', '_')}.log"
-            log.info("dubbing_step_start", job=str(job.uid), step=step.key)
+        name, _, lang = step.key.partition(":")
+        logfile = self.LOGS / f"{step.key.replace(':', '_')}.log"
+        retries, llm_rounds_up = 0, 0
+        llm_deadline = time.monotonic() + settings.DUBBING_LLM_MAX_WAIT_H * 3600
+        while True:
             try:
                 runners[name](step, logfile, lang)
-            except Cancelled:
-                JobStep.objects.filter(pk=step.pk).update(
-                    state=JobStep.State.CANCELLED, finished_at=timezone.now(), error="cancelled"
-                )
-                return self.finish(Job.State.CANCELLED, "cancelled")
+                return
+            except (Cancelled, InputError):
+                raise
+            except LLMUnavailable as e:
+                log.warning("dubbing_llm_unavailable", job=str(self.job.uid), step=step.key, error=str(e)[:300])
+                if llm_up():
+                    # the server answers but some lines failed: a short pause, then the rest; not forever
+                    llm_rounds_up += 1
+                    if llm_rounds_up > 3:
+                        raise StepError(f"{e} - still failing after 3 rounds while the LLM server answers") from e
+                    self.wait(step, 60, f"{e}; the LLM server answers - retrying the remaining lines in 1 min")
+                else:
+                    self.wait_for_llm(step, llm_deadline)
             except Exception as e:
-                log.warning("dubbing_step_failed", job=str(job.uid), step=step.key, error=str(e)[:500])
-                JobStep.objects.filter(pk=step.pk).update(
-                    state=JobStep.State.FAILED, finished_at=timezone.now(), error=str(e)[-4000:]
+                if name in LLM_STEPS and not llm_up():
+                    self.wait_for_llm(step, llm_deadline)
+                    continue
+                retries += 1
+                if retries > settings.DUBBING_STEP_RETRIES:
+                    raise
+                pause = 120 * 2 ** (retries - 1)
+                log.warning(
+                    "dubbing_step_retry", job=str(self.job.uid), step=step.key, attempt=retries, error=str(e)[:300]
                 )
-                return self.finish(Job.State.FAILED, f"{step.title}: {str(e).splitlines()[0][:300]}")
-            JobStep.objects.filter(pk=step.pk).update(state=JobStep.State.DONE, finished_at=timezone.now())
-        return self.finish(Job.State.DONE, "")
+                first = str(e).splitlines()[0][:200] if str(e) else type(e).__name__
+                self.wait(
+                    step,
+                    pause,
+                    f"failed ({first}) - retry {retries}/{settings.DUBBING_STEP_RETRIES} in {pause // 60} min",
+                )
 
     def finish(self, state, error):
-        Job.objects.filter(pk=self.job.pk).update(
-            state=state, error=error, finished_at=timezone.now(), cancel_requested=False, updated_at=timezone.now()
+        db(
+            Job.objects.filter(pk=self.job.pk).update,
+            state=state,
+            error=error,
+            finished_at=timezone.now(),
+            cancel_requested=False,
+            updated_at=timezone.now(),
         )
+        self.changed()
         log.info("dubbing_job_finished", job=str(self.job.uid), state=state)
         return state

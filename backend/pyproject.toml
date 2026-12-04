@@ -28,6 +28,10 @@ dependencies = [
     "django-structlog>=10.1.0,<11.0.0",
     "structlog>=26.1.0",
     "django-stdimage @ git+https://github.com/igorkhaylov/django-stdimage.git@v1.1.0",
+    "channels>=4.3",
+    "channels-redis>=4.3",
+    "uvicorn[standard]>=0.38",
+    "uvicorn-worker>=0.4",
 ]
 
 # Optional features ("extras"): NOT installed by default. firebase-admin alone drags in
@@ -53,6 +57,7 @@ dev = [
     "ruff>=0.16.2",
     "pre-commit>=4.6.1",
     "pyright>=1.1.411",
+    "daphne>=4.2",
 ]
 
 # This project is an application, not a distributable package: uv only manages the

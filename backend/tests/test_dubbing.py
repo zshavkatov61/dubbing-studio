@@ -145,7 +145,7 @@ def test_runner_runs_steps_and_resumes_after_failure(user, tmp_path):
         calls.append(step.key)
         raise runner_mod.StepError("exit code 1\nGLM down")
 
-    with override_settings(DUBBING_BENCH_DIR=str(tmp_path)):
+    with override_settings(DUBBING_BENCH_DIR=str(tmp_path), DUBBING_STEP_RETRIES=0):
         r = runner_mod.Runner(job)
         names = ["fetch", "separate", "stt", "diarize", "lines", "cast", "translate", "tts", "mix", "report"]
         for n in names:
@@ -190,21 +190,24 @@ def test_sh_kills_step_on_cancel(user, tmp_path):
 
 
 @pytest.mark.django_db
-def test_gpu_worker_restart_marks_running_jobs(user):
+def test_gpu_worker_restart_requeues_running_jobs(user):
     job = make_job(user, state=Job.State.RUNNING)
+    JobStep.objects.filter(job=job, key="fetch").update(state=JobStep.State.DONE)
     JobStep.objects.filter(job=job, key="stt").update(state=JobStep.State.RUNNING)
-    with mock.patch.dict(os.environ, {"DUBBING_GPU_WORKER": "1"}):
-        signals.mark_interrupted_jobs()
+    with mock.patch.dict(os.environ, {"DUBBING_GPU_WORKER": "1"}), mock.patch("dubbing.tasks.enqueue") as enq:
+        signals.requeue_interrupted_jobs()
     job.refresh_from_db()
-    assert job.state == Job.State.FAILED
-    assert job.steps.get(key="stt").state == JobStep.State.FAILED
+    assert job.state == Job.State.QUEUED and job.auto_resumes == 1
+    assert job.steps.get(key="stt").state == JobStep.State.PENDING
+    assert job.steps.get(key="fetch").state == JobStep.State.DONE  # finished work is kept
+    enq.assert_called_once()
 
 
 @pytest.mark.django_db
 def test_default_worker_restart_leaves_jobs_alone(user):
     job = make_job(user, state=Job.State.RUNNING)
     with mock.patch.dict(os.environ, {"DUBBING_GPU_WORKER": ""}):
-        signals.mark_interrupted_jobs()
+        signals.requeue_interrupted_jobs()
     job.refresh_from_db()
     assert job.state == Job.State.RUNNING
 
@@ -235,3 +238,221 @@ def test_behind_tls_switch():
     )
     assert on.stdout.split() == ["True", "True", "31536000", "False"]
     assert off.stdout.split() == ["False", "False", "0", "False"]
+
+
+# ---------------------------------------------------------------- self-healing
+
+
+def fake_runner(job, tmp_path, **steps):
+    """A Runner whose step functions are stubs (default: succeed); waits are instant."""
+    r = runner_mod.Runner(job)
+    for n in ["fetch", "separate", "stt", "diarize", "lines", "cast", "translate", "tts", "mix", "report"]:
+        setattr(r, f"st_{n}", steps.get(n, lambda step, logfile, lang: None))
+    r.wait = mock.Mock()  # no real sleeping in tests
+    return r
+
+
+@pytest.mark.django_db
+def test_llm_outage_waits_and_continues_by_itself(user, tmp_path):
+    """Translation fails while the LLM server is down: the job waits (does not fail) and finishes when it is back."""
+    job = make_job(user)
+    calls = {"n": 0}
+
+    def translate(step, logfile, lang):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise runner_mod.LLMUnavailable("78 lines not translated (LLM errors)")
+
+    up = iter([False, False, False, True, True, True])  # the step's check, then two probes while down, then up
+    with (
+        override_settings(DUBBING_BENCH_DIR=str(tmp_path)),
+        mock.patch("dubbing.runner.llm_up", side_effect=lambda: next(up)),
+    ):
+        r = fake_runner(job, tmp_path, translate=translate)
+        assert r.run() == Job.State.DONE
+    assert calls["n"] == 2
+    assert r.wait.call_count == 2  # two checks while the server was down
+    assert "LLM server unavailable" in r.wait.call_args_list[0].args[2]
+
+
+@pytest.mark.django_db
+def test_llm_answering_but_lines_failing_gives_up_after_3_rounds(user, tmp_path):
+    job = make_job(user)
+
+    def translate(step, logfile, lang):
+        raise runner_mod.LLMUnavailable("3 lines not translated")
+
+    with override_settings(DUBBING_BENCH_DIR=str(tmp_path)), mock.patch("dubbing.runner.llm_up", return_value=True):
+        assert fake_runner(job, tmp_path, translate=translate).run() == Job.State.FAILED
+    job.refresh_from_db()
+    assert "3 rounds" in job.steps.get(key="translate:ru").error
+
+
+@pytest.mark.django_db
+def test_transient_failure_is_retried(user, tmp_path):
+    job = make_job(user)
+    calls = {"n": 0}
+
+    def fetch(step, logfile, lang):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise runner_mod.StepError("exit code 1\nyt-dlp: connection reset")
+
+    with override_settings(DUBBING_BENCH_DIR=str(tmp_path), DUBBING_STEP_RETRIES=2):
+        assert fake_runner(job, tmp_path, fetch=fetch).run() == Job.State.DONE
+    assert calls["n"] == 2
+
+
+@pytest.mark.django_db
+def test_bad_input_fails_at_once(user, tmp_path):
+    job = make_job(user)
+    calls = {"n": 0}
+
+    def fetch(step, logfile, lang):
+        calls["n"] += 1
+        raise runner_mod.InputError("the file has no audio track")
+
+    with override_settings(DUBBING_BENCH_DIR=str(tmp_path), DUBBING_STEP_RETRIES=2):
+        assert fake_runner(job, tmp_path, fetch=fetch).run() == Job.State.FAILED
+    assert calls["n"] == 1
+
+
+@pytest.mark.django_db
+def test_gpu_busy_waits_then_runs(user, tmp_path):
+    job = make_job(user)
+    step = job.steps.get(key="separate")
+    with override_settings(DUBBING_BENCH_DIR=str(tmp_path)):
+        r = fake_runner(job, tmp_path)
+        with mock.patch.object(runner_mod.Runner, "gpu_free_gb", side_effect=[3.0, 5.0, 30.0]):
+            r.need_gpu(22, step)
+    assert r.wait.call_count == 2
+
+
+def test_llm_probe_counts_401_as_up(tmp_path):
+    url_file = tmp_path / "llm_url"
+    url_file.write_text("http://llm.example/v1")
+    import urllib.error
+
+    err401 = urllib.error.HTTPError("http://llm.example/v1/models", 401, "unauthorized", {}, None)
+    with override_settings(DUBBING_LLM_URL_FILE=str(url_file)):
+        with mock.patch("dubbing.runner.urllib.request.urlopen", side_effect=err401):
+            assert runner_mod.llm_up()
+        with mock.patch("dubbing.runner.urllib.request.urlopen", side_effect=TimeoutError()):
+            assert not runner_mod.llm_up()
+        with mock.patch(
+            "dubbing.runner.urllib.request.urlopen",
+            side_effect=urllib.error.HTTPError("u", 503, "down", {}, None),
+        ):
+            assert not runner_mod.llm_up()
+
+
+@pytest.mark.django_db
+def test_watchdog_requeues_job_without_heartbeat(user):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from dubbing import tasks
+
+    job = make_job(user, state=Job.State.RUNNING)
+    old = timezone.now() - timedelta(minutes=30)
+    JobStep.objects.filter(job=job).update(updated_at=old)
+    Job.objects.filter(pk=job.pk).update(updated_at=old)
+    with mock.patch("dubbing.tasks.enqueue") as enq, mock.patch("dubbing.tasks.gpu_queue_length", return_value=1):
+        res = tasks.watchdog()
+    assert res["requeued"] == [str(job.uid)]
+    job.refresh_from_db()
+    assert job.state == Job.State.QUEUED and job.auto_resumes == 1
+    enq.assert_called_once()
+
+
+@pytest.mark.django_db
+def test_watchdog_gives_up_after_auto_resumes(user):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from dubbing import tasks
+
+    job = make_job(user, state=Job.State.RUNNING, auto_resumes=3)
+    old = timezone.now() - timedelta(minutes=30)
+    JobStep.objects.filter(job=job).update(updated_at=old)
+    Job.objects.filter(pk=job.pk).update(updated_at=old)
+    with override_settings(DUBBING_AUTO_RESUMES=3), mock.patch("dubbing.tasks.enqueue") as enq:
+        tasks.watchdog()
+    job.refresh_from_db()
+    assert job.state == Job.State.FAILED
+    enq.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_watchdog_leaves_live_job_and_resends_lost_queue_message(user):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from dubbing import tasks
+
+    live = make_job(user, state=Job.State.RUNNING)  # fresh heartbeat
+    with mock.patch("dubbing.tasks.enqueue") as enq:
+        assert tasks.watchdog() == {"requeued": [], "reenqueued": []}
+    enq.assert_not_called()
+    Job.objects.filter(pk=live.pk).update(state=Job.State.DONE)
+    lost = make_job(user)  # queued, message lost
+    Job.objects.filter(pk=lost.pk).update(updated_at=timezone.now() - timedelta(minutes=20))
+    with mock.patch("dubbing.tasks.enqueue") as enq, mock.patch("dubbing.tasks.gpu_queue_length", return_value=0):
+        assert tasks.watchdog()["reenqueued"] == [str(lost.uid)]
+    enq.assert_called_once()
+
+
+# ---------------------------------------------------------------- live updates (WebSocket)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_websocket_pushes_job_changes(user, superuser):
+    from asgiref.sync import async_to_sync, sync_to_async
+    from channels.testing import WebsocketCommunicator
+
+    from config.asgi import application
+    from dubbing.realtime import notify
+
+    job = make_job(user)
+    other = make_job(superuser)
+
+    async def scenario():
+        anon = WebsocketCommunicator(application, "/ws/dubbing/", headers=[(b"origin", b"http://localhost")])
+        connected, code = await anon.connect()
+        assert not connected or code == 4401
+        await anon.disconnect()
+
+        comm = WebsocketCommunicator(application, "/ws/dubbing/", headers=[(b"origin", b"http://localhost")])
+        comm.scope["user"] = user
+        # AuthMiddlewareStack would overwrite scope["user"] from the session: use the consumer directly
+        from dubbing.consumers import JobsConsumer
+
+        comm = WebsocketCommunicator(JobsConsumer.as_asgi(), "/ws/dubbing/")
+        comm.scope["user"] = user
+        connected, _ = await comm.connect()
+        assert connected
+        first = await comm.receive_json_from()
+        assert first["type"] == "jobs" and [j["uid"] for j in first["jobs"]] == [str(job.uid)]  # not other's
+
+        await comm.send_json_to({"watch": str(job.uid)})
+        d = await comm.receive_json_from()
+        assert d["type"] == "detail" and d["job"]["uid"] == str(job.uid) and d["job"]["steps"]
+
+        await sync_to_async(Job.objects.filter(pk=job.pk).update)(state=Job.State.RUNNING)
+        await sync_to_async(notify)(job)
+        m1 = await comm.receive_json_from()
+        m2 = await comm.receive_json_from()
+        assert m1["type"] == "job" and m1["job"]["state"] == "running"
+        assert m2["type"] == "detail" and m2["job"]["state"] == "running"
+
+        await sync_to_async(notify)(other)  # someone else's job: nothing arrives
+        assert await comm.receive_nothing(timeout=0.3)
+
+        await sync_to_async(notify)(job, deleted=True)
+        assert (await comm.receive_json_from()) == {"type": "deleted", "uid": str(job.uid)}
+        await comm.disconnect()
+
+    async_to_sync(scenario)()

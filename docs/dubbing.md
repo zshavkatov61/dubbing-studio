@@ -31,6 +31,23 @@ browser ──▶ nginx ──▶ backend (Docker) ──▶ Postgres / Redis (D
 A step whose outputs exist is skipped, so **Resume** continues a failed / stopped job where it stopped. **Stop**
 sets a flag; the worker kills the running step's process group within ~10 s.
 
+## Self-healing (nobody has to watch a job)
+
+| What goes wrong | What the platform does |
+|---|---|
+| LLM (GLM) server unreachable / timeouts | the step does not fail: the job waits, probing the server every `DUBBING_LLM_CHECK_S` (120 s, an unauthenticated `GET /models`, no tokens), and continues by itself when it answers — translation redoes only the lines that failed. Gives up after `DUBBING_LLM_MAX_WAIT_H` (12 h), or when the server answers but lines keep failing for 3 rounds. The step shows "LLM server unavailable since HH:MM" meanwhile. |
+| GPU memory taken by another process | waits up to `DUBBING_GPU_MAX_WAIT_MIN` (120 min) |
+| any other step failure (network during a download, a crash) | the step is retried `DUBBING_STEP_RETRIES` (2) times, after 2 and 4 min |
+| bad input (no audio track, longer than `DUBBING_MAX_HOURS`, no source) | fails at once with the reason — retrying cannot fix it |
+| GPU worker crashed / killed / host rebooted | cron (`make gpu-cron`) starts the worker again within a minute and at boot; the worker puts the cut-off job back in the queue on start; independently the **watchdog** (Celery beat, every 2 min) requeues any running job whose heartbeat (step `updated_at`, every ~10 s) stopped for `DUBBING_STALE_MIN` (10 min) — at most `DUBBING_AUTO_RESUMES` (3) times per job |
+| a queue message lost (Redis restarted / flushed) | the watchdog sends a queued job again when nothing runs and the GPU queue is empty |
+| Postgres restarted under a long job | the runner reconnects and retries the write |
+| Docker / MinIO containers stopped | `restart: unless-stopped` (needs the Docker service enabled at boot) |
+
+Live updates: the studio page holds a WebSocket (`/ws/dubbing/`, Django Channels over Redis db 2); the GPU worker
+and the API publish every change, so the page never reloads. If the socket drops, the page reconnects with backoff
+and asks the REST API every 15 s meanwhile. The backend runs ASGI (gunicorn + uvicorn workers); nginx proxies `/ws/`.
+
 ## Setting up the GPU host
 
 Requirements: Docker with Compose (installed by the administrator), `uv`, the NVIDIA driver, and the model
@@ -57,9 +74,9 @@ only for that install step.
 3. LLM key: the translation scripts read `~/stt_bench/.secrets/llm_url` and `llm_key` (chmod 600) — never put the
    key in `.env`, code or logs. The shared GLM rules (≤ 8 parallel requests, backoff, 300 s timeout, one run per key)
    are enforced in `gpu/scripts/glm_client.py`.
-4. Start the worker: `tmux new -d -s gpuworker 'make gpu-worker 2>&1 | tee -a gpu_worker.log'` (or a `systemd --user`
-   service with `Restart=always`). Without it jobs stay `queued`. On start it marks jobs that a previous worker left
-   running as failed, so they can be resumed.
+4. Keep the worker running: **`make gpu-cron`** (once) — a user crontab, no sudo: it starts the worker in the tmux
+   session `gpuworker` at boot and checks every minute that it is alive (`gpu_worker_watchdog.log` lists restarts).
+   Without a worker jobs stay `queued`. By hand: `tmux new -d -s gpuworker 'make gpu-worker 2>&1 | tee -a gpu_worker.log'`.
 5. Open `http://<host>:${APP_PORT}/` → log in (admin login) → the studio. Through the bastion forward both the app
    and MinIO (uploads and video go straight to the bucket):
    `ssh -N -L 8050:127.0.0.1:8050 -L 9000:127.0.0.1:9000 dubbing` → `http://localhost:8050`

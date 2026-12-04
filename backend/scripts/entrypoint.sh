@@ -22,7 +22,9 @@ echo ">>> Ensuring superuser..."
 python manage.py createsuperuserauto
 
 echo ">>> Starting Gunicorn..."
-exec gunicorn config.wsgi:application \
+# ASGI (uvicorn workers): plain HTTP as before plus the studio's WebSockets (config/asgi.py).
+exec gunicorn config.asgi:application \
+    --worker-class uvicorn_worker.UvicornWorker \
     --name "${DJANGO_APP_NAME}" \
     --workers "${GUNICORN_WORKERS:-4}" \
     --timeout "${GUNICORN_TIMEOUT:-60}" \

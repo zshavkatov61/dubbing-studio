@@ -134,6 +134,7 @@ INSTALLED_APPS = [
     "corsheaders",
     "django_structlog",
     "stdimage",
+    "channels",
     # Local
     "common",
     "users",
@@ -184,6 +185,15 @@ DATABASES = {
 
 REDIS_HOST = config("REDIS_HOST", default="redis")
 REDIS_PORT = config("REDIS_PORT", default=6379, cast=int)
+
+# WebSockets (Django Channels): live job updates in the dubbing studio. Redis db 2 (db 0 = Celery, db 1 = cache).
+# The GPU worker on the host publishes to the same layer through the 127.0.0.1-published Redis.
+CHANNEL_LAYERS = {
+    "default": {
+        "BACKEND": "channels_redis.core.RedisChannelLayer",
+        "CONFIG": {"hosts": [f"redis://{REDIS_HOST}:{REDIS_PORT}/2"]},
+    }
+}
 
 CACHES = {
     "default": {
@@ -273,6 +283,19 @@ DUBBING_MAX_HOURS = config("DUBBING_MAX_HOURS", default=3.0, cast=float)
 DUBBING_MIN_FREE_GB = config("DUBBING_MIN_FREE_GB", default=15, cast=int)
 # Uploads go straight from the browser to the bucket (presigned PUT, single request: S3 limit 5 GB).
 DUBBING_MAX_UPLOAD_GB = config("DUBBING_MAX_UPLOAD_GB", default=5, cast=float)
+# Self-healing (runner.py, tasks.watchdog): what a job does instead of failing.
+# LLM unreachable: wait, checking every DUBBING_LLM_CHECK_S, up to DUBBING_LLM_MAX_WAIT_H, then retry the step.
+DUBBING_LLM_URL_FILE = config("DUBBING_LLM_URL_FILE", default="~/stt_bench/.secrets/llm_url")
+DUBBING_LLM_CHECK_S = config("DUBBING_LLM_CHECK_S", default=120, cast=int)
+DUBBING_LLM_MAX_WAIT_H = config("DUBBING_LLM_MAX_WAIT_H", default=12.0, cast=float)
+# GPU memory taken by another process: wait up to this long.
+DUBBING_GPU_MAX_WAIT_MIN = config("DUBBING_GPU_MAX_WAIT_MIN", default=120, cast=int)
+# Any other step failure: retry this many times (pause 2, 4 min) unless it is bad input.
+DUBBING_STEP_RETRIES = config("DUBBING_STEP_RETRIES", default=2, cast=int)
+# A running job with no heartbeat for this long (worker died / host rebooted) is put back in the queue,
+# at most DUBBING_AUTO_RESUMES times.
+DUBBING_STALE_MIN = config("DUBBING_STALE_MIN", default=10, cast=int)
+DUBBING_AUTO_RESUMES = config("DUBBING_AUTO_RESUMES", default=3, cast=int)
 DUBBING_UPLOAD_EXTENSIONS = (
     ".mp4",
     ".mkv",

@@ -36,7 +36,7 @@ ARGS = $(filter-out dev prod $@,$(MAKECMDGOALS))
 KNOWN_TARGETS := help init up run down down-v build pull deploy logs shell dbshell \
         migrate makemigrations makemessages compilemessages collectstatic \
         createsuperuser test lint format pre-commit-install minio flush-cache \
-        flush-redis dump restore bash bash-db bash-nginx gpu-worker gpu-cleanup
+        flush-redis dump restore bash bash-db bash-nginx gpu-worker gpu-cleanup gpu-cron
 
 .PHONY: dev prod $(KNOWN_TARGETS)
 
@@ -61,7 +61,7 @@ help:
 	@echo "  migrate makemigrations makemessages compilemessages collectstatic createsuperuser"
 	@echo "  test lint format pre-commit-install"
 	@echo "  minio flush-cache flush-redis dump restore"
-	@echo "GPU host (docs/dubbing.md): gpu-worker  gpu-cleanup [delete]"
+	@echo "GPU host (docs/dubbing.md): gpu-cron (keep the worker running)  gpu-worker  gpu-cleanup [delete]"
 
 dev:
 	@:
@@ -206,3 +206,12 @@ gpu-worker:
 # Work folders of jobs deleted in the studio (dry run; `make gpu-cleanup delete` removes them).
 gpu-cleanup:
 	./scripts/gpu_worker.sh cleanup $(ARGS)
+
+# Keep the GPU worker running by itself: a user crontab (no sudo) that starts it at boot and every minute checks it
+# is alive (scripts/gpu_worker_watchdog.sh). Idempotent: re-running replaces the old entries.
+gpu-cron:
+	@( crontab -l 2>/dev/null | grep -v 'gpu_worker_watchdog.sh' ; \
+	   echo "@reboot $(CURDIR)/scripts/gpu_worker_watchdog.sh" ; \
+	   echo "* * * * * $(CURDIR)/scripts/gpu_worker_watchdog.sh" ) | crontab -
+	@echo "Installed. The worker starts within a minute and after every reboot:"
+	@crontab -l | grep gpu_worker_watchdog

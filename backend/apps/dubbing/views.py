@@ -18,6 +18,7 @@ from rest_framework.views import APIView
 
 from .languages import SOURCE_LANGUAGES, TARGET_LANGUAGES, asr_for
 from .models import Job, JobStep
+from .realtime import notify
 from .runner import ensure_steps
 from .serializers import (
     UPLOAD_PREFIX,
@@ -74,7 +75,7 @@ class JobViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Destro
                 job.title = Path(data["upload_key"]).stem[:300]
             job.save()
             ensure_steps(job)
-            transaction.on_commit(lambda: enqueue(job))
+            transaction.on_commit(lambda: (enqueue(job), notify(job)))
         return Response(JobDetailSerializer(job).data, status=status.HTTP_201_CREATED)
 
     def perform_destroy(self, instance):
@@ -84,6 +85,7 @@ class JobViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Destro
             out.file.delete(save=False)
         if instance.source_file:
             instance.source_file.delete(save=False)
+        notify(instance, deleted=True)
         instance.delete()  # the work folder on the GPU host is removed by `manage.py dubbing_cleanup` there
 
     @action(detail=True, methods=["post"])
@@ -95,6 +97,7 @@ class JobViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Destro
         elif job.state == Job.State.RUNNING:
             Job.objects.filter(pk=job.pk).update(cancel_requested=True)  # the runner stops the step within seconds
         job.refresh_from_db()
+        notify(job)
         return Response(JobDetailSerializer(job).data)
 
     @action(detail=True, methods=["post"])
@@ -108,9 +111,12 @@ class JobViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Destro
             job.steps.filter(state__in=[JobStep.State.FAILED, JobStep.State.CANCELLED, JobStep.State.RUNNING]).update(
                 state=JobStep.State.PENDING, error=""
             )
-            Job.objects.filter(pk=job.pk).update(state=Job.State.QUEUED, error="", cancel_requested=False)
+            Job.objects.filter(pk=job.pk).update(
+                state=Job.State.QUEUED, error="", cancel_requested=False, auto_resumes=0
+            )
             transaction.on_commit(lambda: enqueue(job))
         job.refresh_from_db()
+        notify(job)
         return Response(JobDetailSerializer(job).data)
 
 
