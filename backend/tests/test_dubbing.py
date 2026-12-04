@@ -680,7 +680,10 @@ def test_glm_slots_shared_limit_and_older_first(tmp_path):
     import sys
     import threading
 
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "gpu/scripts"))
+    scripts = Path(__file__).resolve().parents[2] / "gpu/scripts"
+    if not (scripts / "glm_client.py").exists():  # the Docker test image holds backend/ only
+        pytest.skip("gpu/scripts is not in this checkout (backend-only image)")
+    sys.path.insert(0, str(scripts))
     import glm_client
 
     slots = glm_client.Slots(tmp_path)
