@@ -47,3 +47,6 @@ firebase_credentials/
 # GPU worker log on the server (README: make gpu-worker)
 gpu_worker.log
 gpu_worker_watchdog.log
+
+# Hallmark design runs: screenshots and render records (local only)
+.hallmark/

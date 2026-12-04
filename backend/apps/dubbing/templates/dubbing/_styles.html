@@ -1,0 +1,17 @@
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100,400;100,500;125,300&display=swap" rel="stylesheet">
+<style>
+/* Hallmark · shape: app screen · genre: atmospheric · theme: Midnight (deal 2/3, seed dubbing-studio-operators-start-3fc2·d3a23287·2026-12-04·r0) · redesign: full
+ * nav: top bar, the wordmark left, the user and two links right · signature: the run sheet, the job's steps with their meters and live logs · states: queue (empty, full), job sheet (none picked, waiting in the queue, running, failed, stopped, done), form (uploading, creating, error)
+ * axes: dark/grotesk-sans/cool · posture: committed · contrast: pass · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V3 · weakest: V, a two-pane job tool like most of its kind; kept because operators read it at once, and made the run sheet the one object */
+/* Hallmark · waive 39b · app UI, the job rows stand 75 to 126px with up to four lines each and the whole row is the hit target · the job rows are list items of the queue (title, languages and state, the steps running now), not buttons */
+/* Hallmark · waive 72 · the overflow is a long job title or step list cut by an ellipsis inside the row padding · the queue column is 25rem, so long episode titles end in an ellipsis */
+/* Hallmark · dropped #url, #file, #src · the same three fields keep their ids, which the script reads; they now also carry name="url", "file" and "src" */
+/* Hallmark · dismissed F4 · the filled square in the link or file choice marks the chosen mode, as Midnight's segmented choice does; the start button is the one filled action */
+/* Hallmark · answered F25 · on a phone the usage tables pin their first column (the period or the step) and scroll sideways with a shade at the cut, no column acts on a row; the empty job sheet (its hint and the steps line) is hidden there because the queue above it is the choice */
+{% include "dubbing/css/tokens.css" %}
+{% include "dubbing/css/base.css" %}
+{% include "dubbing/css/studio.css" %}
+</style>
