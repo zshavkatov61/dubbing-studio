@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-05 01:11+0500\n"
+"POT-Creation-Date: 2026-12-05 09:31+0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -75,19 +75,19 @@ msgstr "Хинди"
 msgid "Queued"
 msgstr "В очереди"
 
-#: models.py:23 models.py:70
+#: models.py:23 models.py:74
 msgid "Running"
 msgstr "Выполняется"
 
-#: models.py:24 models.py:71 models.py:83
+#: models.py:24 models.py:75 models.py:87
 msgid "Done"
 msgstr "Готово"
 
-#: models.py:25 models.py:72
+#: models.py:25 models.py:76
 msgid "Failed"
 msgstr "Ошибка"
 
-#: models.py:26 models.py:73
+#: models.py:26 models.py:77
 msgid "Cancelled"
 msgstr "Остановлено"
 
@@ -95,7 +95,7 @@ msgstr "Остановлено"
 msgid "Owner"
 msgstr "Владелец"
 
-#: models.py:38 models.py:77
+#: models.py:38 models.py:81
 msgid "Title"
 msgstr "Название"
 
@@ -111,11 +111,11 @@ msgstr "Загруженный файл"
 msgid "Source language"
 msgstr "Язык оригинала"
 
-#: models.py:43 models.py:79
+#: models.py:43 models.py:83
 msgid "State"
 msgstr "Состояние"
 
-#: models.py:44 models.py:82
+#: models.py:44 models.py:86
 msgid "Error"
 msgstr "Ошибка"
 
@@ -131,170 +131,182 @@ msgstr "ID задачи Celery"
 msgid "Work folder on the GPU host"
 msgstr "Рабочая папка на GPU-сервере"
 
-#: models.py:48 models.py:80
+#: models.py:48 models.py:84
 msgid "Started"
 msgstr "Начато"
 
-#: models.py:49 models.py:81
+#: models.py:49 models.py:85
 msgid "Finished"
 msgstr "Завершено"
 
-#: models.py:50 models.py:125
+#: models.py:50 models.py:129
 msgid "Video length, s"
 msgstr "Длина видео, с"
 
 #: models.py:52
+msgid "Work files on the GPU host, bytes"
+msgstr "Рабочие файлы на GPU-сервере, байт"
+
+#: models.py:52
+msgid "Measured after every step"
+msgstr "Измеряется после каждого шага"
+
+#: models.py:54
+msgid "Uploaded original in the storage, bytes"
+msgstr "Загруженный исходник в хранилище, байт"
+
+#: models.py:56
 msgid "Automatic resumes"
 msgstr "Автоматические возобновления"
 
-#: models.py:52
+#: models.py:56
 msgid "Times the watchdog put the job back after its worker died"
 msgstr "Сколько раз сторож вернул задачу в очередь после падения воркера"
 
-#: models.py:56
+#: models.py:60
 msgid "Dubbing job"
 msgstr "Задача дубляжа"
 
-#: models.py:57
+#: models.py:61
 msgid "Dubbing jobs"
 msgstr "Задачи дубляжа"
 
-#: models.py:69
+#: models.py:73
 msgid "Pending"
 msgstr "Ожидает"
 
-#: models.py:75 models.py:104
+#: models.py:79 models.py:108
 msgid "Job"
 msgstr "Задача"
 
-#: models.py:76
+#: models.py:80
 msgid "Key"
 msgstr "Ключ"
 
-#: models.py:78
+#: models.py:82
 msgid "Order"
 msgstr "Порядок"
 
-#: models.py:84 templates/dubbing/studio.html:63
-#: templates/dubbing/usage.html:48
+#: models.py:88 templates/dubbing/studio.html:64
+#: templates/dubbing/usage.html:53
 msgid "Total"
 msgstr "Всего"
 
-#: models.py:85
+#: models.py:89
 msgid "Log tail"
 msgstr "Конец лога"
 
-#: models.py:89
+#: models.py:93
 msgid "Job step"
 msgstr "Шаг задачи"
 
-#: models.py:90
+#: models.py:94
 msgid "Job steps"
 msgstr "Шаги задачи"
 
-#: models.py:99
+#: models.py:103
 msgid "Video"
 msgstr "Видео"
 
-#: models.py:100
+#: models.py:104
 msgid "Audio"
 msgstr "Аудио"
 
-#: models.py:101
+#: models.py:105
 msgid "Subtitles"
 msgstr "Субтитры"
 
-#: models.py:102
+#: models.py:106
 msgid "Translation table"
 msgstr "Таблица перевода"
 
-#: models.py:105 models.py:130
+#: models.py:109 models.py:134
 msgid "Language"
 msgstr "Язык"
 
-#: models.py:106
+#: models.py:110
 msgid "Kind"
 msgstr "Тип"
 
-#: models.py:107 templates/dubbing/studio.html:26
+#: models.py:111 templates/dubbing/studio.html:27
 msgid "File"
 msgstr "Файл"
 
-#: models.py:108
+#: models.py:112
 msgid "Size, bytes"
 msgstr "Размер, байт"
 
-#: models.py:111
+#: models.py:115
 msgid "Job output"
 msgstr "Результат задачи"
 
-#: models.py:112
+#: models.py:116
 msgid "Job outputs"
 msgstr "Результаты задачи"
 
-#: models.py:123
+#: models.py:127
 msgid "Job uid"
 msgstr "UID задачи"
 
-#: models.py:124
+#: models.py:128
 msgid "Job title"
 msgstr "Название задачи"
 
-#: models.py:129
+#: models.py:133
 msgid "Step"
 msgstr "Шаг"
 
-#: models.py:131
+#: models.py:135
 msgid "Model"
 msgstr "Модель"
 
-#: models.py:132 templates/dubbing/usage.html:36
+#: models.py:136 templates/dubbing/usage.html:41
 msgid "Requests"
 msgstr "Запросы"
 
-#: models.py:133 templates/dubbing/usage.html:36
+#: models.py:137 templates/dubbing/usage.html:41
 msgid "Prompt tokens"
 msgstr "Токены запроса"
 
-#: models.py:134 templates/dubbing/usage.html:37
+#: models.py:138 templates/dubbing/usage.html:42
 msgid "Completion tokens"
 msgstr "Токены ответа"
 
-#: models.py:136
+#: models.py:140
 msgid "Reasoning tokens"
 msgstr "Токены рассуждения"
 
-#: models.py:136
+#: models.py:140
 msgid "part of completion"
 msgstr "часть токенов ответа"
 
-#: models.py:140 models.py:141 templates/dubbing/studio.html:17
-#: templates/dubbing/studio.html:61 templates/dubbing/usage.html:7
-#: templates/dubbing/usage.html:18
+#: models.py:144 models.py:145 templates/dubbing/studio.html:18
+#: templates/dubbing/studio.html:62 templates/dubbing/usage.html:7
+#: templates/dubbing/usage.html:17 templates/dubbing/usage.html:23
 msgid "LLM usage"
 msgstr "Расход LLM"
 
-#: serializers.py:140
+#: serializers.py:151
 msgid "Give either a video link or an uploaded file."
 msgstr "Нужна либо ссылка на видео, либо загруженный файл."
 
-#: serializers.py:142
+#: serializers.py:153
 msgid "The link must start with http:// or https://"
 msgstr "Ссылка должна начинаться с http:// или https://"
 
-#: serializers.py:144
+#: serializers.py:155
 msgid "The uploaded file was not found; upload it again."
 msgstr "Загруженный файл не найден, загрузите его ещё раз."
 
-#: serializers.py:147
+#: serializers.py:158
 msgid "A target language must differ from the source."
 msgstr "Язык перевода должен отличаться от языка оригинала."
 
-#: serializers.py:159
+#: serializers.py:170
 msgid "Unsupported file type."
 msgstr "Неподдерживаемый формат файла."
 
-#: serializers.py:165
+#: serializers.py:176
 #, python-format
 msgid "The file is larger than %(gb)s GB."
 msgstr "Файл больше %(gb)s ГБ."
@@ -348,47 +360,47 @@ msgstr "Таблица перевода и файлы"
 msgid "Dubbing Studio"
 msgstr "Студия дубляжа"
 
-#: templates/dubbing/studio.html:8 templates/dubbing/studio.html:41
+#: templates/dubbing/studio.html:8 templates/dubbing/studio.html:42
 msgid "Pick a job on the left or start a new one"
 msgstr "Выберите задачу слева или создайте новую"
 
-#: templates/dubbing/studio.html:18
+#: templates/dubbing/studio.html:19 templates/dubbing/usage.html:18
 msgid "Admin"
 msgstr "Админка"
 
-#: templates/dubbing/studio.html:25
+#: templates/dubbing/studio.html:26
 msgid "New job"
 msgstr "Новая задача"
 
-#: templates/dubbing/studio.html:26
+#: templates/dubbing/studio.html:27
 msgid "Link"
 msgstr "Ссылка"
 
-#: templates/dubbing/studio.html:27
+#: templates/dubbing/studio.html:28
 msgid "Video link (YouTube and others)"
 msgstr "Ссылка на видео (YouTube и др.)"
 
-#: templates/dubbing/studio.html:29
+#: templates/dubbing/studio.html:30
 msgid "Original language"
 msgstr "Язык оригинала"
 
-#: templates/dubbing/studio.html:30
+#: templates/dubbing/studio.html:31
 msgid "Translate into"
 msgstr "Перевести на"
 
-#: templates/dubbing/studio.html:31 templates/dubbing/studio.html:57
+#: templates/dubbing/studio.html:32 templates/dubbing/studio.html:58
 msgid "Start the full cycle"
 msgstr "Запустить полный цикл"
 
-#: templates/dubbing/studio.html:35 templates/dubbing/usage.html:35
+#: templates/dubbing/studio.html:36 templates/dubbing/usage.html:40
 msgid "Jobs"
 msgstr "Задачи"
 
-#: templates/dubbing/studio.html:36 templates/dubbing/studio.html:54
+#: templates/dubbing/studio.html:37 templates/dubbing/studio.html:55
 msgid "none yet"
 msgstr "пока нет"
 
-#: templates/dubbing/studio.html:42
+#: templates/dubbing/studio.html:43
 msgid ""
 "Steps: fetch → voice apart from the background → speech recognition → who "
 "speaks when → lines and emotions → who is who → translation → voicing with "
@@ -400,139 +412,171 @@ msgstr ""
 "видео с дубляжом. Независимые шаги и две задачи идут одновременно; упавшую "
 "или остановленную задачу можно продолжить с того же места."
 
-#: templates/dubbing/studio.html:52
+#: templates/dubbing/studio.html:53
 msgid "queued"
 msgstr "в очереди"
 
-#: templates/dubbing/studio.html:52
+#: templates/dubbing/studio.html:53
 msgid "running"
 msgstr "идёт"
 
-#: templates/dubbing/studio.html:52
+#: templates/dubbing/studio.html:53
 msgid "done"
 msgstr "готово"
 
-#: templates/dubbing/studio.html:53
+#: templates/dubbing/studio.html:54
 msgid "failed"
 msgstr "ошибка"
 
-#: templates/dubbing/studio.html:53
+#: templates/dubbing/studio.html:54
 msgid "stopped"
 msgstr "остановлено"
 
-#: templates/dubbing/studio.html:53
+#: templates/dubbing/studio.html:54
 msgid "waiting"
 msgstr "ждёт"
 
-#: templates/dubbing/studio.html:54
+#: templates/dubbing/studio.html:55
 msgid "step"
 msgstr "шаг"
 
-#: templates/dubbing/studio.html:54
+#: templates/dubbing/studio.html:55
 msgid "of"
 msgstr "из"
 
-#: templates/dubbing/studio.html:54
+#: templates/dubbing/studio.html:55
 msgid "lines"
 msgstr "реплик"
 
-#: templates/dubbing/studio.html:55
+#: templates/dubbing/studio.html:56
 msgid "Stop"
 msgstr "Остановить"
 
-#: templates/dubbing/studio.html:55
+#: templates/dubbing/studio.html:56
 msgid "Resume where it stopped"
 msgstr "Продолжить с места остановки"
 
-#: templates/dubbing/studio.html:55
+#: templates/dubbing/studio.html:56
 msgid "Delete"
 msgstr "Удалить"
 
-#: templates/dubbing/studio.html:56
+#: templates/dubbing/studio.html:57
 msgid "Delete the job and its files?"
 msgstr "Удалить задачу и все её файлы?"
 
-#: templates/dubbing/studio.html:56
+#: templates/dubbing/studio.html:57
 msgid "Deleted"
 msgstr "Удалено"
 
-#: templates/dubbing/studio.html:57
+#: templates/dubbing/studio.html:58
 msgid "created"
 msgstr "создана"
 
-#: templates/dubbing/studio.html:57
+#: templates/dubbing/studio.html:58
 msgid "work"
 msgstr "работа"
 
-#: templates/dubbing/studio.html:58
+#: templates/dubbing/studio.html:59
 msgid "Uploading"
 msgstr "Загрузка"
 
-#: templates/dubbing/studio.html:58
+#: templates/dubbing/studio.html:59
 msgid "Creating…"
 msgstr "Создаю…"
 
-#: templates/dubbing/studio.html:58
+#: templates/dubbing/studio.html:59
 msgid "waiting in the queue…"
 msgstr "ждёт очереди…"
 
-#: templates/dubbing/studio.html:59
+#: templates/dubbing/studio.html:60
 msgid "Speech recognition"
 msgstr "Распознавание"
 
-#: templates/dubbing/studio.html:59
+#: templates/dubbing/studio.html:60
 msgid "Video or audio, up to"
 msgstr "Видео или аудио, до"
 
-#: templates/dubbing/studio.html:59
+#: templates/dubbing/studio.html:60
 msgid "GB"
 msgstr "ГБ"
 
-#: templates/dubbing/studio.html:60
+#: templates/dubbing/studio.html:61
 msgid "translation table"
 msgstr "таблица перевода"
 
-#: templates/dubbing/studio.html:60
+#: templates/dubbing/studio.html:61
 msgid "h"
 msgstr "ч"
 
-#: templates/dubbing/studio.html:60
+#: templates/dubbing/studio.html:61
 msgid "min"
 msgstr "мин"
 
-#: templates/dubbing/studio.html:60
+#: templates/dubbing/studio.html:61
 msgid "s"
 msgstr "с"
 
-#: templates/dubbing/studio.html:61
+#: templates/dubbing/studio.html:62
 msgid "requests"
 msgstr "запросы"
 
-#: templates/dubbing/studio.html:61
+#: templates/dubbing/studio.html:62
 msgid "prompt tokens"
 msgstr "токены запроса"
 
-#: templates/dubbing/studio.html:62
+#: templates/dubbing/studio.html:63
 msgid "completion tokens"
 msgstr "токены ответа"
 
-#: templates/dubbing/studio.html:62 templates/dubbing/usage.html:37
+#: templates/dubbing/studio.html:63 templates/dubbing/usage.html:42
 msgid "of them reasoning"
 msgstr "из них рассуждение"
 
-#: templates/dubbing/studio.html:62
+#: templates/dubbing/studio.html:63
 msgid "cost"
 msgstr "стоимость"
 
-#: templates/dubbing/studio.html:63
+#: templates/dubbing/studio.html:64
 msgid "Who is who"
 msgstr "Кто есть кто"
 
-#: templates/dubbing/studio.html:63
+#: templates/dubbing/studio.html:64
 msgid "Translation"
 msgstr "Перевод"
 
-#: templates/dubbing/usage.html:8 templates/dubbing/usage.html:57
+#: templates/dubbing/studio.html:65
+msgid "Disk"
+msgstr "Диск"
+
+#: templates/dubbing/studio.html:65
+msgid "free"
+msgstr "свободно"
+
+#: templates/dubbing/studio.html:65
+msgid "results"
+msgstr "результаты"
+
+#: templates/dubbing/studio.html:66
+msgid "work files"
+msgstr "рабочие файлы"
+
+#: templates/dubbing/studio.html:66
+msgid "uploaded original"
+msgstr "исходник"
+
+#: templates/dubbing/studio.html:67
+msgid "KB"
+msgstr "КБ"
+
+#: templates/dubbing/studio.html:67
+msgid "MB"
+msgstr "МБ"
+
+#: templates/dubbing/studio.html:67
+msgid "TB"
+msgstr "ТБ"
+
+#: templates/dubbing/usage.html:8 templates/dubbing/usage.html:62
 msgid ""
 "Tokens are counted from the LLM server's own answers (streamed usage). Usage "
 "stays here after a job is deleted."
@@ -540,74 +584,74 @@ msgstr ""
 "Токены считаются по ответам самого сервера LLM. Расход остаётся в отчёте и "
 "после удаления задачи."
 
-#: templates/dubbing/usage.html:20
+#: templates/dubbing/usage.html:25
 msgid "Group by"
 msgstr "Группировать по"
 
-#: templates/dubbing/usage.html:22
+#: templates/dubbing/usage.html:27
 msgid "month"
 msgstr "месяцам"
 
-#: templates/dubbing/usage.html:23
+#: templates/dubbing/usage.html:28
 msgid "day"
 msgstr "дням"
 
-#: templates/dubbing/usage.html:26
+#: templates/dubbing/usage.html:31
 msgid "From"
 msgstr "С"
 
-#: templates/dubbing/usage.html:27
+#: templates/dubbing/usage.html:32
 msgid "To"
 msgstr "По"
 
-#: templates/dubbing/usage.html:28
+#: templates/dubbing/usage.html:33
 msgid "Show"
 msgstr "Показать"
 
-#: templates/dubbing/usage.html:29
+#: templates/dubbing/usage.html:34
 msgid "Download CSV"
 msgstr "Скачать CSV"
 
-#: templates/dubbing/usage.html:35
+#: templates/dubbing/usage.html:40
 msgid "Period"
 msgstr "Период"
 
-#: templates/dubbing/usage.html:35
+#: templates/dubbing/usage.html:40
 msgid "User"
 msgstr "Пользователь"
 
-#: templates/dubbing/usage.html:36
+#: templates/dubbing/usage.html:41
 msgid "Video, min"
 msgstr "Видео, мин"
 
-#: templates/dubbing/usage.html:38
+#: templates/dubbing/usage.html:43
 msgid "Tokens per video minute"
 msgstr "Токенов на минуту видео"
 
-#: templates/dubbing/usage.html:38
+#: templates/dubbing/usage.html:43
 msgid "Cost"
 msgstr "Стоимость"
 
-#: templates/dubbing/usage.html:55
+#: templates/dubbing/usage.html:60
 msgid "No LLM usage in this period."
 msgstr "За этот период расхода LLM нет."
 
-#: templates/dubbing/usage.html:58
+#: templates/dubbing/usage.html:63
 msgid "To show the cost, set the prices per million tokens in"
 msgstr "Чтобы видеть стоимость, задайте цены за миллион токенов в"
 
-#: views.py:83
+#: views.py:84
 msgid "Stop the job first."
 msgstr "Сначала остановите задачу."
 
-#: views.py:96
+#: views.py:97
 msgid "cancelled"
 msgstr "остановлено"
 
-#: views.py:107
+#: views.py:108
 msgid "The job is already queued or running."
 msgstr "Задача уже в очереди или выполняется."
 
-#: views.py:109
+#: views.py:110
 msgid "The job is finished."
 msgstr "Задача уже завершена."

@@ -47,6 +47,7 @@ class JobOutputSerializer(serializers.ModelSerializer):
 
 class JobListSerializer(serializers.ModelSerializer):
     current_step = serializers.SerializerMethodField()
+    data_bytes = serializers.SerializerMethodField()
     steps_done = serializers.SerializerMethodField()
     steps_total = serializers.SerializerMethodField()
 
@@ -64,12 +65,20 @@ class JobListSerializer(serializers.ModelSerializer):
             "started_at",
             "finished_at",
             "current_step",
+            "data_bytes",
             "steps_done",
             "steps_total",
         )
 
     def _steps(self, obj):
         return list(obj.steps.all())  # prefetched
+
+    def get_data_bytes(self, obj) -> int | None:
+        """Everything the job keeps: its work folder on the host, its results and the uploaded original."""
+        outs = sum(o.size or 0 for o in obj.outputs.all())  # prefetched
+        if obj.work_bytes is None and not outs and not obj.source_bytes:
+            return None
+        return (obj.work_bytes or 0) + outs + (obj.source_bytes or 0)
 
     def get_current_step(self, obj) -> str | None:
         """The failed step, else every step running now (several run side by side): "Translation to en, Voicing ru"."""
@@ -108,6 +117,8 @@ class JobDetailSerializer(JobListSerializer):
         fields = (
             *JobListSerializer.Meta.fields,
             "media_seconds",
+            "work_bytes",
+            "source_bytes",
             "steps",
             "outputs",
             "llm_usage",

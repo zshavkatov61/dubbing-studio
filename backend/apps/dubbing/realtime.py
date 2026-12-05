@@ -18,6 +18,19 @@ def user_group(user_id) -> str:
     return f"dubbing_user_{user_id}"
 
 
+HOST_GROUP = "dubbing_host"  # every studio page: the GPU host's disk numbers (host.py)
+
+
+def notify_host(stats: dict) -> None:
+    layer = get_channel_layer()
+    if layer is None:
+        return
+    try:
+        async_to_sync(layer.group_send)(HOST_GROUP, {"type": "host.changed", "host": stats})
+    except Exception as e:  # never let a notification break the reporter
+        log.warning("dubbing_notify_failed", group=HOST_GROUP, error=str(e)[:200])
+
+
 def notify(job, deleted: bool = False) -> None:
     layer = get_channel_layer()
     if layer is None:

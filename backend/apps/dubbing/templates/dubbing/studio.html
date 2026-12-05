@@ -13,6 +13,7 @@
   <div class="container bar__in">
     <h1 class="wordmark">{% translate "Dubbing Studio" %}</h1>
     <nav class="bar__nav">
+      <span class="bar__disk" id="disk" hidden></span>
       <span class="bar__user">{{ request.user.get_username }}</span>
       <a href="{% url 'dubbing:usage' %}">{% translate "LLM usage" %}</a>
       <a href="{% url 'admin:index' %}">{% translate "Admin" %}</a>
@@ -61,6 +62,9 @@ const T = {
   llm: "{% translate 'LLM usage' %}", reqs: "{% translate 'requests' %}", ptok: "{% translate 'prompt tokens' %}",
   ctok: "{% translate 'completion tokens' %}", rtok: "{% translate 'of them reasoning' %}", cost: "{% translate 'cost' %}",
   total: "{% translate 'Total' %}", cast: "{% translate 'Who is who' %}", tr: "{% translate 'Translation' %}",
+  disk: "{% translate 'Disk' %}", free: "{% translate 'free' %}", results: "{% translate 'results' %}",
+  workFiles: "{% translate 'work files' %}", original: "{% translate 'uploaded original' %}",
+  kb: "{% translate 'KB' %}", mb: "{% translate 'MB' %}", tb: "{% translate 'TB' %}",
 };
 // step state marks: one small square-cut set, hidden from screen readers (the state is read as a word beside it)
 const SVG = d => `<svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">${d}</svg>`;
@@ -80,6 +84,20 @@ let sel = null, mode = "url";
 function fmtDur(sec){ if(sec == null) return ""; sec = Math.max(0, Math.round(sec)); const m = Math.floor(sec/60), h = Math.floor(m/60);
   return h ? `${h} ${T.h} ${m%60} ${T.min}` : m ? `${m} ${T.min} ${sec%60} ${T.s}` : `${sec} ${T.s}`; }
 const ts = d => d ? new Date(d).getTime()/1000 : null;
+function fmtBytes(b){  // 4,2 ГБ / 812 МБ, a non-breaking space before the unit
+  if(b == null) return "";
+  for(const [k, u] of [[2**40, T.tb], [2**30, T.gb], [2**20, T.mb]]){
+    if(b >= k){ const v = b / k; return `${v.toLocaleString(LOCALE, {maximumFractionDigits: v < 10 ? 1 : 0})}\u00a0${u}`; }
+  }
+  return `${Math.max(1, Math.round(b / 1024))}\u00a0${T.kb}`;
+}
+function drawHost(h){  // the GPU server's disk, measured by the GPU worker every minute (null: worker not running)
+  const el = $("#disk");
+  el.hidden = !h;
+  if(!h) return;
+  el.textContent = `${T.disk}: ${T.free} ${fmtBytes(h.free)} ${T.of} ${fmtBytes(h.total)}`;
+  el.classList.toggle("is-low", !!h.low);
+}
 async function api(path, opt = {}){
   opt.headers = {...(opt.headers || {}), "X-CSRFToken": CSRF};
   if(opt.json){ opt.body = JSON.stringify(opt.json); opt.headers["Content-Type"] = "application/json"; delete opt.json; }
@@ -155,7 +173,7 @@ function drawList(){
   $("#jobs").innerHTML = jobs.length ? jobs.map(j => `
     <div class="job ${j.uid === sel ? "sel" : ""}" data-id="${j.uid}" role="button" tabindex="0" aria-current="${j.uid === sel}">
       <div class="job__title">${esc(j.title || j.source_url || j.uid)}</div>
-      <div class="job__meta"><span>${esc(j.src_lang)} → ${esc(j.target_langs.join(", "))}</span>
+      <div class="job__meta"><span class="job__left"><span>${esc(j.src_lang)} → ${esc(j.target_langs.join(", "))}</span>${j.data_bytes != null ? `<span class="num">${fmtBytes(j.data_bytes)}</span>` : ""}</span>
         <span class="job__state"><span class="st s-${esc(j.state)}">${T[j.state] || esc(j.state)}</span><span class="num">${T.step} ${j.steps_done}/${j.steps_total}</span></span></div>
       ${j.state === "running" && j.current_step ? `<div class="job__now">${esc(j.current_step)}</div>` : ""}
     </div>`).join("") : `<div class="empty">${T.none}</div>`;
@@ -186,6 +204,7 @@ function connect(){
   ws.onmessage = ev => {
     const m = JSON.parse(ev.data);
     if(m.type === "jobs"){ jobs = m.jobs; drawList(); }
+    else if(m.type === "host") drawHost(m.host);
     else if(m.type === "job") upsert(m.job);
     else if(m.type === "detail" && m.job.uid === sel) drawDetail(m.job);
     else if(m.type === "deleted"){
@@ -204,6 +223,7 @@ function connect(){
 async function pollOnce(){
   try {
     const page = await api("jobs/?limit=50"); jobs = page.results || page; drawList();
+    drawHost(await api("host/"));
     if(sel) drawDetail(await api(`jobs/${sel}/`));
   } catch(e){ console.log(e); }
 }
@@ -215,9 +235,11 @@ function drawDetail(j){
     D.innerHTML = `<div id="dHead"></div><div class="actions" id="dAct"></div><div class="block vids" id="dVids"></div><ul class="block files" id="dOuts"></ul><ol class="block steps" id="dSteps"></ol><div class="block" id="dUsage"></div>`; }
   const now = Date.now()/1000;
   const work = j.started_at ? (ts(j.finished_at) || now) - ts(j.started_at) : null;
+  const outBytes = j.outputs.reduce((s, o) => s + (o.size || 0), 0);
   $("#dHead").innerHTML = `<h2 class="sheet__title">${esc(j.title || j.source_url || j.uid)}</h2>
     <ul class="facts"><li>${esc(j.src_lang)} → ${esc(j.target_langs.join(", "))}</li><li><span class="st s-${esc(j.state)}">${T[j.state] || esc(j.state)}</span></li>
     <li>${T.created} ${new Date(j.created_at).toLocaleString(LOCALE)}</li>${work ? `<li class="num">${T.work} ${fmtDur(work)}</li>` : ""}</ul>
+    <ul class="facts facts--sizes">${outBytes ? `<li class="num">${T.results} ${fmtBytes(outBytes)}</li>` : ""}${j.work_bytes ? `<li class="num">${T.workFiles} ${fmtBytes(j.work_bytes)}</li>` : ""}${j.source_bytes ? `<li class="num">${T.original} ${fmtBytes(j.source_bytes)}</li>` : ""}</ul>
     ${j.error ? `<div class="err">${esc(j.error)}</div>` : ""}`;
   const active = ["queued", "running"].includes(j.state);
   const ak = `${j.state}`;
@@ -238,8 +260,8 @@ function drawDetail(j){
     $("#dVids").innerHTML = vids.map(v => `<figure class="vid"><video controls preload="metadata" src="${esc(v.url)}"></video><figcaption><span class="vid__lang">${esc(v.lang)}</span> ${esc(v.name)}</figcaption></figure>`).join(""); }
   const langs = [...new Set(outs.map(o => o.lang))];
   $("#dOuts").innerHTML = langs.map(l => `<li><ul class="files__lang">${outs.filter(o => o.lang === l).map(o => `<li>${o.kind === "page"
-    ? `<a href="${esc(o.url)}" target="_blank" rel="noopener">${T.page} (${esc(o.lang)})</a>`
-    : `<a href="${esc(o.url)}" download>${esc(o.name)}</a>`}</li>`).join("")}</ul></li>`).join("");
+    ? `<a href="${esc(o.url)}" target="_blank" rel="noopener"><span class="file__name">${T.page} (${esc(o.lang)})</span><span class="file__size">${fmtBytes(o.size)}</span></a>`
+    : `<a href="${esc(o.url)}" download><span class="file__name">${esc(o.name)}</span><span class="file__size">${fmtBytes(o.size)}</span></a>`}</li>`).join("")}</ul></li>`).join("");
   drawUsage(j);
   drawSteps();
 }

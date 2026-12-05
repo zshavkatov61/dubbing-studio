@@ -48,6 +48,10 @@ class Job(UIDMixin, TimestampMixin):
     started_at = models.DateTimeField(_("Started"), null=True, blank=True)
     finished_at = models.DateTimeField(_("Finished"), null=True, blank=True)
     media_seconds = models.FloatField(_("Video length, s"), null=True, blank=True)
+    work_bytes = models.BigIntegerField(
+        _("Work files on the GPU host, bytes"), null=True, blank=True, help_text=_("Measured after every step")
+    )
+    source_bytes = models.BigIntegerField(_("Uploaded original in the storage, bytes"), null=True, blank=True)
     auto_resumes = models.PositiveSmallIntegerField(
         _("Automatic resumes"), default=0, help_text=_("Times the watchdog put the job back after its worker died")
     )

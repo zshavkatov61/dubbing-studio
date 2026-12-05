@@ -5,6 +5,7 @@ Protocol (JSON):
   server → {"type": "job", "job": {...}}               a job changed (list form)
   server → {"type": "detail", "job": {...}}            the watched job, full (steps, outputs)
   server → {"type": "deleted", "uid": "..."}
+  server → {"type": "host", "host": {...} | null}       on connect and when the GPU host's disk numbers move
   client → {"watch": "<uid>"} / {"watch": null}         which job's detail to push
 Only logged-in users; a user sees their own jobs, staff see all (same rule as the REST API).
 """
@@ -12,8 +13,9 @@ Only logged-in users; a user sees their own jobs, staff see all (same rule as th
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 
+from . import host
 from .models import Job
-from .realtime import STAFF_GROUP, user_group
+from .realtime import HOST_GROUP, STAFF_GROUP, user_group
 from .serializers import JobDetailSerializer, JobListSerializer
 
 
@@ -25,11 +27,12 @@ class JobsConsumer(AsyncJsonWebsocketConsumer):
             return
         self.user = user
         self.watch = None
-        self.my_groups = [STAFF_GROUP] if user.is_staff else [user_group(user.pk)]
+        self.my_groups = ([STAFF_GROUP] if user.is_staff else [user_group(user.pk)]) + [HOST_GROUP]
         for g in self.my_groups:
             await self.channel_layer.group_add(g, self.channel_name)
         await self.accept()
         await self.send_json({"type": "jobs", "jobs": await self.job_list()})
+        await self.send_json({"type": "host", "host": await database_sync_to_async(host.current)()})
 
     async def disconnect(self, code):
         for g in getattr(self, "my_groups", []):
@@ -42,6 +45,9 @@ class JobsConsumer(AsyncJsonWebsocketConsumer):
             if uid:
                 detail = await self.job_detail(uid)
                 await self.send_json({"type": "detail", "job": detail} if detail else {"type": "deleted", "uid": uid})
+
+    async def host_changed(self, event):
+        await self.send_json({"type": "host", "host": event["host"]})
 
     async def job_changed(self, event):
         uid = event["uid"]

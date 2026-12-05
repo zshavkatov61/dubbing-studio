@@ -11,8 +11,11 @@ def requeue_interrupted_jobs(**_kwargs):
     jobs that the GPU worker is running."""
     if os.environ.get("DUBBING_GPU_WORKER") != "1":
         return
+    from . import host
     from .models import Job
     from .tasks import requeue_interrupted
+
+    host.start_monitor()  # the disk numbers for the studio pages: only the host can see its disk
 
     for job in Job.objects.filter(state=Job.State.RUNNING):
         requeue_interrupted(job, "interrupted (GPU worker restarted)")

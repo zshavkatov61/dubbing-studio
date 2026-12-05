@@ -49,7 +49,7 @@ from django.utils import timezone
 
 import structlog
 
-from . import resources, usage
+from . import host, resources, usage
 from .languages import asr_for
 from .models import Job, JobOutput, JobStep
 from .realtime import notify
@@ -393,6 +393,7 @@ class Runner:
                 with job.source_file.open("rb") as src, open(tmp, "wb") as out:
                     shutil.copyfileobj(src, out, 8 * 2**20)
                 os.replace(tmp, dst)
+                db(Job.objects.filter(pk=job.pk).update, source_bytes=dst.stat().st_size)  # the copy in the bucket
             elif job.source_url:
                 ytdlp = str(self.B / "envs/tools/bin/yt-dlp")
                 self.sh(
@@ -718,6 +719,7 @@ class Runner:
                 wait_futures(list(running.values()), timeout=2, return_when=FIRST_COMPLETED)
                 for k in [k for k, f in running.items() if f.done()]:
                     exc, step = running.pop(k).exception(), steps[k]
+                    self.measure()  # the page shows how much the job keeps on the host
                     if exc is None:
                         done.add(k)
                         db(
@@ -763,6 +765,12 @@ class Runner:
             step, exc = failure
             return self.finish(Job.State.FAILED, f"{step.title}: {str(exc).splitlines()[0][:300]}")
         return self.finish(Job.State.DONE, "")
+
+    def measure(self):
+        try:
+            db(Job.objects.filter(pk=self.job.pk).update, work_bytes=host.dir_bytes(self.J))
+        except Exception as e:  # a size is never worth failing a job
+            log.warning("dubbing_measure_failed", job=str(self.job.uid), error=str(e)[:200])
 
     def step_thread(self, step):
         """One step (in its own thread): wait for its host resource - the reason is shown on the page, cancel and

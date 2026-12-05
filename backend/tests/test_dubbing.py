@@ -438,6 +438,7 @@ def test_websocket_pushes_job_changes(user, superuser):
         assert connected
         first = await comm.receive_json_from()
         assert first["type"] == "jobs" and [j["uid"] for j in first["jobs"]] == [str(job.uid)]  # not other's
+        assert (await comm.receive_json_from())["type"] == "host"  # the GPU host's disk numbers (null here)
 
         await comm.send_json_to({"watch": str(job.uid)})
         d = await comm.receive_json_from()
@@ -732,3 +733,70 @@ def test_failed_language_does_not_stop_the_other(user, tmp_path):
     state = dict(job.steps.values_list("key", "state"))
     assert state["mix:ru"] == JobStep.State.DONE and state["translate:en"] == JobStep.State.FAILED
     assert state["tts:en"] == state["report"] == JobStep.State.PENDING
+
+
+# ---------------------------------------------------------------- disk space and job sizes
+
+
+def test_dir_bytes_counts_files_and_tolerates_missing(tmp_path):
+    from dubbing import host
+
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "x.wav").write_bytes(b"0" * 1000)
+    (tmp_path / "y.json").write_bytes(b"0" * 24)
+    assert host.dir_bytes(tmp_path) == 1024
+    assert host.dir_bytes(tmp_path / "missing") == 0
+
+
+@pytest.mark.django_db
+def test_runner_measures_the_work_folder_after_steps(user, tmp_path):
+    job = make_job(user)
+
+    def fetch(step, logfile, lang):
+        (r.C / "source.mp4").write_bytes(b"0" * 5000)
+
+    with override_settings(DUBBING_BENCH_DIR=str(tmp_path)):
+        r = fake_runner(job, tmp_path, fetch=fetch)
+        assert r.run() == Job.State.DONE
+    job.refresh_from_db()
+    assert job.work_bytes >= 5000
+
+
+@pytest.mark.django_db(transaction=True)
+def test_job_data_size_and_host_disk_in_api_and_websocket(api, user, tmp_path):
+    from django.core.cache import cache
+
+    from asgiref.sync import async_to_sync
+    from channels.testing import WebsocketCommunicator
+
+    from dubbing import host
+    from dubbing.consumers import JobsConsumer
+    from dubbing.models import JobOutput
+
+    job = make_job(user)
+    Job.objects.filter(pk=job.pk).update(work_bytes=3 * 2**30, source_bytes=2**30)
+    JobOutput.objects.create(job=job, kind="video", lang="ru", file="dubbing/x.mp4", size=2**30)
+    page = api.get("/api/v1/dubbing/jobs/").data
+    rows = page["results"] if isinstance(page, dict) else page
+    assert rows[0]["data_bytes"] == 5 * 2**30  # work folder + results + the uploaded original
+    d = api.get(f"/api/v1/dubbing/jobs/{job.uid}/").data
+    assert d["work_bytes"] == 3 * 2**30 and d["source_bytes"] == 2**30
+
+    cache.clear()
+    assert api.get("/api/v1/dubbing/host/").data is None  # no GPU worker reporting yet
+    with override_settings(DUBBING_BENCH_DIR=str(tmp_path), DUBBING_MIN_FREE_GB=10**9):
+        stats = host.publish()
+    assert stats["total"] > stats["free"] > 0 and stats["low"] is True  # under twice the minimum
+    assert api.get("/api/v1/dubbing/host/").data["free"] == stats["free"]
+
+    async def scenario():
+        comm = WebsocketCommunicator(JobsConsumer.as_asgi(), "/ws/dubbing/")
+        comm.scope["user"] = user
+        connected, _ = await comm.connect()
+        assert connected
+        assert (await comm.receive_json_from())["type"] == "jobs"
+        h = await comm.receive_json_from()
+        assert h["type"] == "host" and h["host"]["free"] == stats["free"]
+        await comm.disconnect()
+
+    async_to_sync(scenario)()

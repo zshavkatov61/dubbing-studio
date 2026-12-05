@@ -16,6 +16,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from . import host
 from .languages import SOURCE_LANGUAGES, TARGET_LANGUAGES, asr_for
 from .models import Job, JobStep
 from .realtime import notify
@@ -118,6 +119,14 @@ class JobViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Destro
         job.refresh_from_db()
         notify(job)
         return Response(JobDetailSerializer(job).data)
+
+
+class HostView(APIView):
+    """The GPU host's disk: total / used / free bytes and `low` (under twice DUBBING_MIN_FREE_GB), measured by the
+    GPU worker every minute; null while the worker is not running. Also pushed over the WebSocket."""
+
+    def get(self, request):
+        return Response(host.current())
 
 
 class UploadView(APIView):

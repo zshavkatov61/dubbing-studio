@@ -11,6 +11,7 @@ router.register("jobs", views.JobViewSet, basename="job")
 
 api_urlpatterns = [
     path("uploads/", views.UploadView.as_view(), name="upload"),
+    path("host/", views.HostView.as_view(), name="host"),
     *router.urls,
 ]
 

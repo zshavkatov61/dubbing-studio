@@ -290,6 +290,10 @@ DUBBING_MAX_UPLOAD_GB = config("DUBBING_MAX_UPLOAD_GB", default=5, cast=float)
 # limited by a ledger shared on the host: GPU memory budget (GB) and CPU slots. The LLM key's 8 request slots are
 # shared between all runs by glm_client.py (oldest job first).
 DUBBING_PARALLEL_JOBS = config("DUBBING_PARALLEL_JOBS", default=2, cast=int)
+# The GPU host's disk numbers for the studio pages (host.py): measured every DUBBING_HOST_REPORT_S by the GPU worker;
+# every job's work folder re-measured every DUBBING_HOST_JOBS_EVERY reports.
+DUBBING_HOST_REPORT_S = config("DUBBING_HOST_REPORT_S", default=60, cast=int)
+DUBBING_HOST_JOBS_EVERY = config("DUBBING_HOST_JOBS_EVERY", default=10, cast=int)
 DUBBING_PARALLEL_STEPS = config("DUBBING_PARALLEL_STEPS", default=True, cast=bool)
 DUBBING_GPU_BUDGET_GB = config("DUBBING_GPU_BUDGET_GB", default=40, cast=float)
 DUBBING_CPU_SLOTS = config("DUBBING_CPU_SLOTS", default=2, cast=int)

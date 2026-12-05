@@ -73,6 +73,17 @@ and the API publish every change, so the page never reloads. If the socket drops
 and asks the REST API every 15 s meanwhile. The backend runs ASGI (gunicorn + uvicorn workers); nginx proxies `/ws/`.
 
 
+## Disk space and job sizes
+
+The GPU worker measures the server's disk (the one holding `DUBBING_BENCH_DIR`; MinIO's volume is on the same disk
+here) every `DUBBING_HOST_REPORT_S` (60 s) and shares the numbers through the cache; the studio's top bar shows
+"Disk: free X GB of Y GB", in red under twice `DUBBING_MIN_FREE_GB` (the fetch step refuses to start below it).
+No numbers while no GPU worker runs. Every job shows what it keeps: the queue its total, the job sheet its results
+in the storage, its work files on the host (measured after every step, re-measured every
+`DUBBING_HOST_JOBS_EVERY` reports) and the uploaded original, every file its size. `GET /api/v1/dubbing/host/`
+returns the disk numbers. Deleting a job removes its results from the storage; its work folder stays until
+`make gpu-cleanup delete`.
+
 ## LLM usage (tokens)
 
 Every LLM step records its requests and tokens (prompt, completion, of them reasoning — taken from the server's own
