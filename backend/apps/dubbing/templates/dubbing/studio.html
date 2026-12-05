@@ -13,7 +13,16 @@
   <div class="container bar__in">
     <h1 class="wordmark">{% translate "Dubbing Studio" %}</h1>
     <nav class="bar__nav">
-      <span class="bar__disk" id="disk" hidden></span>
+      <span class="disk" id="disk" hidden>
+        <svg class="disk__pie" viewBox="0 0 36 36" role="img" aria-labelledby="diskTitle" focusable="false">
+          <title id="diskTitle"></title>
+          <circle class="disk__track" cx="18" cy="18" r="15.9155" pathLength="100"></circle>
+          <circle class="disk__seg disk__seg--other" id="diskOther" cx="18" cy="18" r="15.9155" pathLength="100" stroke-dasharray="0 100"></circle>
+          <circle class="disk__seg disk__seg--orphans" id="diskOrphans" cx="18" cy="18" r="15.9155" pathLength="100" stroke-dasharray="0 100"></circle>
+          <circle class="disk__seg disk__seg--studio" id="diskStudio" cx="18" cy="18" r="15.9155" pathLength="100" stroke-dasharray="0 100"></circle>
+        </svg>
+        <span class="bar__disk" id="diskText"></span>
+      </span>
       <span class="bar__user">{{ request.user.get_username }}</span>
       <a href="{% url 'dubbing:usage' %}">{% translate "LLM usage" %}</a>
       <a href="{% url 'admin:index' %}">{% translate "Admin" %}</a>
@@ -65,6 +74,7 @@ const T = {
   disk: "{% translate 'Disk' %}", free: "{% translate 'free' %}", results: "{% translate 'results' %}",
   workFiles: "{% translate 'work files' %}", original: "{% translate 'uploaded original' %}",
   kb: "{% translate 'KB' %}", mb: "{% translate 'MB' %}", tb: "{% translate 'TB' %}",
+  studioData: "{% translate 'dubbing jobs' %}", orphans: "{% translate 'left by deleted jobs' %}", other: "{% translate 'other' %}",
 };
 // step state marks: one small square-cut set, hidden from screen readers (the state is read as a word beside it)
 const SVG = d => `<svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">${d}</svg>`;
@@ -95,8 +105,21 @@ function drawHost(h){  // the GPU server's disk, measured by the GPU worker ever
   const el = $("#disk");
   el.hidden = !h;
   if(!h) return;
-  el.textContent = `${T.disk}: ${T.free} ${fmtBytes(h.free)} ${T.of} ${fmtBytes(h.total)}`;
+  $("#diskText").textContent = `${T.disk}: ${T.free} ${fmtBytes(h.free)} ${T.of} ${fmtBytes(h.total)}`;
   el.classList.toggle("is-low", !!h.low);
+  // the ring: the studio's jobs, the leftovers of deleted jobs, everything else; the rest of the ring is free
+  const studio = h.studio || 0, orphans = h.orphans || 0, other = Math.max(0, h.used - studio - orphans);
+  let at = 0;
+  for(const [id, bytes] of [["#diskStudio", studio], ["#diskOrphans", orphans], ["#diskOther", other]]){
+    const pct = Math.min(100 - at, 100 * bytes / h.total);
+    $(id).setAttribute("stroke-dasharray", `${pct.toFixed(2)} ${(100 - pct).toFixed(2)}`);
+    $(id).setAttribute("stroke-dashoffset", (-at).toFixed(2));
+    at += pct;
+  }
+  $("#diskTitle").textContent = [
+    `${T.studioData}: ${fmtBytes(studio)}`, orphans ? `${T.orphans}: ${fmtBytes(orphans)}` : "",
+    `${T.other}: ${fmtBytes(other)}`, `${T.free}: ${fmtBytes(h.free)}`,
+  ].filter(Boolean).join("\n");
 }
 async function api(path, opt = {}){
   opt.headers = {...(opt.headers || {}), "X-CSRFToken": CSRF};

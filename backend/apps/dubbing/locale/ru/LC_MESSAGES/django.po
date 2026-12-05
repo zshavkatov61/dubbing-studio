@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-05 09:31+0500\n"
+"POT-Creation-Date: 2026-12-05 09:45+0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -187,7 +187,7 @@ msgstr "Ключ"
 msgid "Order"
 msgstr "Порядок"
 
-#: models.py:88 templates/dubbing/studio.html:64
+#: models.py:88 templates/dubbing/studio.html:73
 #: templates/dubbing/usage.html:53
 msgid "Total"
 msgstr "Всего"
@@ -228,7 +228,7 @@ msgstr "Язык"
 msgid "Kind"
 msgstr "Тип"
 
-#: models.py:111 templates/dubbing/studio.html:27
+#: models.py:111 templates/dubbing/studio.html:36
 msgid "File"
 msgstr "Файл"
 
@@ -280,8 +280,8 @@ msgstr "Токены рассуждения"
 msgid "part of completion"
 msgstr "часть токенов ответа"
 
-#: models.py:144 models.py:145 templates/dubbing/studio.html:18
-#: templates/dubbing/studio.html:62 templates/dubbing/usage.html:7
+#: models.py:144 models.py:145 templates/dubbing/studio.html:27
+#: templates/dubbing/studio.html:71 templates/dubbing/usage.html:7
 #: templates/dubbing/usage.html:17 templates/dubbing/usage.html:23
 msgid "LLM usage"
 msgstr "Расход LLM"
@@ -360,47 +360,47 @@ msgstr "Таблица перевода и файлы"
 msgid "Dubbing Studio"
 msgstr "Студия дубляжа"
 
-#: templates/dubbing/studio.html:8 templates/dubbing/studio.html:42
+#: templates/dubbing/studio.html:8 templates/dubbing/studio.html:51
 msgid "Pick a job on the left or start a new one"
 msgstr "Выберите задачу слева или создайте новую"
 
-#: templates/dubbing/studio.html:19 templates/dubbing/usage.html:18
+#: templates/dubbing/studio.html:28 templates/dubbing/usage.html:18
 msgid "Admin"
 msgstr "Админка"
 
-#: templates/dubbing/studio.html:26
+#: templates/dubbing/studio.html:35
 msgid "New job"
 msgstr "Новая задача"
 
-#: templates/dubbing/studio.html:27
+#: templates/dubbing/studio.html:36
 msgid "Link"
 msgstr "Ссылка"
 
-#: templates/dubbing/studio.html:28
+#: templates/dubbing/studio.html:37
 msgid "Video link (YouTube and others)"
 msgstr "Ссылка на видео (YouTube и др.)"
 
-#: templates/dubbing/studio.html:30
+#: templates/dubbing/studio.html:39
 msgid "Original language"
 msgstr "Язык оригинала"
 
-#: templates/dubbing/studio.html:31
+#: templates/dubbing/studio.html:40
 msgid "Translate into"
 msgstr "Перевести на"
 
-#: templates/dubbing/studio.html:32 templates/dubbing/studio.html:58
+#: templates/dubbing/studio.html:41 templates/dubbing/studio.html:67
 msgid "Start the full cycle"
 msgstr "Запустить полный цикл"
 
-#: templates/dubbing/studio.html:36 templates/dubbing/usage.html:40
+#: templates/dubbing/studio.html:45 templates/dubbing/usage.html:40
 msgid "Jobs"
 msgstr "Задачи"
 
-#: templates/dubbing/studio.html:37 templates/dubbing/studio.html:55
+#: templates/dubbing/studio.html:46 templates/dubbing/studio.html:64
 msgid "none yet"
 msgstr "пока нет"
 
-#: templates/dubbing/studio.html:43
+#: templates/dubbing/studio.html:52
 msgid ""
 "Steps: fetch → voice apart from the background → speech recognition → who "
 "speaks when → lines and emotions → who is who → translation → voicing with "
@@ -412,169 +412,181 @@ msgstr ""
 "видео с дубляжом. Независимые шаги и две задачи идут одновременно; упавшую "
 "или остановленную задачу можно продолжить с того же места."
 
-#: templates/dubbing/studio.html:53
+#: templates/dubbing/studio.html:62
 msgid "queued"
 msgstr "в очереди"
 
-#: templates/dubbing/studio.html:53
+#: templates/dubbing/studio.html:62
 msgid "running"
 msgstr "идёт"
 
-#: templates/dubbing/studio.html:53
+#: templates/dubbing/studio.html:62
 msgid "done"
 msgstr "готово"
 
-#: templates/dubbing/studio.html:54
+#: templates/dubbing/studio.html:63
 msgid "failed"
 msgstr "ошибка"
 
-#: templates/dubbing/studio.html:54
+#: templates/dubbing/studio.html:63
 msgid "stopped"
 msgstr "остановлено"
 
-#: templates/dubbing/studio.html:54
+#: templates/dubbing/studio.html:63
 msgid "waiting"
 msgstr "ждёт"
 
-#: templates/dubbing/studio.html:55
+#: templates/dubbing/studio.html:64
 msgid "step"
 msgstr "шаг"
 
-#: templates/dubbing/studio.html:55
+#: templates/dubbing/studio.html:64
 msgid "of"
 msgstr "из"
 
-#: templates/dubbing/studio.html:55
+#: templates/dubbing/studio.html:64
 msgid "lines"
 msgstr "реплик"
 
-#: templates/dubbing/studio.html:56
+#: templates/dubbing/studio.html:65
 msgid "Stop"
 msgstr "Остановить"
 
-#: templates/dubbing/studio.html:56
+#: templates/dubbing/studio.html:65
 msgid "Resume where it stopped"
 msgstr "Продолжить с места остановки"
 
-#: templates/dubbing/studio.html:56
+#: templates/dubbing/studio.html:65
 msgid "Delete"
 msgstr "Удалить"
 
-#: templates/dubbing/studio.html:57
+#: templates/dubbing/studio.html:66
 msgid "Delete the job and its files?"
 msgstr "Удалить задачу и все её файлы?"
 
-#: templates/dubbing/studio.html:57
+#: templates/dubbing/studio.html:66
 msgid "Deleted"
 msgstr "Удалено"
 
-#: templates/dubbing/studio.html:58
+#: templates/dubbing/studio.html:67
 msgid "created"
 msgstr "создана"
 
-#: templates/dubbing/studio.html:58
+#: templates/dubbing/studio.html:67
 msgid "work"
 msgstr "работа"
 
-#: templates/dubbing/studio.html:59
+#: templates/dubbing/studio.html:68
 msgid "Uploading"
 msgstr "Загрузка"
 
-#: templates/dubbing/studio.html:59
+#: templates/dubbing/studio.html:68
 msgid "Creating…"
 msgstr "Создаю…"
 
-#: templates/dubbing/studio.html:59
+#: templates/dubbing/studio.html:68
 msgid "waiting in the queue…"
 msgstr "ждёт очереди…"
 
-#: templates/dubbing/studio.html:60
+#: templates/dubbing/studio.html:69
 msgid "Speech recognition"
 msgstr "Распознавание"
 
-#: templates/dubbing/studio.html:60
+#: templates/dubbing/studio.html:69
 msgid "Video or audio, up to"
 msgstr "Видео или аудио, до"
 
-#: templates/dubbing/studio.html:60
+#: templates/dubbing/studio.html:69
 msgid "GB"
 msgstr "ГБ"
 
-#: templates/dubbing/studio.html:61
+#: templates/dubbing/studio.html:70
 msgid "translation table"
 msgstr "таблица перевода"
 
-#: templates/dubbing/studio.html:61
+#: templates/dubbing/studio.html:70
 msgid "h"
 msgstr "ч"
 
-#: templates/dubbing/studio.html:61
+#: templates/dubbing/studio.html:70
 msgid "min"
 msgstr "мин"
 
-#: templates/dubbing/studio.html:61
+#: templates/dubbing/studio.html:70
 msgid "s"
 msgstr "с"
 
-#: templates/dubbing/studio.html:62
+#: templates/dubbing/studio.html:71
 msgid "requests"
 msgstr "запросы"
 
-#: templates/dubbing/studio.html:62
+#: templates/dubbing/studio.html:71
 msgid "prompt tokens"
 msgstr "токены запроса"
 
-#: templates/dubbing/studio.html:63
+#: templates/dubbing/studio.html:72
 msgid "completion tokens"
 msgstr "токены ответа"
 
-#: templates/dubbing/studio.html:63 templates/dubbing/usage.html:42
+#: templates/dubbing/studio.html:72 templates/dubbing/usage.html:42
 msgid "of them reasoning"
 msgstr "из них рассуждение"
 
-#: templates/dubbing/studio.html:63
+#: templates/dubbing/studio.html:72
 msgid "cost"
 msgstr "стоимость"
 
-#: templates/dubbing/studio.html:64
+#: templates/dubbing/studio.html:73
 msgid "Who is who"
 msgstr "Кто есть кто"
 
-#: templates/dubbing/studio.html:64
+#: templates/dubbing/studio.html:73
 msgid "Translation"
 msgstr "Перевод"
 
-#: templates/dubbing/studio.html:65
+#: templates/dubbing/studio.html:74
 msgid "Disk"
 msgstr "Диск"
 
-#: templates/dubbing/studio.html:65
+#: templates/dubbing/studio.html:74
 msgid "free"
 msgstr "свободно"
 
-#: templates/dubbing/studio.html:65
+#: templates/dubbing/studio.html:74
 msgid "results"
 msgstr "результаты"
 
-#: templates/dubbing/studio.html:66
+#: templates/dubbing/studio.html:75
 msgid "work files"
 msgstr "рабочие файлы"
 
-#: templates/dubbing/studio.html:66
+#: templates/dubbing/studio.html:75
 msgid "uploaded original"
 msgstr "исходник"
 
-#: templates/dubbing/studio.html:67
+#: templates/dubbing/studio.html:76
 msgid "KB"
 msgstr "КБ"
 
-#: templates/dubbing/studio.html:67
+#: templates/dubbing/studio.html:76
 msgid "MB"
 msgstr "МБ"
 
-#: templates/dubbing/studio.html:67
+#: templates/dubbing/studio.html:76
 msgid "TB"
 msgstr "ТБ"
+
+#: templates/dubbing/studio.html:77
+msgid "dubbing jobs"
+msgstr "задачи студии"
+
+#: templates/dubbing/studio.html:77
+msgid "left by deleted jobs"
+msgstr "от удалённых задач"
+
+#: templates/dubbing/studio.html:77
+msgid "other"
+msgstr "прочее"
 
 #: templates/dubbing/usage.html:8 templates/dubbing/usage.html:62
 msgid ""

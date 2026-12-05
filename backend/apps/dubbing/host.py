@@ -25,6 +25,7 @@ import structlog
 log = structlog.get_logger(__name__)
 
 CACHE_KEY = "dubbing:host"
+ORPHANS_KEY = "dubbing:host:orphans"  # bytes in work folders of deleted jobs (make gpu-cleanup delete frees them)
 STALE_S = 600  # older numbers mean the GPU worker is not running: the page shows nothing rather than old figures
 
 
@@ -41,6 +42,17 @@ def dir_bytes(path) -> int:
     return total
 
 
+def studio_bytes() -> int:
+    """What the studio's jobs keep: work folders on the host, results and uploaded originals in the storage."""
+    from django.db.models import Sum
+
+    from .models import Job, JobOutput
+
+    jobs = Job.objects.aggregate(w=Sum("work_bytes"), s=Sum("source_bytes"))
+    outs = JobOutput.objects.aggregate(o=Sum("size"))
+    return (jobs["w"] or 0) + (jobs["s"] or 0) + (outs["o"] or 0)
+
+
 def disk_stats() -> dict:
     bench = Path(settings.DUBBING_BENCH_DIR).expanduser()
     du = shutil.disk_usage(bench if bench.exists() else Path.home())
@@ -48,6 +60,8 @@ def disk_stats() -> dict:
         "total": du.total,
         "used": du.used,
         "free": du.free,
+        "studio": studio_bytes(),
+        "orphans": cache.get(ORPHANS_KEY) or 0,
         # the fetch step refuses to start under DUBBING_MIN_FREE_GB: warn at twice that
         "low": du.free < 2 * settings.DUBBING_MIN_FREE_GB * 2**30,
         "at": time.time(),
@@ -80,14 +94,18 @@ def refresh_jobs() -> int:
     from .models import Job
     from .realtime import notify
 
-    changed = 0
+    changed, known = 0, set()
     for job in Job.objects.exclude(work_dir=""):
+        known.add(Path(job.work_dir).name)
         size = dir_bytes(job.work_dir) if Path(job.work_dir).exists() else 0
         if job.work_bytes is None or abs(size - job.work_bytes) > 2**20:
             Job.objects.filter(pk=job.pk).update(work_bytes=size)
             job.work_bytes = size
             notify(job)
             changed += 1
+    runs = Path(settings.DUBBING_BENCH_DIR).expanduser() / "runs"
+    orphans = sum(dir_bytes(d) for d in runs.glob("studio_*") if d.is_dir() and d.name not in known)
+    cache.set(ORPHANS_KEY, orphans, timeout=None)
     return changed
 
 
@@ -95,9 +113,9 @@ def _loop(stop: threading.Event):
     n = 0
     while not stop.is_set():
         try:
-            publish()
             if n % max(1, settings.DUBBING_HOST_JOBS_EVERY) == 0:
-                refresh_jobs()
+                refresh_jobs()  # first: the report below then carries fresh leftovers
+            publish()
         except Exception as e:  # Redis or Postgres restarting: try again next round
             log.warning("dubbing_host_report_failed", error=str(e)[:300])
             connection.close()

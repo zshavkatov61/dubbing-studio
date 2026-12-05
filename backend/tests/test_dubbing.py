@@ -800,3 +800,24 @@ def test_job_data_size_and_host_disk_in_api_and_websocket(api, user, tmp_path):
         await comm.disconnect()
 
     async_to_sync(scenario)()
+
+
+@pytest.mark.django_db
+def test_disk_report_splits_studio_data_and_leftovers_of_deleted_jobs(user, tmp_path):
+    from django.core.cache import cache
+
+    from dubbing import host
+
+    runs = tmp_path / "runs"
+    (runs / "studio_live").mkdir(parents=True)
+    (runs / "studio_live" / "a.wav").write_bytes(b"0" * 3000)
+    (runs / "studio_gone").mkdir()
+    (runs / "studio_gone" / "b.wav").write_bytes(b"0" * 7000)  # its job was deleted
+    job = make_job(user)
+    Job.objects.filter(pk=job.pk).update(work_dir=str(runs / "studio_live"), source_bytes=500)
+    cache.clear()
+    with override_settings(DUBBING_BENCH_DIR=str(tmp_path)):
+        host.refresh_jobs()
+        stats = host.publish()
+    assert stats["orphans"] == 7000  # what `make gpu-cleanup delete` would free
+    assert stats["studio"] == 3000 + 500  # the job's work folder + its uploaded original

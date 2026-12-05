@@ -7,9 +7,17 @@
 .wordmark { font-family: var(--font-display); font-weight: var(--display-weight); font-stretch: var(--display-stretch); letter-spacing: var(--tracking-display); font-size: var(--text-xl); line-height: 1.1; color: var(--color-ink); text-decoration: none; white-space: nowrap; }
 a.wordmark:hover { text-decoration: underline; text-decoration-color: var(--color-accent); }
 .bar__nav { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-lg); row-gap: 0; min-width: 0; font-size: var(--text-sm); }
-@media (max-width: 40rem) { .bar__disk { flex-basis: 100%; } }
+@media (max-width: 40rem) { .disk { flex-basis: 100%; } }
 .bar__user, .bar__disk { color: var(--color-muted); white-space: nowrap; }
-.bar__disk.is-low { color: var(--color-error); font-weight: 500; }
+.disk { display: inline-flex; align-items: center; gap: var(--space-xs); }
+.disk.is-low .bar__disk { color: var(--color-error); font-weight: 500; }
+/* the disk ring: a chart of the server's disk (studio jobs, leftovers of deleted jobs, the rest; the track is free) */
+.disk__pie { width: 28px; height: 28px; flex-shrink: 0; transform: rotate(-90deg); }
+.disk__pie circle { fill: none; stroke-width: 6; }
+.disk__track { stroke: var(--color-rule-2); }
+.disk__seg--studio { stroke: var(--color-accent); }
+.disk__seg--orphans { stroke: var(--color-error); }
+.disk__seg--other { stroke: var(--color-muted); }
 .bar__nav a { color: var(--color-ink-2); text-decoration: none; white-space: nowrap; min-height: 44px; display: inline-flex; align-items: center; }
 .bar__nav a:hover { color: var(--color-ink); text-decoration: underline; text-decoration-color: var(--color-accent); }
 .bar__nav a[aria-current="page"] { color: var(--color-ink); text-decoration: underline; text-decoration-color: var(--color-rule-2); }
