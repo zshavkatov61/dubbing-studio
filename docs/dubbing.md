@@ -97,10 +97,26 @@ deleted. Cost appears when prices are set in `.env`: `DUBBING_LLM_PRICE_PROMPT_P
 
 ## Setting up the GPU host
 
-Requirements: Docker with Compose (installed by the administrator), `uv`, the NVIDIA driver, and the model
-environments in `~/stt_bench` (the research setup; package lists in `gpu/envs/*.txt`, one uv venv each:
-`3dspeaker dub fw hf4 hf5 nemotron omnivoice qwenasr tools`), plus `~/stt_bench/bin/ffmpeg`, the CAM++ model
-(`diar/models/campp.onnx`), the 3D-Speaker repo (`diar/repos/3D-Speaker`) and the HF cache (`models/hf`).
+Requirements: Docker with Compose (installed by the administrator), the NVIDIA driver, `git` and `curl`. Everything
+the pipeline steps need outside Docker comes with one command, run on the GPU host in the repo:
+
+```bash
+make gpu-setup      # ~1 h and ~90 GB the first time; safe to run again
+make gpu-check      # what is in place, what is missing and the command that fixes it
+```
+
+`gpu-setup` (scripts/gpu_setup.sh, logs in `$DUBBING_BENCH_DIR/logs/gpu_setup_*.log`):
+1. `uv` (a pinned release) into `~/stt_bench/bin`;
+2. the 9 model environments in `~/stt_bench/envs` (`3dspeaker dub fw hf4 hf5 nemotron omnivoice qwenasr tools`) from
+   `gpu/envs/<name>.txt`, each on its Python and with torch from the CUDA build its list names. An existing env that
+   differs from its list is only reported; `make gpu-setup ARGS=--repair` syncs it to the list;
+3. `ffmpeg` (the static build in the tools env) as `~/stt_bench/bin/ffmpeg`; `yt-dlp` lives in the tools env;
+4. the CAM++ ONNX model (`diar/models/campp.onnx`, checksum checked) and the 3D-Speaker repo at a pinned commit;
+5. the weights of every model the steps load (~17 GB from Hugging Face into `~/stt_bench/models/hf`, ~2 GB from
+   ModelScope into `~/.cache/modelscope`), so the first job does not download mid-run; `ARGS=--skip-models` skips them.
+
+Part of it only: `make gpu-setup ARGS="--only envs,tools"` (steps `tools envs diar models`). The LLM key is set by
+hand (step 3 below); the setup prints the commands. `make gpu-check ARGS=--quick` skips the import tests.
 
 The worker installs the backend into `backend/.venv` on Python 3.13 (the image's version; `UV_PYTHON`). One
 dependency (django-stdimage, from git) needs `msgfmt` to build. Without sudo, unpack gettext into user space once:

@@ -26,6 +26,8 @@ ssh -N -L 8050:127.0.0.1:8050 -L 9000:127.0.0.1:9000 dubbing
 Then open http://localhost:8050 (login `admin`, password = `DJANGO_SUPERUSER_PASSWORD` in the server's `.env`).
 
 Jobs are processed by the **GPU worker**, which runs on the server outside Docker. Without it a job stays `queued`.
+On a new GPU server, `make gpu-setup` installs everything the pipeline needs outside Docker (model environments,
+tools, model weights) and `make gpu-check` shows what is in place and how to fix what is not.
 Install its supervisor once — it starts the worker at boot and restarts it within a minute if it stops:
 
 ```bash

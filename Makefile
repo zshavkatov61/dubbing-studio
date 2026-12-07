@@ -36,7 +36,7 @@ ARGS = $(filter-out dev prod $@,$(MAKECMDGOALS))
 KNOWN_TARGETS := help init up run down down-v build pull deploy logs shell dbshell \
         migrate makemigrations makemessages compilemessages collectstatic \
         createsuperuser test lint format pre-commit-install minio flush-cache \
-        flush-redis dump restore bash bash-db bash-nginx gpu-worker gpu-cleanup gpu-cron gpu-restart gpu-status
+        flush-redis dump restore bash bash-db bash-nginx gpu-worker gpu-cleanup gpu-cron gpu-restart gpu-status gpu-setup gpu-check
 
 .PHONY: dev prod $(KNOWN_TARGETS)
 
@@ -61,7 +61,7 @@ help:
 	@echo "  migrate makemigrations makemessages compilemessages collectstatic createsuperuser"
 	@echo "  test lint format pre-commit-install"
 	@echo "  minio flush-cache flush-redis dump restore"
-	@echo "GPU host (docs/dubbing.md): gpu-cron (keep the worker running)  gpu-status  gpu-restart  gpu-worker  gpu-cleanup [delete]"
+	@echo "GPU host (docs/dubbing.md): gpu-setup (a new host: envs, tools, models)  gpu-check  gpu-cron (keep the worker running)  gpu-status  gpu-restart  gpu-worker  gpu-cleanup [delete]"
 
 dev:
 	@:
@@ -229,5 +229,11 @@ gpu-status:
 # Restart the GPU worker, e.g. after `git pull`: a warm shutdown (a running job is put back in the queue and
 # continues where it stopped), then cron starts the new code within a minute. Not `tmux kill-session`: that
 # leaves the worker process running as an orphan.
+gpu-setup:  ## GPU host: model environments, tools, diarization files and model weights, then gpu-check (ARGS="--repair --skip-models --only envs,...")
+	@bash scripts/gpu_setup.sh $(ARGS)
+
+gpu-check:  ## GPU host: is everything the pipeline steps need in place? (ARGS=--quick skips the import tests)
+	@python3 scripts/gpu_check.py $(ARGS)
+
 gpu-restart:
 	@pkill -TERM -u "$$(id -u)" -f 'celery -A config worker -Q' && echo "Stopping the GPU worker; cron starts it again within a minute (make gpu-status)." || echo "No GPU worker was running; cron starts one within a minute."
