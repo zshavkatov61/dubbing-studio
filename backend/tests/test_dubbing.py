@@ -649,7 +649,7 @@ def test_step_waits_for_gpu_memory_and_says_so(user, tmp_path):
     job = make_job(user)
     step = job.steps.get(key="separate")
     with override_settings(DUBBING_BENCH_DIR=str(tmp_path), DUBBING_GPU_BUDGET_GB=40):
-        assert resources.try_acquire("gpu", 30, "Other video/abc/tts:en")
+        assert resources.try_acquire("gpu", 38, "Other video/abc/tts:en")  # 38 + Demucs 4 > 40
         r = fake_runner(job, tmp_path)
         polls = {"n": 0}
 
@@ -809,15 +809,46 @@ def test_disk_report_splits_studio_data_and_leftovers_of_deleted_jobs(user, tmp_
     from dubbing import host
 
     runs = tmp_path / "runs"
-    (runs / "studio_live").mkdir(parents=True)
-    (runs / "studio_live" / "a.wav").write_bytes(b"0" * 3000)
-    (runs / "studio_gone").mkdir()
-    (runs / "studio_gone" / "b.wav").write_bytes(b"0" * 7000)  # its job was deleted
     job = make_job(user)
-    Job.objects.filter(pk=job.pk).update(work_dir=str(runs / "studio_live"), source_bytes=500)
+    live = runs / f"studio_{job.uid.hex[:12]}"
+    live.mkdir(parents=True)
+    (live / "a.wav").write_bytes(b"0" * 3000)
+    (runs / "studio_0123456789ab").mkdir()
+    (runs / "studio_0123456789ab" / "b.wav").write_bytes(b"0" * 7000)  # its job was deleted
+    Job.objects.filter(pk=job.pk).update(work_dir=str(live), source_bytes=500)
     cache.clear()
     with override_settings(DUBBING_BENCH_DIR=str(tmp_path)):
         host.refresh_jobs()
         stats = host.publish()
     assert stats["orphans"] == 7000  # what `make gpu-cleanup delete` would free
     assert stats["studio"] == 3000 + 500  # the job's work folder + its uploaded original
+
+
+@pytest.mark.django_db
+def test_work_folders_of_deleted_jobs_are_removed_by_the_gpu_worker(user, tmp_path):
+    import os
+
+    from dubbing import host
+
+    runs = tmp_path / "runs"
+    job = make_job(user)
+    old = time.time() - 3600
+
+    def folder(name, age=old):
+        d = runs / name
+        d.mkdir(parents=True)
+        (d / "x.wav").write_bytes(b"0" * 100)
+        os.utime(d, (age, age))
+        return d
+
+    mine = folder(f"studio_{job.uid.hex[:12]}")  # the job still exists
+    gone = folder("studio_aaaaaaaaaaaa")  # deleted in the studio an hour ago
+    fresh = folder("studio_bbbbbbbbbbbb", age=time.time())  # changed a moment ago: waits for the grace period
+    legacy = folder("studio_0123456789")  # the older FastAPI studio's 10-char ids: not ours
+    elsewhere = folder("elsewhere")
+    (runs / "studio_cccccccccccc").symlink_to(elsewhere)  # never followed
+    with override_settings(DUBBING_BENCH_DIR=str(tmp_path), DUBBING_ORPHAN_GRACE_MIN=10):
+        removed = host.cleanup_orphans()
+    assert [p for p, _ in removed] == [str(gone)] and not gone.exists()
+    assert mine.exists() and fresh.exists() and legacy.exists() and elsewhere.exists()
+    assert (runs / "studio_cccccccccccc").is_symlink()

@@ -5,12 +5,18 @@ The GPU worker runs on the host (outside Docker), so only it can see the disk: a
 puts the numbers in the shared cache (Redis, the same for the web app in Docker); the studio pages get them over the
 WebSocket (realtime.notify_host) or GET /api/v1/dubbing/host/. MinIO's volume sits on the same disk on our server.
 
+Deleted jobs: the studio's Delete removes the job's results from the storage and its row; the GPU host's work folder
+(<bench>/runs/studio_<uid12>) is removed by this thread within a minute (cleanup_orphans): only folders named like the
+studio's own, not followed through symlinks, untouched for DUBBING_ORPHAN_GRACE_MIN. DUBBING_DELETE_WORK_DIRS=0 keeps
+them for `make gpu-cleanup`.
+
 A job's data: its work folder on the host (Job.work_bytes: the downloaded video, stems, voiced lines, mixes),
 its results in the storage (JobOutput.size) and the uploaded original (Job.source_bytes). work_bytes is measured by
 the runner after every step and refreshed by the monitor every DUBBING_HOST_JOBS_EVERY reports.
 """
 
 import os
+import re
 import shutil
 import threading
 import time
@@ -25,7 +31,8 @@ import structlog
 log = structlog.get_logger(__name__)
 
 CACHE_KEY = "dubbing:host"
-ORPHANS_KEY = "dubbing:host:orphans"  # bytes in work folders of deleted jobs (make gpu-cleanup delete frees them)
+ORPHANS_KEY = "dubbing:host:orphans"  # bytes in work folders of deleted jobs not removed yet
+WORK_DIR = re.compile(r"^studio_[0-9a-f]{12}$")  # Runner.J; the older FastAPI studio used 10-char ids: not ours
 STALE_S = 600  # older numbers mean the GPU worker is not running: the page shows nothing rather than old figures
 
 
@@ -89,23 +96,51 @@ def publish() -> dict:
     return stats
 
 
+def orphan_dirs(min_age_s: float = 0) -> list[Path]:
+    """Work folders under <bench>/runs whose job no longer exists (deleted in the studio), oldest change first
+    skipped if it changed in the last `min_age_s`."""
+    from .models import Job
+
+    runs = Path(settings.DUBBING_BENCH_DIR).expanduser() / "runs"
+    if not runs.is_dir():
+        return []
+    known = {u.hex[:12] for u in Job.objects.values_list("uid", flat=True)}
+    now, out = time.time(), []
+    for d in runs.iterdir():
+        if not WORK_DIR.match(d.name) or d.is_symlink() or not d.is_dir() or d.name[7:] in known:
+            continue
+        if now - d.stat().st_mtime < min_age_s:
+            continue
+        out.append(d)
+    return sorted(out)
+
+
+def cleanup_orphans() -> list[tuple[str, int]]:
+    """Delete the work folders of deleted jobs; returns [(path, bytes freed)]."""
+    removed = []
+    for d in orphan_dirs(settings.DUBBING_ORPHAN_GRACE_MIN * 60):
+        size = dir_bytes(d)
+        shutil.rmtree(d, ignore_errors=True)
+        if not d.exists():
+            removed.append((str(d), size))
+            log.info("dubbing_work_dir_deleted", path=str(d), gb=round(size / 2**30, 2))
+    return removed
+
+
 def refresh_jobs() -> int:
     """Re-measure every job's work folder (a cleanup or a manual removal changes it); returns jobs updated."""
     from .models import Job
     from .realtime import notify
 
-    changed, known = 0, set()
+    changed = 0
     for job in Job.objects.exclude(work_dir=""):
-        known.add(Path(job.work_dir).name)
         size = dir_bytes(job.work_dir) if Path(job.work_dir).exists() else 0
         if job.work_bytes is None or abs(size - job.work_bytes) > 2**20:
             Job.objects.filter(pk=job.pk).update(work_bytes=size)
             job.work_bytes = size
             notify(job)
             changed += 1
-    runs = Path(settings.DUBBING_BENCH_DIR).expanduser() / "runs"
-    orphans = sum(dir_bytes(d) for d in runs.glob("studio_*") if d.is_dir() and d.name not in known)
-    cache.set(ORPHANS_KEY, orphans, timeout=None)
+    cache.set(ORPHANS_KEY, sum(dir_bytes(d) for d in orphan_dirs()), timeout=None)
     return changed
 
 
@@ -113,6 +148,8 @@ def _loop(stop: threading.Event):
     n = 0
     while not stop.is_set():
         try:
+            if settings.DUBBING_DELETE_WORK_DIRS and cleanup_orphans():
+                cache.set(ORPHANS_KEY, sum(dir_bytes(d) for d in orphan_dirs()), timeout=None)
             if n % max(1, settings.DUBBING_HOST_JOBS_EVERY) == 0:
                 refresh_jobs()  # first: the report below then carries fresh leftovers
             publish()

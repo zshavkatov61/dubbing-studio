@@ -1,4 +1,5 @@
-"""Split the episode into voice and background with Demucs (htdemucs_ft), at the original 44.1 kHz.
+"""Split the episode into voice and background with Demucs (htdemucs_ft), at the original 44.1 kHz; the track is
+kept in RAM and only one segment at a time goes to the GPU (a few GB of video memory for any length).
 Usage: dub_separate.py <input audio/video> <out dir>   (env: envs/dub)
 Writes vocals_44k.wav (mono), background_44k.wav (stereo), vocals_16k.wav (mono), separate.json (timing)."""
 import json
@@ -27,9 +28,12 @@ x = torch.from_numpy(mix)
 ref = x.mean(0)
 x = (x - ref.mean()) / ref.std()
 t0 = time.perf_counter()
+# The track stays in RAM: Demucs moves each ~8 s segment to the GPU and adds its output up on the track's device, so the
+# GPU holds the models and one segment (a few GB) instead of the whole episode and its four stems (22 GB for 51 min).
+# The arithmetic is the same, so the stems are too (2026-12-07: identical to the all-on-GPU run).
 with torch.no_grad():
-    stems = apply_model(model, x[None].cuda(), device="cuda", shifts=1, split=True, overlap=0.25, progress=False)[0]
-stems = (stems * ref.std() + ref.mean()).cpu().numpy()                       # (4, 2, n)
+    stems = apply_model(model, x[None], device="cuda", shifts=1, split=True, overlap=0.25, progress=False)[0]
+stems = (stems * ref.std() + ref.mean()).numpy()                             # (4, 2, n)
 sep_s = time.perf_counter() - t0
 names = model.sources                                                         # drums, bass, other, vocals
 voc = stems[names.index("vocals")]

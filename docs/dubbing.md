@@ -18,7 +18,7 @@ browser ──▶ nginx ──▶ backend (Docker) ──▶ Postgres / Redis (D
 | Step | What | Environment |
 |---|---|---|
 | fetch | link → `yt-dlp` (H.264 first, ≤1080p); file → copied from the bucket; checks: audio track, ≤ `DUBBING_MAX_HOURS`, free disk | `tools` |
-| separate | voice / background (Demucs htdemucs_ft) | `dub` |
+| separate | voice / background (Demucs htdemucs_ft); the track stays in RAM and one ~8 s segment at a time goes to the GPU: 1.6 GB of video memory for any length (was 22 GB for 51 min), stems identical | `dub` |
 | stt | VAD chunks (Silero), then words with timestamps: **uz** → Ovoz; **en/ru/zh/fr/es** → Qwen3-ASR-1.7B + Qwen3-ForcedAligner-0.6B; **ar** → faster-whisper large-v3 | `hf4`, `hf5`, `qwenasr`, `fw` |
 | diarize | 3D-Speaker CAM++, 1 s overlap at speaker changes, word → speaker with CAM++ voice checks | `3dspeaker`, `nemotron` |
 | lines | lines (one speaker, pauses < 0.8 s, cut at sentence ends), emotion2vec+, speaker pitch | `dub` |
@@ -46,8 +46,8 @@ fetch ─┬─ separate (Demucs) ─────────────┬─ 
 - The GPU worker runs `DUBBING_PARALLEL_JOBS` jobs at once (default 2: the host has 47 GB RAM), so one job uses the
   GPU while another one waits for the LLM.
 - What they use together is limited on the host by a shared ledger (`apps/dubbing/resources.py`, `NEEDS` in
-  `runner.py`): GPU memory `DUBBING_GPU_BUDGET_GB` (40 of 48; Demucs 22, voicing 10, speech recognition 8,
-  diarization 6, emotions 4) and `DUBBING_CPU_SLOTS` (2 mixes / reports at once). A step waiting for its turn shows
+  `runner.py`): GPU memory `DUBBING_GPU_BUDGET_GB` (40 of 48; voicing 10, speech recognition 8, diarization 6,
+  Demucs 4, emotions 4) and `DUBBING_CPU_SLOTS` (2 mixes / reports at once). A step waiting for its turn shows
   "waiting for 22 GB of GPU memory - in use by <job>: <step>". A holder that died frees its share by itself.
 - The LLM key's **8 request slots are shared by all runs** (`gpu/scripts/glm_client.py`, a ledger under flock):
   never more than 8 requests in flight per key (the shared rule), and a free slot goes to the oldest job first, then
@@ -81,8 +81,10 @@ here) every `DUBBING_HOST_REPORT_S` (60 s) and shares the numbers through the ca
 No numbers while no GPU worker runs. Every job shows what it keeps: the queue its total, the job sheet its results
 in the storage, its work files on the host (measured after every step, re-measured every
 `DUBBING_HOST_JOBS_EVERY` reports) and the uploaded original, every file its size. `GET /api/v1/dubbing/host/`
-returns the disk numbers. Deleting a job removes its results from the storage; its work folder stays until
-`make gpu-cleanup delete`.
+returns the disk numbers. Deleting a job removes its results from the storage at once, and the GPU worker removes
+its work folder on the host within minutes (only `runs/studio_<12 hex>` folders whose job is gone and that have not
+changed for `DUBBING_ORPHAN_GRACE_MIN`, 10 min; symlinks never followed). `DUBBING_DELETE_WORK_DIRS=0` turns that
+off; `make gpu-cleanup` lists such folders and `make gpu-cleanup delete` removes them by hand.
 
 ## LLM usage (tokens)
 
@@ -129,8 +131,9 @@ only for that install step.
    (`DJANGO_MINIO_CUSTOM_URL=http://localhost:9000`).
 
 Disk: a 50-minute episode takes ~3 GB on the host (stems, voiced lines, mixes) and ~0.5 GB per language in the bucket.
-Deleting a job in the studio removes its bucket files; `make gpu-cleanup` lists the host work folders of deleted jobs
-and `make gpu-cleanup delete` removes them.
+Deleting a job in the studio removes its bucket files at once and, within minutes, the GPU worker removes its work
+folder on the host. `make gpu-cleanup` lists leftover folders of deleted jobs (e.g. while the worker was down) and
+`make gpu-cleanup delete` removes them.
 
 ## Troubleshooting
 

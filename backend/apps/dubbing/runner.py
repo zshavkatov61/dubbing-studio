@@ -144,7 +144,7 @@ def deps(key: str, keys: list[str]) -> list[str]:
 # CPU slot. LLM steps hold nothing here - glm_client.py shares the key's 8 request slots between all runs.
 NEEDS = {
     "fetch": None,
-    "separate": ("gpu", 22),
+    "separate": ("gpu", 4),  # the track stays in RAM: models + one segment (1.6 GB peak, any length)
     "stt": ("gpu", 8),
     "diarize": ("gpu", 6),
     "lines": ("gpu", 4),
@@ -451,7 +451,7 @@ class Runner:
 
     def st_separate(self, step, logfile, _lang):
         if not (self.DUB / "stems/separate.json").exists():
-            self.need_gpu(22, step)
+            self.need_gpu(4, step)
             self.sh([self.py("dub"), self.S / "dub_separate.py", self.media(), self.DUB / "stems"], step, logfile)
 
     def st_stt(self, step, logfile, _lang):

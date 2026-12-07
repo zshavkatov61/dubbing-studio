@@ -87,7 +87,7 @@ class JobViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Destro
         if instance.source_file:
             instance.source_file.delete(save=False)
         notify(instance, deleted=True)
-        instance.delete()  # the work folder on the GPU host is removed by `manage.py dubbing_cleanup` there
+        instance.delete()  # the GPU worker removes the job's work folder on the host within a minute (host.py)
 
     @action(detail=True, methods=["post"])
     def cancel(self, request, uid=None):

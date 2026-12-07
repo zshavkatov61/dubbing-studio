@@ -294,6 +294,10 @@ DUBBING_PARALLEL_JOBS = config("DUBBING_PARALLEL_JOBS", default=2, cast=int)
 # every job's work folder re-measured every DUBBING_HOST_JOBS_EVERY reports.
 DUBBING_HOST_REPORT_S = config("DUBBING_HOST_REPORT_S", default=60, cast=int)
 DUBBING_HOST_JOBS_EVERY = config("DUBBING_HOST_JOBS_EVERY", default=10, cast=int)
+# A deleted job's work folder on the GPU host is removed by the GPU worker (host.cleanup_orphans) once it has not
+# changed for DUBBING_ORPHAN_GRACE_MIN minutes; 0 / False keeps them for `make gpu-cleanup`.
+DUBBING_DELETE_WORK_DIRS = config("DUBBING_DELETE_WORK_DIRS", default=True, cast=bool)
+DUBBING_ORPHAN_GRACE_MIN = config("DUBBING_ORPHAN_GRACE_MIN", default=10, cast=float)
 DUBBING_PARALLEL_STEPS = config("DUBBING_PARALLEL_STEPS", default=True, cast=bool)
 DUBBING_GPU_BUDGET_GB = config("DUBBING_GPU_BUDGET_GB", default=40, cast=float)
 DUBBING_CPU_SLOTS = config("DUBBING_CPU_SLOTS", default=2, cast=int)
