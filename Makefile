@@ -223,7 +223,7 @@ gpu-cron:
 
 # Is the GPU worker running? (PID, start time; the watchdog log lists automatic restarts)
 gpu-status:
-	@pgrep -u "$$(id -u)" -af 'celery -A config worker -Q' | grep -v pgrep || echo "GPU worker: NOT running (cron starts it within a minute if make gpu-cron was run)"
+	@pgrep -u "$$(id -u)" -af '[c]elery -A config worker -Q' || echo "GPU worker: NOT running (cron starts it within a minute if make gpu-cron was run)"
 	@tail -n 3 gpu_worker_watchdog.log 2>/dev/null || true
 
 # Restart the GPU worker, e.g. after `git pull`: a warm shutdown (a running job is put back in the queue and
@@ -236,4 +236,4 @@ gpu-check:  ## GPU host: is everything the pipeline steps need in place? (ARGS=-
 	@python3 scripts/gpu_check.py $(ARGS)
 
 gpu-restart:
-	@pkill -TERM -u "$$(id -u)" -f 'celery -A config worker -Q' && echo "Stopping the GPU worker; cron starts it again within a minute (make gpu-status)." || echo "No GPU worker was running; cron starts one within a minute."
+	@pkill -TERM -u "$$(id -u)" -f '[c]elery -A config worker -Q' && echo "Stopping the GPU worker; cron starts it again within a minute (make gpu-status)." || echo "No GPU worker was running; cron starts one within a minute."
