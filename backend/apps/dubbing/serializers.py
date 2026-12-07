@@ -112,6 +112,7 @@ class JobDetailSerializer(JobListSerializer):
     llm_usage = serializers.SerializerMethodField()
     llm_totals = serializers.SerializerMethodField()
     currency = serializers.SerializerMethodField()
+    source_file_url = serializers.SerializerMethodField()
 
     class Meta(JobListSerializer.Meta):
         fields = (
@@ -119,12 +120,17 @@ class JobDetailSerializer(JobListSerializer):
             "media_seconds",
             "work_bytes",
             "source_bytes",
+            "source_file_url",
             "steps",
             "outputs",
             "llm_usage",
             "llm_totals",
             "currency",
         )
+
+    def get_source_file_url(self, obj) -> str:
+        """The uploaded original in the storage (jobs started from a file); jobs from a link have source_url."""
+        return obj.source_file.url if obj.source_file else ""
 
     def _rows(self, obj):
         return sorted(obj.llm_usage.all(), key=lambda r: (r.step != "cast", r.step))

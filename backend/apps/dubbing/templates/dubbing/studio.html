@@ -73,6 +73,7 @@ const T = {
   total: "{% translate 'Total' %}", cast: "{% translate 'Who is who' %}", tr: "{% translate 'Translation' %}",
   disk: "{% translate 'Disk' %}", free: "{% translate 'free' %}", results: "{% translate 'results' %}",
   workFiles: "{% translate 'work files' %}", original: "{% translate 'uploaded original' %}",
+  source: "{% translate 'original' %}",
   kb: "{% translate 'KB' %}", mb: "{% translate 'MB' %}", tb: "{% translate 'TB' %}",
   studioData: "{% translate 'dubbing jobs' %}", orphans: "{% translate 'left by deleted jobs' %}", other: "{% translate 'other' %}",
 };
@@ -192,10 +193,11 @@ function upsert(item){
   jobs.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
   drawList();
 }
+function host(u){ try { return new URL(u).hostname.replace(/^www\./, ""); } catch(e){ return u; } }
 function drawList(){
   $("#jobs").innerHTML = jobs.length ? jobs.map(j => `
     <div class="job ${j.uid === sel ? "sel" : ""}" data-id="${j.uid}" role="button" tabindex="0" aria-current="${j.uid === sel}">
-      <div class="job__title">${esc(j.title || j.source_url || j.uid)}</div>
+      <div class="job__title" title="${esc(j.title || j.source_url || j.uid)}">${esc(j.title || j.source_url || j.uid)}</div>
       <div class="job__meta"><span class="job__left"><span>${esc(j.src_lang)} → ${esc(j.target_langs.join(", "))}</span>${j.data_bytes != null ? `<span class="num">${fmtBytes(j.data_bytes)}</span>` : ""}</span>
         <span class="job__state"><span class="st s-${esc(j.state)}">${T[j.state] || esc(j.state)}</span><span class="num">${T.step} ${j.steps_done}/${j.steps_total}</span></span></div>
       ${j.state === "running" && j.current_step ? `<div class="job__now">${esc(j.current_step)}</div>` : ""}
@@ -261,8 +263,9 @@ function drawDetail(j){
   const outBytes = j.outputs.reduce((s, o) => s + (o.size || 0), 0);
   $("#dHead").innerHTML = `<h2 class="sheet__title">${esc(j.title || j.source_url || j.uid)}</h2>
     <ul class="facts"><li>${esc(j.src_lang)} → ${esc(j.target_langs.join(", "))}</li><li><span class="st s-${esc(j.state)}">${T[j.state] || esc(j.state)}</span></li>
-    <li>${T.created} ${new Date(j.created_at).toLocaleString(LOCALE)}</li>${work ? `<li class="num">${T.work} ${fmtDur(work)}</li>` : ""}</ul>
-    <ul class="facts facts--sizes">${outBytes ? `<li class="num">${T.results} ${fmtBytes(outBytes)}</li>` : ""}${j.work_bytes ? `<li class="num">${T.workFiles} ${fmtBytes(j.work_bytes)}</li>` : ""}${j.source_bytes ? `<li class="num">${T.original} ${fmtBytes(j.source_bytes)}</li>` : ""}</ul>
+    <li>${T.created} ${new Date(j.created_at).toLocaleString(LOCALE)}</li>${work ? `<li class="num">${T.work} ${fmtDur(work)}</li>` : ""}
+    ${j.source_url ? `<li><a href="${esc(j.source_url)}" target="_blank" rel="noopener noreferrer" title="${esc(j.source_url)}">${T.source}: ${esc(host(j.source_url))}</a></li>` : ""}</ul>
+    <ul class="facts facts--sizes">${outBytes ? `<li class="num">${T.results} ${fmtBytes(outBytes)}</li>` : ""}${j.work_bytes ? `<li class="num">${T.workFiles} ${fmtBytes(j.work_bytes)}</li>` : ""}${j.source_bytes ? `<li class="num">${j.source_file_url ? `<a href="${esc(j.source_file_url)}" download>${T.original} ${fmtBytes(j.source_bytes)}</a>` : `${T.original} ${fmtBytes(j.source_bytes)}`}</li>` : ""}</ul>
     ${j.error ? `<div class="err">${esc(j.error)}</div>` : ""}`;
   const active = ["queued", "running"].includes(j.state);
   const ak = `${j.state}`;
@@ -280,11 +283,11 @@ function drawDetail(j){
   const vids = outs.filter(o => o.kind === "video");
   const vk = vids.map(v => v.url).join("|");
   if(D.dataset.vk !== vk){ D.dataset.vk = vk;  // re-render players only when the files change (keeps playback)
-    $("#dVids").innerHTML = vids.map(v => `<figure class="vid"><video controls preload="metadata" src="${esc(v.url)}"></video><figcaption><span class="vid__lang">${esc(v.lang)}</span> ${esc(v.name)}</figcaption></figure>`).join(""); }
+    $("#dVids").innerHTML = vids.map(v => `<figure class="vid"><video controls preload="metadata" src="${esc(v.url)}"></video><figcaption title="${esc(v.name)}"><span class="vid__lang">${esc(v.lang)}</span> ${esc(v.name)}</figcaption></figure>`).join(""); }
   const langs = [...new Set(outs.map(o => o.lang))];
   $("#dOuts").innerHTML = langs.map(l => `<li><ul class="files__lang">${outs.filter(o => o.lang === l).map(o => `<li>${o.kind === "page"
     ? `<a href="${esc(o.url)}" target="_blank" rel="noopener"><span class="file__name">${T.page} (${esc(o.lang)})</span><span class="file__size">${fmtBytes(o.size)}</span></a>`
-    : `<a href="${esc(o.url)}" download><span class="file__name">${esc(o.name)}</span><span class="file__size">${fmtBytes(o.size)}</span></a>`}</li>`).join("")}</ul></li>`).join("");
+    : `<a href="${esc(o.url)}" download><span class="file__name" title="${esc(o.name)}">${esc(o.name)}</span><span class="file__size">${fmtBytes(o.size)}</span></a>`}</li>`).join("")}</ul></li>`).join("");
   drawUsage(j);
   drawSteps();
 }

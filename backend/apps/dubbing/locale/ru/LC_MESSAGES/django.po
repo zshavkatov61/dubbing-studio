@@ -564,6 +564,9 @@ msgstr "рабочие файлы"
 msgid "uploaded original"
 msgstr "исходник"
 
+msgid "original"
+msgstr "оригинал"
+
 #: templates/dubbing/studio.html:76
 msgid "KB"
 msgstr "КБ"
