@@ -112,7 +112,9 @@ services:
           memory: 320m
 
   db:
-    image: postgres:17.4
+    # Same Debian (bookworm, glibc 2.36) as the existing data directory: the text sort order stays the same,
+    # so minor upgrades need no REINDEX. The plain 17.x tags moved to trixie (glibc 2.41).
+    image: postgres:17.12-bookworm
     logging: *default-logging
     environment:
       POSTGRES_DB: ${POSTGRES_DB}

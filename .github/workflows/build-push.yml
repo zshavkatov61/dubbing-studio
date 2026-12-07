@@ -21,15 +21,33 @@ env:
 jobs:
   # Gate: the image is only built/pushed if the suite passes. Mirrors the GitLab
   # `test -> build` order and runs the same standalone compose file, so behaviour
-  # can't drift between the two CI systems.
+  # can't drift between the two CI systems. The test image is built by Buildx with a
+  # GitHub Actions layer cache of its own (scope "test": dev dependencies differ from
+  # the prod image), so only the layers after `COPY backend/` rebuild on a usual commit.
   test:
     runs-on: ubuntu-latest
+    env:
+      TEST_IMAGE: dubbing-studio-test-backend   # = the image name in docker-compose.test.yml
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build the test image (cached)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          build-args: INSTALL_DEV=true
+          tags: ${{ env.TEST_IMAGE }}
+          load: true
+          cache-from: type=gha,scope=test
+          cache-to: type=gha,mode=max,scope=test
+
       - name: Run test suite
-        run: docker compose -f docker-compose.test.yml up --build --abort-on-container-exit --exit-code-from backend
+        run: docker compose -f docker-compose.test.yml up --no-build --abort-on-container-exit --exit-code-from backend
 
       - name: Tear down
         if: always()

@@ -5,6 +5,8 @@ name: ${PROJECT_NAME:-dubbing-studio}-test
 # services are needed, so this file is standalone (it does not include the prod stack).
 services:
   backend:
+    # Named, so CI can build it with a layer cache and run it here without a rebuild (--no-build).
+    image: ${PROJECT_NAME:-dubbing-studio}-test-backend
     build:
       context: .
       dockerfile: ./Dockerfile
