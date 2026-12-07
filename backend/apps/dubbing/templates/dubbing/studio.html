@@ -326,6 +326,9 @@ function drawSteps(){
 }
 
 connect();
+// the left column's height for its sticky offset (css .side)
+const side = $(".side");
+if(side && "ResizeObserver" in window) new ResizeObserver(() => side.style.setProperty("--side-h", `${side.offsetHeight}px`)).observe(side);
 if(location.hash.length > 1) select(decodeURIComponent(location.hash.slice(1)));
 setInterval(() => { if(detail && ["queued", "running"].includes(detail.state)) drawSteps(); }, 5000);  // clocks tick locally
 </script>

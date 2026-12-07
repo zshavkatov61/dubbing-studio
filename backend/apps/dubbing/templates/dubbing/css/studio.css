@@ -25,6 +25,9 @@ a.wordmark:hover { text-decoration: underline; text-decoration-color: var(--colo
 /* ---- the studio: new job + queue on the left, the job sheet on the right ---- */
 .studio { display: grid; grid-template-columns: minmax(0, 25rem) minmax(0, 1fr); gap: var(--space-xl); align-items: start; padding-block: var(--space-xl) var(--space-2xl); }
 .side { display: grid; gap: var(--space-xl); min-width: 0; }
+/* The column follows the page until its end is in view, then stays there while the job sheet scrolls on (taller
+   than the window: a negative top; shorter: it stays at the top). --side-h is its height, kept by the page script. */
+.side { position: sticky; top: min(var(--space-xl), calc(100vh - var(--side-h, 0px) - var(--space-xl))); }
 .well { background: var(--color-paper-2); padding: var(--space-lg); }
 .pane-head { font-size: var(--text-lg); margin-bottom: var(--space-md); }
 
@@ -177,6 +180,7 @@ a.wordmark:hover { text-decoration: underline; text-decoration-color: var(--colo
 
 @media (max-width: 60rem) {
   .studio { grid-template-columns: minmax(0, 1fr); }
+  .side { position: static; }
   .sheet { padding: var(--space-lg); min-height: 0; }
   .sheet:has(> .empty) { display: none; }
   .facts { flex-direction: column; gap: var(--space-2xs); }
