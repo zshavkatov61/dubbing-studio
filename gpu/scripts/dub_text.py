@@ -14,7 +14,9 @@ SRC_LANG = {"uz": "Uzbek", "ru": "Russian", "en": "English", "zh": "Chinese", "a
 ADDRESS = {"uz": "Uzbek siz/sen", "ru": "Russian вы/ты", "fr": "French vous/tu", "es": "Spanish usted/tú",
            "ar": "Arabic forms of address", "zh": "Chinese 您/你", "en": "English forms of address and titles"}
 # OmniVoice's own speaking rate, measured on round 1 (syllables per second; zh: characters per second)
-RATE = {"ru": 5.9, "en": 4.8, "tr": 5.8, "kk": 5.6, "zh": 5.3, "es": 7.4, "de": 6.1, "fr": 6.9}
+# OmniVoice's own speaking rate, units (syllables; zh characters) per second. uz measured 2026-12-08 on 40 lines
+# of three episodes with no duration given (median 6.6, p25-p75 6.2-7.1).
+RATE = {"ru": 5.9, "en": 4.8, "tr": 5.8, "kk": 5.6, "zh": 5.3, "es": 7.4, "de": 6.1, "fr": 6.9, "uz": 6.6}
 VOWELS = {"ru": "аеёиоуыэюя", "kk": "аәеёиоөуұүыіэюя", "tr": "aeıioöuü", "es": "aeiouáéíóúü",
           "de": "aeiouäöüy", "fr": "aeiouyéèêàâîïôûù"}
 ROLE_EN = {"SPK_00": "TV programme host (voice-over)", "SPK_02": "Shahlo, the main heroine, a woman",
@@ -33,6 +35,8 @@ def units(text, lang):
             k = len(re.findall(r"[aeiouy]+", w))
             n += max(1, k - (1 if k > 1 and w.endswith("e") and not w.endswith("le") else 0))
         return n
+    if lang == "uz":                     # every vowel is a syllable (maorif = ma-o-rif); Latin and Cyrillic script
+        return len(re.findall(r"[aeiouаеёиоуэюяў]", t))
     if lang in VOWELS:
         return len(re.findall(f"[{VOWELS[lang]}]+", t))
     return None
@@ -89,3 +93,41 @@ def episode_script(path, lines, roles=None):
 def src_text(x):
     """Source-language text of a line (text_src; older Uzbek manifests have text_uz)."""
     return x.get("text_src") or x.get("text_uz", "")
+
+
+# Questions the ASR wrote without "?" ("Are you satisfied") are voiced flat: the TTS reads intonation from punctuation.
+_EN_AUX = ("are|is|am|was|were|do|does|did|can|could|will|would|shall|should|have|has|had|may|might|must|"
+           "isn't|aren't|wasn't|weren't|don't|doesn't|didn't|can't|couldn't|won't|wouldn't|shouldn't|haven't|hasn't")
+_EN_PRON = "you|i|we|they|he|she|it|this|that|there|anyone|anybody|someone|everyone|your|my|our|their|his|her"
+_EN_WH = "what|who|whom|whose|why|where|when|how|which"
+_LEAD = r"^(?:(?:so|well|now|then|and|but|oh|hey|okay|ok|wait|sir|lord|master)[,!.]?\s+)*"
+_QWORDS = {"ru": r"(?:^|\s)(?:что|кто|где|когда|почему|зачем|как|какой|какая|какое|какие|сколько|куда|откуда|разве|неужели)\b|\sли\b",
+           "uz": r"(?:^|\s)(?:nima|nimaga|nega|qanday|qachon|kim|qayer|qayerda|qayerga|qancha|qaysi)\w*|\w+mi(?:kin)?\s*$"}
+
+
+def is_question(text, lang):
+    """The line asks something: it ends with "?", or (no closing "." / "!") its words make it a question; English
+    "Are you / Do you ..." counts even with a closing "." (a common ASR slip)."""
+    t = text.strip().lower()
+    if t.endswith("?"):
+        return True
+    if lang == "en":
+        t2 = re.sub(_LEAD, "", t)
+        if re.match(rf"(?:{_EN_AUX})\s+(?:not\s+)?(?:{_EN_PRON})\b", t2) and not t.endswith("!"):
+            return True
+        if re.match(rf"(?:{_EN_WH})\b", t2) and not re.match(rf"(?:what|how)\s+(?:a|an|great|nice|beautiful)\b", t2):
+            return not t.endswith((".", "!"))
+        return False
+    if lang in _QWORDS and not t.endswith((".", "!")):
+        return bool(re.search(_QWORDS[lang], t))
+    return False
+
+
+def as_question(text):
+    """The same line ending with "?" (a closing "." "," "…" goes, "!" becomes "?!")."""
+    t = text.rstrip()
+    if t.endswith("?") or t.endswith("?!"):
+        return t
+    if t.endswith("!"):
+        return t[:-1].rstrip() + "?!"
+    return re.sub(r"[.,…;:\s]+$", "", t) + "?"

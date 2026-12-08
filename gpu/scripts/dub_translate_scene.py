@@ -29,7 +29,8 @@ import threading
 import time
 from pathlib import Path
 
-from dub_text import ADDRESS, LANG, ROLE_EN, SRC_LANG, ctx_lines, episode_script, mmss, src_text, target_range, units
+from dub_text import (ADDRESS, LANG, ROLE_EN, SRC_LANG, as_question, ctx_lines, episode_script, is_question, mmss,  # noqa: E501
+                      src_text, target_range, units)
 from glm_client import make_client
 
 ap = argparse.ArgumentParser()
@@ -106,7 +107,9 @@ SYSTEM = ("You are a professional dubbing adapter for a TV docu-drama. You turn 
           "(" + ADDRESS[args.src] + ") in the way {lang} speakers would express it.\n"
           "- Sound like real people talking, not like a written translation; adapt idioms.\n"
           "- The " + SRC + " text is speech-recognition output and may contain recognition errors: infer the intended "
-          "words from context.\n"
+          "words from context. Its punctuation is unreliable too: end a question with '?' and an exclamation with '!' "
+          "whenever the meaning calls for it, even if the source line has no such mark (the voice actor reads the "
+          "intonation from them).\n"
           "- Fit each line's slot: it must have the given number of {unit} (aim for the middle of the range); lengthen "
           "or shorten the wording naturally.\n"
           "- No stage directions, no quotes, no notes.\n"
@@ -462,6 +465,10 @@ for t in threads:
 _stop_live.set()
 wall = time.perf_counter() - t0
 res = sorted((r for out, _ in done for r in out), key=lambda r: (langs.index(r["lang"]), r["id"]))
+SRC_TEXT = {x["id"]: src_text(x) for x in LINES}
+for r in res:                     # a question the ASR wrote without "?" still has to be voiced as a question
+    if r["text"] and is_question(SRC_TEXT.get(r["id"], ""), args.src) and not r["text"].rstrip().endswith(("?", "?!")):
+        r["text"], r["question_mark_added"] = as_question(r["text"]), True
 calls = [c for _, cs in done for c in cs]
 log = dict(model=args.model, mode=f"{'episode script' if SCRIPT else 'scene'}, batch {args.batch}, count {args.count}, "
                                   f"fix {args.fix}",

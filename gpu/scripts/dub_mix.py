@@ -92,6 +92,7 @@ def trim_edges(y, thr=10 ** (-50 / 20), keep=0.02):
 
 keep_gain, keep_by = speech_gain() if args.keep_nonspeech else (np.zeros(N, np.float32), "off")
 kept = set(tts_info.get("kept_original", []))
+kept |= set(tts_info.get("failed", []))                     # not voiced at all: the original line, not silence
 for x in m["lines"]:                                      # non-verbal lines: the original voice, not a dub
     if x["id"] in kept:
         a, b = int(max(0.0, x["start"] - 0.05) * SR), min(N, int((x["end"] + 0.12) * SR))

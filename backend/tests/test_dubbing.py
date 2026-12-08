@@ -578,7 +578,7 @@ def test_usage_report_groups_and_exports_csv(client, user, superuser):
 
 def test_step_graph_runs_independent_steps_side_by_side():
     keys = [k for k, _ in plan("uz", ["ru", "en"])]
-    assert runner_mod.deps("stt", keys) == ["fetch"] and runner_mod.deps("separate", keys) == ["fetch"]
+    assert runner_mod.deps("stt", keys) == ["fetch", "separate"] and runner_mod.deps("separate", keys) == ["fetch"]
     assert set(runner_mod.deps("lines", keys)) == {"diarize", "separate"}
     assert set(runner_mod.deps("tts:en", keys)) == {"translate:en", "separate"}
     assert runner_mod.deps("translate:en", keys) == ["cast"]  # not after the other language
@@ -589,7 +589,7 @@ def test_step_graph_runs_independent_steps_side_by_side():
 
 @pytest.mark.django_db(transaction=True)
 def test_parallel_run_overlaps_steps_and_keeps_order(user, tmp_path):
-    """Real threads: Demucs and STT at the same time, a voiced language while the next one translates."""
+    """Real threads: languages translate side by side, a voiced language while the next one translates."""
     import threading
 
     job = make_job(user, targets=["ru", "en"])
@@ -614,7 +614,7 @@ def test_parallel_run_overlaps_steps_and_keeps_order(user, tmp_path):
     for k in keys:  # nothing started before what it needs had finished
         assert all(spans[d][1] <= spans[k][0] for d in runner_mod.deps(k, keys)), k
     overlap = lambda a, b: spans[a][0] < spans[b][1] and spans[b][0] < spans[a][1]  # noqa: E731
-    assert overlap("separate", "stt")
+    assert spans["separate"][1] <= spans["stt"][0]  # speech is looked for on the voice stem too
     assert overlap("tts:ru", "translate:en") and overlap("translate:ru", "translate:en")
 
 

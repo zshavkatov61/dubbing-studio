@@ -123,13 +123,14 @@ def llm_up() -> bool:
 
 def deps(key: str, keys: list[str]) -> list[str]:
     """Steps that must be done before `key` starts; independent branches run side by side:
-    fetch -> separate (Demucs) || stt -> diarize; lines needs both (emotions are heard on the voice stem); then per
-    language translate -> tts -> mix, so a translated language is voiced and mixed while the next one translates."""
+    fetch -> separate (Demucs) -> stt (speech is also looked for on the voice stem: voices under loud music are missed
+    on the mix) -> diarize -> lines; then per language translate -> tts -> mix, so a translated language is voiced and
+    mixed while the next one translates."""
     name, _, lang = key.partition(":")
     return {
         "fetch": [],
         "separate": ["fetch"],
-        "stt": ["fetch"],
+        "stt": ["fetch", "separate"],
         "diarize": ["stt"],
         "lines": ["diarize", "separate"],
         "cast": ["lines"],
@@ -459,7 +460,9 @@ class Runner:
         if words.exists():
             return
         if not (self.C / "segments.json").exists():
-            self.sh([self.py("hf4"), self.S / "vad_segment.py"], step, logfile, env={"STT_RUN": self.J.name})
+            stem = self.DUB / "stems/vocals_16k.wav"
+            cmd = [self.py("hf4"), self.S / "vad_segment.py"] + (["--stem", stem] if stem.exists() else [])
+            self.sh(cmd, step, logfile, env={"STT_RUN": self.J.name})
         self.need_gpu(8, step)
         if self.src == "uz":
             self.sh([self.py("hf5"), self.S / "asr_words.py", "--asr", "ovoz", "--items", self.C], step, logfile)
@@ -620,6 +623,8 @@ class Runner:
                 lang,
                 "--translations",
                 self.DUB / f"translate_glm_{lang}_log.json",
+                "--check-python",  # Uzbek lines are checked by Ovoz (its own env), the rest by Whisper
+                self.py("hf5"),
             ],
             step,
             logfile,

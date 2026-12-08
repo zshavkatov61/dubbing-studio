@@ -10,9 +10,18 @@ sound, the model continues that sound and the first word is lost or garbled (202
 first word right 5/18 -> 15/18; "Эй, а парням" came out "А парням", "Мы пришли" as "Том, мы пришли").
 OmniVoice fades the first and last 0.1 s of its output in/out - with speech starting at once that eats the first
 syllable; here the fades are 10 ms (clicks only).
-Check: Whisper large-v3-turbo transcribes each generated line; CER against the text, and the first and the last word
-must be heard (a short first word lost changes CER by a few % only). A take that fails is generated again (another
+Check: Whisper large-v3-turbo transcribes each generated line (Uzbek: Ovoz via asr_check_server.py in envs/hf5 -
+Whisper does not know Uzbek); CER against the text, and the first and the last word must be heard (a short first word
+lost changes CER by a few % only). A take that fails is generated again (another
 reference, more time if the gap allows, a new seed) and the best take is kept.
+Timing (2026-12-08, user listening: short lines swallowed their end - "Охотник со..." in 0.8 s): every take gets the
+time the text needs at OmniVoice's own rate plus 15 % (30 % for lines under 1.5 s), up to the start of the next line
+plus the 0.3 s the mix lets a line run into the next one. A take whose last word Whisper hears cut off ("...") or
+short words not fully heard counts as a lost edge.
+Accent: cloning from the original (another language) can carry its accent. Each take's Whisper language-ID log-
+probability of the SOURCE language is kept; above ACCENT_LOG10 the take is "foreign-sounding" and another reference /
+seed is tried (2026-12-08, an English anime episode: 10 of 38 OmniVoice lines above -2.0, mostly short shouts,
+vs 5 of 38 for a native-pronunciation TTS; the user heard the accent in those and in one line at -1.6).
 Non-verbal lines (only "о-о-о", "э-э", "ах", ... in the translation): not voiced - the mix keeps the original sound
 there (TTS reads them as letters and Whisper hallucinates on them).
 2026-12-04, comedy episode: short lines from one noisy speaker reference had CER 0.55 (44 of 65 unclear).
@@ -22,8 +31,11 @@ Usage: dub_episode_tts.py <set dir> <lang> [--translations translate_<tag>_log.j
 -> <set>/tts/<lang>/<Lxxx>.wav (24 kHz) + <set>/tts/<lang>/runs.json (per line: reference, duration, CER, attempts)"""
 import argparse
 import json
+import os
 import re
+import subprocess
 import sys
+import tempfile
 import time
 import unicodedata
 from pathlib import Path
@@ -42,8 +54,9 @@ ap.add_argument("lang")
 ap.add_argument("--translations", default="", help="translate_<tag>_log.json (default: the newest one in the set)")
 ap.add_argument("--min-ref", type=float, default=2.0, help="shorter lines are voiced from a speaker reference")
 ap.add_argument("--max-cer", type=float, default=0.15, help="a take less clear than this is generated again")
-ap.add_argument("--attempts", type=int, default=3, help="takes per line at most")
+ap.add_argument("--attempts", type=int, default=4, help="takes per line at most (+2 for lines under 1.5 s)")
 ap.add_argument("--limit", type=int, default=0)
+ap.add_argument("--check-python", default="", help="Python of envs/hf5: Uzbek lines are checked by Ovoz (asr_check_server.py)")
 args = ap.parse_args()
 D = Path(args.set_dir)
 m = json.loads((D / "manifest.json").read_text())
@@ -101,19 +114,39 @@ def snr_db(x):
     return float(10 * np.log10((np.mean(v**2) + 1e-9) / (np.mean(bg**2) + 1e-9)))
 
 
-# speaker references: their cleanest lines of 2.5-10 s (most voice over background, longer is better up to 8 s)
+# speaker references: a pool of their cleanest lines of 2.5-10 s (most voice over background, longer is better up to
+# 8 s); each line then takes the 3 whose emotion is closest to its own - the clone copies the reference's delivery
+# (2026-12-08: a calm question cloned from an urgent shout came out shouted; "Stop!" (angry) from a happy line).
+REF_POOL = 6
 REFS = {}
 for spk in m["speakers"]:
     xs = [x for x in lines if x["speaker"] == spk and 2.5 <= x["dur"] <= 10.0]
     if not xs:
         xs = sorted((x for x in lines if x["speaker"] == spk), key=lambda x: -x["dur"])[:1]
-    ranked = sorted(xs, key=lambda x: -(snr_db(x) + 2.0 * min(x["dur"], 8.0)))[:3]
+    ranked = sorted(xs, key=lambda x: -(snr_db(x) + 2.0 * min(x["dur"], 8.0)))[:REF_POOL]
     REFS[spk] = []
     for n, x in enumerate(ranked):
         p = OUT.parent / "refs" / f"{spk}_{n}.wav"
         p.parent.mkdir(parents=True, exist_ok=True)
         sf.write(p, clip(x), SR_IN)
         REFS[spk].append((str(p), x[src_key], x["id"]))
+
+
+OVERRUN = 0.3            # s a line may run into the next one (dub_mix.py --overrun)
+ACCENT_LOG10 = -2.0      # Whisper LID log10 p(source language) above this: the take sounds foreign
+
+
+LINE_BY_ID = {x["id"]: x for x in lines}
+EMOTION_MATCH = 0.5      # emotion2vec cosine: a speaker reference this close carries the line's delivery
+SHORT_REF = 0.6          # s: the shortest own line used as its reference when no speaker reference matches
+
+
+def emotion_sim(a, b):
+    """Cosine of two lines' emotion2vec class probabilities (1 = the same delivery)."""
+    pa, pb = a.get("emotion_probs") or {}, b.get("emotion_probs") or {}
+    keys = sorted(set(pa) | set(pb))
+    va, vb = np.array([pa.get(k, 0.0) for k in keys]), np.array([pb.get(k, 0.0) for k in keys])
+    return float(va @ vb / (np.linalg.norm(va) * np.linalg.norm(vb) + 1e-9))
 
 
 def natural_s(text):
@@ -131,19 +164,29 @@ for i, x in enumerate(lines[: args.limit or None]):
     if non_verbal(tr[x["id"]]):
         kept.append(x["id"])
         continue
-    need = natural_s(tr[x["id"]]) or x["dur"]
+    need = natural_s(tr[x["id"]])
+    need = need * (1.3 if need < 1.5 else 1.15) if need else x["dur"]  # the rate is a median: short shouts need more
     base = max(0.8, x["dur"])                                        # 2 words in 0.6 s came out garbled
-    roomy = max(0.8, min(window, max(base, need)))                   # more time when the text needs it and it fits
+    roomy = max(0.8, min(window + OVERRUN, max(base, need)))         # more time when the text needs it and it fits
     refs = []
-    if x["dur"] >= args.min_ref and snr_db(x) > 3.0:                  # the line's own voice and emotion, if clean
+    pool = REFS.get(x["speaker"], [])
+    order = sorted(range(len(pool)), key=lambda n: (-emotion_sim(x, LINE_BY_ID[pool[n][2]]), n))[:3]
+    # the line's own voice and emotion, if clean - also a short one (>= SHORT_REF s) when none of the speaker's
+    # references has its delivery (a calm question vs a speaker who only shouts elsewhere); a clone that repeats the
+    # original words fails the hearing check and the next reference is tried
+    matched = order and emotion_sim(x, LINE_BY_ID[pool[order[0]][2]]) >= EMOTION_MATCH
+    own_min, own_snr = (args.min_ref, 3.0) if matched else (SHORT_REF, -3.0)  # the clip is cut from the voice stem
+    if x["dur"] >= own_min and snr_db(x) > own_snr:
         p = OUT.parent / "linerefs" / f"{x['id']}.wav"
         p.parent.mkdir(parents=True, exist_ok=True)
         sf.write(p, clip(x), SR_IN)                                  # always: older runs cut it without silence
-        refs.append(("line", (str(p), x[src_key])))
-    refs += [(f"speaker{n}", r[:2]) for n, r in enumerate(REFS.get(x["speaker"], []))]
+        refs.append(("line", (str(p), x[src_key])))                # 2026-12-08, user listening: the own clip alone
+                                                                     # beat it joined after a long clean line
+    refs += [(f"speaker{n}", pool[n][:2]) for n in order]
     if not refs:
         continue
-    jobs.append(dict(id=x["id"], text=tr[x["id"]], refs=refs, base=base, roomy=roomy, window=round(window, 2)))
+    jobs.append(dict(id=x["id"], text=tr[x["id"]], refs=refs, base=base, roomy=roomy, window=round(window, 2),
+                     short=roomy < 1.5))
 
 old = {}
 if (OUT / "runs.json").exists():
@@ -157,16 +200,31 @@ t0 = time.perf_counter()
 tts = OmniVoice.from_pretrained("k2-fsa/OmniVoice", device_map="cuda:0", dtype=torch.float16)
 SR = tts.sampling_rate
 LANG = {"ar": "arb"}.get(args.lang, args.lang)
-asr = pipeline("automatic-speech-recognition", model="openai/whisper-large-v3-turbo", torch_dtype=torch.float16,
-               device="cuda:0")
+OVOZ = None
+if args.lang == "uz" and args.check_python:
+    bench_bin = str(Path.home() / "stt_bench/bin")                  # Ovoz decodes audio with ffmpeg
+    OVOZ = subprocess.Popen([args.check_python, str(Path(__file__).parent / "asr_check_server.py")],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
+                            env={**os.environ, "PATH": bench_bin + os.pathsep + os.environ.get("PATH", "")})
+    while (line := OVOZ.stdout.readline()) and not line.startswith("@@ready"):
+        pass
+    if not line:
+        raise SystemExit("the Ovoz check (asr_check_server.py) did not start")
+    TMP = Path(tempfile.mkdtemp())
+    asr = None
+else:
+    asr = pipeline("automatic-speech-recognition", model="openai/whisper-large-v3-turbo", torch_dtype=torch.float16,
+                   device="cuda:0")
 WL = {"ru": "russian", "en": "english", "uz": "uzbek", "kk": "kazakh", "tr": "turkish", "zh": "chinese",
       "ar": "arabic", "es": "spanish", "fr": "french", "de": "german", "hi": "hindi"}
-print(f"OmniVoice + Whisper loaded in {time.perf_counter() - t0:.1f} s", flush=True)
-HALLUCINATION = re.compile(r"(?i)субтитр|редактор субтитров|dimatorzok|amara\.org|subtitles by|thanks for watching")
+print(f"OmniVoice + {'Ovoz' if OVOZ else 'Whisper'} loaded in {time.perf_counter() - t0:.1f} s", flush=True)
+HALLUCINATION = re.compile(r"(?i)субтитр|редактор субтитров|dimatorzok|amara\.org|subtitles by|thanks for watching"
+                           r"|продолжение следует")
 
 
 def norm(s):
     s = unicodedata.normalize("NFKC", s).lower().replace("ё", "е")
+    s = re.sub(r"[ʻʼ‘’`']", "", s)                                 # Uzbek o' / gʻ: written either way
     s = "".join(" " if unicodedata.category(c)[0] in "PS" else c for c in s)
     return re.sub(r"\s+", " ", s).strip()
 
@@ -191,22 +249,58 @@ def edge_misses(ref, hyp):
     """0-2: the first / last word of the text not heard (fillers like "э" are skipped - Whisper drops them)."""
     from difflib import SequenceMatcher
 
-    def words(s):
-        return [w for w in re.findall(r"\w+", s.lower().replace("ё", "е")) if not FILLER.match(w)]
+    def words(s):                                                     # Uzbek o' / oʻ: the same letter
+        s = re.sub(r"[ʻʼ‘’`']", "", s.lower().replace("ё", "е"))
+        return [w for w in re.findall(r"\w+", s) if not FILLER.match(w)]
 
     def same(a, b):
         return a[:3] == b[:3] or (a.isdigit() != b.isdigit()) or SequenceMatcher(None, a, b).ratio() >= 0.6
 
+    def whole(a, b):                                                  # short words must be heard whole ("сон" != "со")
+        return a == b or SequenceMatcher(None, a, b).ratio() >= 0.86 if len(a) <= 4 else same(a, b)
+
     t, h = words(ref), words(hyp)
     if not t or not h:
         return 0
-    return int(not same(t[0], h[0])) + int(not same(t[-1], h[-1]))
+    cut = bool(re.search(r"(\.\.\.|…)\s*$", hyp.strip())) and not re.search(r"(\.\.\.|…)\s*$", ref.strip())
+    return int(not whole(t[0], h[0])) + int(cut or not whole(t[-1], h[-1]))
 
 
 def heard(y):
     y16 = librosa.resample(y, orig_sr=SR, target_sr=16000) if SR != 16000 else y
+    if OVOZ:
+        f = TMP / "take.wav"
+        sf.write(f, y16, 16000)
+        OVOZ.stdin.write(f"{f}\n")
+        OVOZ.stdin.flush()
+        while (line := OVOZ.stdout.readline()) and not line.startswith("@@"):
+            pass
+        return json.loads(line[2:])["text"].strip() if line else ""
     return asr({"raw": y16, "sampling_rate": 16000},
                generate_kwargs={"language": WL.get(args.lang, args.lang), "task": "transcribe"})["text"].strip()
+
+
+SRC = m.get("lang")
+if asr is not None and SRC and SRC != args.lang:
+    from transformers.models.whisper.tokenization_whisper import LANGUAGES  # noqa: E402
+    _codes = list(LANGUAGES)
+    LID_IDS = torch.tensor([asr.tokenizer.convert_tokens_to_ids(f"<|{c}|>") for c in _codes], device=asr.model.device)
+    SRC_I = _codes.index(SRC) if SRC in _codes else None
+    SOT = asr.tokenizer.convert_tokens_to_ids("<|startoftranscript|>")
+else:
+    SRC_I = None
+
+
+def foreign(y):
+    """log10 of Whisper's language-ID probability that the take is in the source language (None: not measured)."""
+    if SRC_I is None:
+        return None
+    y16 = librosa.resample(y, orig_sr=SR, target_sr=16000) if SR != 16000 else y
+    f = asr.feature_extractor(y16, sampling_rate=16000, return_tensors="pt").input_features
+    f = f.to(asr.model.device, asr.model.dtype)
+    with torch.no_grad():
+        lg = asr.model(input_features=f, decoder_input_ids=torch.tensor([[SOT]], device=asr.model.device)).logits[0, -1]
+    return round(float(torch.log_softmax(lg.float()[LID_IDS], 0)[SRC_I]) / np.log(10), 2)
 
 
 def synth(text, ref, dur, seed):
@@ -219,33 +313,20 @@ def plan(j):
     """Takes to try, in order: (reference name, reference, duration, seed)."""
     refs = j["refs"]
     first = refs[0]
-    tries = [(first[0], first[1], j["base"] if first[0] == "line" else j["roomy"], 0)]
-    for name, ref in refs[1:]:                                        # other (clean) references, with room to speak
+    tries = [(first[0], first[1], j["roomy"], 0)]
+    for name, ref in refs[1:]:                                        # other (clean) references
         tries.append((name, ref, j["roomy"], 0))
-    tries.append((first[0], first[1], j["roomy"], 1))                 # same voice, more time, another seed
-    return tries[: max(1, args.attempts)]
+    tries.append((first[0], first[1], j["roomy"], 1))                 # same voice, another seed
+    if j["short"]:                                                     # short lines: cheap, and the most fragile
+        tries += [(name, ref, j["roomy"], 2) for name, ref in refs[:2]]
+    return tries[: max(1, args.attempts + (2 if j["short"] else 0))]
 
 
-runs = {}
-t1 = time.perf_counter()
-redone = 0
-for k, j in enumerate(jobs):
-    p = OUT / f"{j['id']}.wav"
-    prev = old.get(j["id"])
-    if p.exists() and prev and prev.get("error") is None and prev.get("edge_misses") is not None:
-        if prev.get("cer") is not None and prev["cer"] <= args.max_cer and not prev["edge_misses"]:
-            runs[j["id"]] = prev                                      # voiced and checked before
-            continue
-        if prev.get("cer") is None:                                   # voiced by an older version: check it first
-            y_old, _ = librosa.load(str(p), sr=SR, mono=True)
-            c_old = cer(j["text"], heard(y_old))
-            if c_old <= args.max_cer:
-                runs[j["id"]] = {**prev, "cer": round(c_old, 3), "checked": "existing"}
-                continue
-    redone += 1
-    t = time.perf_counter()
-    best, takes = None, []
-    for name, ref, dur, seed in plan(j):
+def voice(j, tries, best=None):
+    """Takes in order until one is clear, whole and not foreign-sounding; the best take so far wins.
+    best = (cer, audio, ref name, duration, heard, score, edge misses, foreign) or None."""
+    takes = []
+    for name, ref, dur, seed in tries:
         try:
             y = synth(j["text"], ref, dur, seed)
         except Exception as e:                                        # OOM / model error: next take
@@ -257,25 +338,98 @@ for k, j in enumerate(jobs):
             continue
         hyp = heard(y)
         c, e = cer(j["text"], hyp), edge_misses(j["text"], hyp)
-        takes.append(dict(ref=name, dur=round(dur, 2), cer=round(c, 3), edge_misses=e, heard=hyp[:200]))
-        score = c + 0.1 * e                                           # a lost first / last word counts as 10 %
+        fg = foreign(y)
+        accent = fg is not None and fg > ACCENT_LOG10
+        takes.append(dict(ref=name, dur=round(dur, 2), cer=round(c, 3), edge_misses=e, heard=hyp[:200], foreign=fg))
+        score = c + 0.1 * e + (0.1 + 0.05 * (fg - ACCENT_LOG10) if accent else 0)  # lost edge word 10 %, accent 10 %+
         if best is None or score < best[5]:
-            best = (c, y, name, dur, hyp, score, e)
-        if c <= args.max_cer and not e:
+            best = (c, y, name, dur, hyp, score, e, fg)
+        if c <= args.max_cer and not e and not accent:
             break
+    return best, takes
+
+
+def record(j, best, takes, t):
     if best is not None:
-        sf.write(p, best[1], SR)
+        sf.write(OUT / f"{j['id']}.wav", best[1], SR)
     runs[j["id"]] = dict(
         id=j["id"], ref=best[2] if best else None, dur=round(best[3], 2) if best else None,
         audio_s=round(len(best[1]) / SR, 2) if best else 0, slot_s=j["base"], window_s=j["window"],
         cer=round(best[0], 3) if best else None, edge_misses=best[6] if best else None,
+        foreign=best[7] if best else None,
         heard=best[4][:200] if best else None, takes=takes,
         gen_s=round(time.perf_counter() - t, 2), error=None if best else (takes[-1]["error"] if takes else "no take"),
     )
+
+
+def native_refs(j, n=2):
+    """This speaker's lines voiced in this run that came out clear, whole and not foreign-sounding (1.5-8 s), as
+    references: (name, (wav with 0.15 / 0.3 s of silence around, its text))."""
+    spk = BYID[j["id"]]["speaker"].rstrip("?")
+    ok = [r for r in runs.values() if r["id"] != j["id"] and BYID[r["id"]]["speaker"].rstrip("?") == spk
+          and r.get("cer") is not None and r["cer"] <= 0.05 and not r.get("edge_misses")
+          and (r.get("foreign") is None or r["foreign"] < ACCENT_LOG10 - 1.0) and 1.5 <= (r.get("audio_s") or 0) <= 8]
+    out = []
+    for r in sorted(ok, key=lambda r: (r.get("foreign") or -99, -r["audio_s"]))[:n]:
+        y, _ = librosa.load(str(OUT / f"{r['id']}.wav"), sr=SR, mono=True)
+        q = OUT.parent / "nativerefs" / args.lang / f"{r['id']}.wav"
+        q.parent.mkdir(parents=True, exist_ok=True)
+        sf.write(q, np.concatenate([np.zeros(int(0.15 * SR), np.float32), y, np.zeros(int(0.3 * SR), np.float32)]), SR)
+        out.append((f"native:{r['id']}", (str(q), tr[r["id"]])))
+    return out
+
+
+BYID = {x["id"]: x for x in lines}
+BEST = {}
+runs = {}
+t1 = time.perf_counter()
+redone = 0
+for k, j in enumerate(jobs):
+    p = OUT / f"{j['id']}.wav"
+    prev = old.get(j["id"])
+    same_check = prev and ("foreign" in prev or SRC_I is None)     # voiced with the accent check (or none applies)
+    if p.exists() and same_check and prev.get("error") is None and prev.get("edge_misses") is not None:
+        if prev.get("cer") is not None and prev["cer"] <= args.max_cer and not prev["edge_misses"]:
+            runs[j["id"]] = prev                                      # voiced and checked before
+            continue
+        if prev.get("cer") is None:                                   # voiced by an older version: check it first
+            y_old, _ = librosa.load(str(p), sr=SR, mono=True)
+            c_old = cer(j["text"], heard(y_old))
+            if c_old <= args.max_cer:
+                runs[j["id"]] = {**prev, "cer": round(c_old, 3), "checked": "existing"}
+                continue
+    redone += 1
+    t = time.perf_counter()
+    best, takes = voice(j, plan(j))
+    BEST[j["id"]] = best
+    record(j, best, takes, t)
     if k % 25 == 0 or not best or best[0] > args.max_cer:
         r = runs[j["id"]]
         print(f"  {k + 1}/{len(jobs)} {j['id']} ref={r['ref']} cer={r['cer']} takes={len(takes)} "
               f"dur={r['dur']}/{j['base']}s", flush=True)
+
+# Second pass: lines still unclear or foreign-sounding (mostly short shouts cloned from a reference in the original
+# language) try this speaker's lines voiced above as the reference - the voice in the target language, no accent.
+again = [j for j in jobs if j["id"] in BEST and (BEST[j["id"]] is None or
+                                                BEST[j["id"]][0] > args.max_cer or BEST[j["id"]][6]
+                                                or (BEST[j["id"]][7] or -99) > ACCENT_LOG10)]
+for j in again:
+    refs = native_refs(j)
+    if not refs and BEST[j["id"]] is not None:
+        continue
+    t = time.perf_counter()
+    tries = [(name, ref, j["roomy"], 0) for name, ref in refs]
+    tries += [(refs[0][0], refs[0][1], j["roomy"], 1)] if refs else []
+    if BEST[j["id"]] is None:                                         # nothing came out (2026-12-08: "Ох, ох, вот это
+        plain = re.sub(r"(\.\.\.|…)+", ".", j["text"]).strip()       # да..." empty in every take): plain text too
+        tries += [(name, ref, j["roomy"], 2) for name, ref in (refs[:1] + j["refs"][:2])]
+        j = {**j, "text": plain}
+    best, takes = voice(j, tries, BEST[j["id"]])
+    if best is None:
+        continue
+    record(j, best, runs[j["id"]]["takes"] + takes, t - runs[j["id"]]["gen_s"])
+    r = runs[j["id"]]
+    print(f"  again {j['id']} ref={r['ref']} cer={r['cer']} foreign={r['foreign']}", flush=True)
 
 cers = [r["cer"] for r in runs.values() if r.get("cer") is not None]
 info = dict(
@@ -284,6 +438,7 @@ info = dict(
     redone=redone, max_cer=args.max_cer, cer_median=round(float(np.median(cers)), 3) if cers else None,
     unclear=[r["id"] for r in runs.values() if r.get("cer") is not None and (r["cer"] > args.max_cer
                                                                              or r.get("edge_misses"))],
+    foreign_sounding=[r["id"] for r in runs.values() if (r.get("foreign") or -99) > ACCENT_LOG10],
     kept_original=kept,
     gen_s=round(time.perf_counter() - t1, 1), speaker_refs={k: [r[2] for r in v] for k, v in REFS.items()},
     runs=sorted(runs.values(), key=lambda r: r["id"]),
