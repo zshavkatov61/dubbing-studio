@@ -92,6 +92,18 @@ def clip(x, lead=0.15, tail=0.3, fade=0.01):
 # the original sound is kept instead. A lone "а" / "и" / "я" is a word ("А?", "И я!"), so it is voiced.
 INTERJ = re.compile(r"^(?:э+|м+|хм+|ах|ох|эх|ух|ой|ай|oh+|ah+|uh+|um+|hm+)$")
 HELD = re.compile(r"^(?:[аоуэыеияюaeiouy]+|ну|ха|хе|хи|ho|ha|he)$")
+# the ORIGINAL line is only interjections ("oh, oh!", "Ugh...", "Ха-ха"): keep its own sound, even when the
+# translation made words of it (2026-12-08: "oh, oh!" -> "Oh, oh, yo'q, yo'q... oh-oh..." voiced badly; the user:
+# such lines can be skipped). Letters repeated are folded first (ohhh -> oh, hmmm -> hm, oops -> ops).
+SRC_INTERJ = re.compile(r"^(?:o|oh|ah|a|uh|um|hm|m|mhm|huh|ha|hah|heh|he|ho|hoh|ugh|argh|gah|whoa|wow|ow|ouch|ops|eh|er|"
+                        r"erm|aw|phew|pf|pft|tsk|sh|oy|voy|vay|vah|uf|obo|e|ey|hey|о|ох|ах|ух|эх|э|ой|ай|ого|ха|хе|хм|м|"
+                        r"вау|фу|эй|ау)$")
+
+
+def non_verbal_src(text):
+    tokens = [re.sub(r"(.)\1+", r"\1", p) for t in re.findall(r"\w+(?:-\w+)*", text.lower().replace("ё", "е"))
+              for p in t.split("-")]
+    return bool(tokens) and all(SRC_INTERJ.match(t) for t in tokens)
 
 
 def non_verbal(text):
@@ -161,7 +173,7 @@ for i, x in enumerate(lines[: args.limit or None]):
         continue
     nxt = next((y["start"] for y in lines[i + 1:] if y["start"] > x["start"] + 0.05), x["end"] + 3.0)
     window = max(x["dur"], nxt - x["start"] - 0.08)                 # until the next line starts
-    if non_verbal(tr[x["id"]]):
+    if non_verbal(tr[x["id"]]) or non_verbal_src(x[src_key]):
         kept.append(x["id"])
         continue
     need = natural_s(tr[x["id"]])
