@@ -57,6 +57,8 @@ ap.add_argument("--max-cer", type=float, default=0.15, help="a take less clear t
 ap.add_argument("--attempts", type=int, default=4, help="takes per line at most (+2 for lines under 1.5 s)")
 ap.add_argument("--limit", type=int, default=0)
 ap.add_argument("--check-python", default="", help="Python of envs/hf5: Uzbek lines are checked by Ovoz (asr_check_server.py)")
+ap.add_argument("--voiceprint-python", default="",
+                help="Python of envs/nemotron: one voice per character (voiceprint_server.py, the consistency pass)")
 args = ap.parse_args()
 D = Path(args.set_dir)
 m = json.loads((D / "manifest.json").read_text())
@@ -129,19 +131,52 @@ def snr_db(x):
 # speaker references: a pool of their cleanest lines of 2.5-10 s (most voice over background, longer is better up to
 # 8 s); each line then takes the 3 whose emotion is closest to its own - the clone copies the reference's delivery
 # (2026-12-08: a calm question cloned from an urgent shout came out shouted; "Stop!" (angry) from a happy line).
+# References are pooled per CHARACTER, not per diarization label: the cast step (roles.json) names who each label is,
+# and labels of the same character share one pool, so the character keeps one voice (2026-12-08: the dragon was split
+# over four labels and dubbed in different voices). With voiceprints.json (dub_voiceprints.py) a line whose own voice
+# is far from its character's (a distorted roar, a line the diarization gave the wrong label) is never a reference.
 REF_POOL = 6
+VOICE_TYPICAL = 0.5      # CAM++ cosine to the character's mean voice: below this a line is not its voice reference
+ROLES = json.loads((D / "roles.json").read_text()) if (D / "roles.json").exists() else {}
+
+
+def character(spk):
+    role = ROLES.get(spk) or ROLES.get(spk.rstrip("?")) or ""
+    name = role.split(",")[0].strip().lower()
+    return name or spk.rstrip("?")
+
+
+CHAR = {x["id"]: character(x["speaker"]) for x in lines}
+VP = {k: np.array(v) for k, v in json.loads((D / "voiceprints.json").read_text()).items()} \
+    if (D / "voiceprints.json").exists() else {}
+CENTRE = {}
+for c in set(CHAR.values()):
+    es = [VP[x["id"]] for x in lines if CHAR[x["id"]] == c and x["id"] in VP]
+    if len(es) >= 2:
+        v = np.mean(es, 0)
+        CENTRE[c] = v / np.linalg.norm(v)
+
+
+def typical(x):
+    """The line's own voice is its character's (True when it cannot be measured)."""
+    c = CENTRE.get(CHAR[x["id"]])
+    return c is None or x["id"] not in VP or float(VP[x["id"]] @ c) >= VOICE_TYPICAL
+
+
 REFS = {}
-for spk in m["speakers"]:
-    xs = [x for x in lines if x["speaker"] == spk and 2.5 <= x["dur"] <= 10.0]
+for c in sorted(set(CHAR.values())):
+    mine = [x for x in lines if CHAR[x["id"]] == c]
+    xs = [x for x in mine if 2.5 <= x["dur"] <= 10.0 and typical(x)] or [x for x in mine if 2.5 <= x["dur"] <= 10.0]
     if not xs:
-        xs = sorted((x for x in lines if x["speaker"] == spk), key=lambda x: -x["dur"])[:1]
+        xs = sorted(mine, key=lambda x: (not typical(x), -x["dur"]))[:1]
     ranked = sorted(xs, key=lambda x: -(snr_db(x) + 2.0 * min(x["dur"], 8.0)))[:REF_POOL]
-    REFS[spk] = []
+    slug = re.sub(r"[^a-z0-9]+", "_", c)[:40].strip("_") or "spk"
+    REFS[c] = []
     for n, x in enumerate(ranked):
-        p = OUT.parent / "refs" / f"{spk}_{n}.wav"
+        p = OUT.parent / "refs" / f"{slug}_{n}.wav"
         p.parent.mkdir(parents=True, exist_ok=True)
         sf.write(p, clip(x), SR_IN)
-        REFS[spk].append((str(p), x[src_key], x["id"]))
+        REFS[c].append((str(p), x[src_key], x["id"]))
 
 
 OVERRUN = 0.3            # s a line may run into the next one (dub_mix.py --overrun)
@@ -181,14 +216,14 @@ for i, x in enumerate(lines[: args.limit or None]):
     base = max(0.8, x["dur"])                                        # 2 words in 0.6 s came out garbled
     roomy = max(0.8, min(window + OVERRUN, max(base, need)))         # more time when the text needs it and it fits
     refs = []
-    pool = REFS.get(x["speaker"], [])
+    pool = REFS.get(CHAR[x["id"]], [])
     order = sorted(range(len(pool)), key=lambda n: (-emotion_sim(x, LINE_BY_ID[pool[n][2]]), n))[:3]
     # the line's own voice and emotion, if clean - also a short one (>= SHORT_REF s) when none of the speaker's
     # references has its delivery (a calm question vs a speaker who only shouts elsewhere); a clone that repeats the
     # original words fails the hearing check and the next reference is tried
     matched = order and emotion_sim(x, LINE_BY_ID[pool[order[0]][2]]) >= EMOTION_MATCH
     own_min, own_snr = (args.min_ref, 3.0) if matched else (SHORT_REF, -3.0)  # the clip is cut from the voice stem
-    if x["dur"] >= own_min and snr_db(x) > own_snr:
+    if x["dur"] >= own_min and snr_db(x) > own_snr and typical(x):
         p = OUT.parent / "linerefs" / f"{x['id']}.wav"
         p.parent.mkdir(parents=True, exist_ok=True)
         sf.write(p, clip(x), SR_IN)                                  # always: older runs cut it without silence
@@ -377,8 +412,7 @@ def record(j, best, takes, t):
 def native_refs(j, n=2):
     """This speaker's lines voiced in this run that came out clear, whole and not foreign-sounding (1.5-8 s), as
     references: (name, (wav with 0.15 / 0.3 s of silence around, its text))."""
-    spk = BYID[j["id"]]["speaker"].rstrip("?")
-    ok = [r for r in runs.values() if r["id"] != j["id"] and BYID[r["id"]]["speaker"].rstrip("?") == spk
+    ok = [r for r in runs.values() if r["id"] != j["id"] and CHAR[r["id"]] == CHAR[j["id"]] and typical(BYID[r["id"]])
           and r.get("cer") is not None and r["cer"] <= 0.05 and not r.get("edge_misses")
           and (r.get("foreign") is None or r["foreign"] < ACCENT_LOG10 - 1.0) and 1.5 <= (r.get("audio_s") or 0) <= 8]
     out = []
@@ -443,6 +477,73 @@ for j in again:
     r = runs[j["id"]]
     print(f"  again {j['id']} ref={r['ref']} cer={r['cer']} foreign={r['foreign']}", flush=True)
 
+# Third pass: one voice per character. Every voiced line's fingerprint is compared with its character's mean dubbed
+# voice; a line below VOICE_OUTLIER (2026-12-09: OmniVoice now and then gives a take another timbre even from the
+# right reference) is voiced again from the character's most typical dubbed lines, and the new take replaces it only
+# when it is clear and closer to the character.
+VOICE_OUTLIER = 0.5
+outliers_fixed, outliers_left = [], []
+if args.voiceprint_python:
+    VPS = subprocess.Popen([args.voiceprint_python, str(Path(__file__).parent / "voiceprint_server.py")],
+                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+    while (line := VPS.stdout.readline()) and not line.startswith("@@ready"):
+        pass
+
+    def voiceprint(path):
+        VPS.stdin.write(f"{path}\n")
+        VPS.stdin.flush()
+        while (ln := VPS.stdout.readline()) and not ln.startswith("@@"):
+            pass
+        v = json.loads(ln[2:]) if ln else None
+        return np.array(v) if v else None
+
+    JOB = {j["id"]: j for j in jobs}
+    prints = {i: voiceprint(OUT / f"{i}.wav") for i, r in runs.items()
+              if i in JOB and r.get("error") is None and (r.get("audio_s") or 0) >= 0.6}
+    prints = {i: v for i, v in prints.items() if v is not None}
+    for c in sorted({CHAR[i] for i in prints}):
+        ids = [i for i in prints if CHAR[i] == c]
+        if len(ids) < 3:
+            continue
+        cen = np.mean([prints[i] for i in ids], 0)
+        cen /= np.linalg.norm(cen)
+        sims = {i: float(prints[i] @ cen) for i in ids}
+        for i in ids:
+            runs[i]["voice_sim"] = round(sims[i], 3)
+        odd = [i for i in ids if sims[i] < VOICE_OUTLIER]
+        anchors = [i for i in sorted(ids, key=lambda i: -sims[i])
+                   if i not in odd and (runs[i].get("cer") if runs[i].get("cer") is not None else 1) <= 0.05][:2]
+        if not odd or not anchors:
+            continue
+        refs = []
+        for a in anchors:                                              # typical dubbed lines, padded like the others
+            y, _ = librosa.load(str(OUT / f"{a}.wav"), sr=SR, mono=True)
+            q = OUT.parent / "anchorrefs" / args.lang / f"{a}.wav"
+            q.parent.mkdir(parents=True, exist_ok=True)
+            sf.write(q, np.concatenate([np.zeros(int(0.15 * SR), np.float32), y, np.zeros(int(0.3 * SR), np.float32)]), SR)
+            refs.append((f"anchor:{a}", (str(q), tr[a])))
+        for i in odd:
+            j, t = JOB[i], time.perf_counter()
+            best, takes = voice(j, [(n, r, j["roomy"], 0) for n, r in refs] + [(refs[0][0], refs[0][1], j["roomy"], 1)])
+            ok = (best is not None and best[0] <= args.max_cer and not best[6]
+                  and not (best[7] is not None and best[7] > ACCENT_LOG10))
+            new_sim = None
+            if ok:
+                tmp = OUT.parent / "anchorrefs" / f"_{args.lang}_{i}.wav"
+                sf.write(tmp, best[1], SR)
+                v = voiceprint(tmp)
+                new_sim = float(v @ cen) if v is not None else None
+                ok = new_sim is not None and new_sim > sims[i] + 0.05
+            if ok:
+                record(j, best, runs[i]["takes"] + takes, t - runs[i]["gen_s"])
+                runs[i]["voice_sim"] = round(new_sim, 3)
+                outliers_fixed.append(i)
+            else:
+                runs[i]["takes"] = runs[i]["takes"] + takes
+                outliers_left.append(i)
+            print(f"  voice {i} ({c[:20]}): {sims[i]:.2f} -> {runs[i]['voice_sim']:.2f}", flush=True)
+    VPS.stdin.close()
+
 cers = [r["cer"] for r in runs.values() if r.get("cer") is not None]
 info = dict(
     lang=args.lang, translations=TR.name, sample_rate=SR, lines=len(jobs),
@@ -451,6 +552,7 @@ info = dict(
     unclear=[r["id"] for r in runs.values() if r.get("cer") is not None and (r["cer"] > args.max_cer
                                                                              or r.get("edge_misses"))],
     foreign_sounding=[r["id"] for r in runs.values() if (r.get("foreign") or -99) > ACCENT_LOG10],
+    voice_outliers_fixed=outliers_fixed, voice_outliers_left=outliers_left,
     kept_original=kept,
     gen_s=round(time.perf_counter() - t1, 1), speaker_refs={k: [r[2] for r in v] for k, v in REFS.items()},
     runs=sorted(runs.values(), key=lambda r: r["id"]),

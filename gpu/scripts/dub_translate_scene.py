@@ -128,7 +128,9 @@ def line_block(x, lang):
             f"duration {x['dur']:.1f} s; {length}\n"
             f"Context before:\n{ctx_lines(x['context_before'][-400:])}\n"
             f"{SRC}: {src_text(x)}\n"
-            f"Context after:\n{ctx_lines(x['context_after'][:200])}")
+            + (f"(Unclear audio: another speech recognizer heard \"{x['text_alt']}\". Translate the version that makes "
+               f"sense in this scene.)\n" if x.get("text_alt") else "")
+            + f"Context after:\n{ctx_lines(x['context_after'][:200])}")
 
 
 SYLL_PER_WORD = {"ru": 1.9, "en": 1.15, "tr": 2.3, "kk": 2.3, "es": 2.0, "de": 1.7, "fr": 1.5}  # ru/en: our references
@@ -158,7 +160,9 @@ def line_item(x, lang):
     else:
         length = f"{rng[0]}-{rng[1]} {unit_name(lang)} (aim ~{round(sum(rng) / 2)})"
     return (f"- {x['id']} at {mmss(x['start'])} | {LABEL.get(x['speaker'], x['speaker'])} | emotion heard: "
-            f"{x['emotion']} | {x['dur']:.1f} s | {length}\n  {SRC}: {src_text(x)}")
+            f"{x['emotion']} | {x['dur']:.1f} s | {length}\n  {SRC}: {src_text(x)}"
+            + (f"\n  (unclear audio - another recognizer heard: {x['text_alt']}; translate the version that fits the scene)"
+               if x.get("text_alt") else ""))
 
 
 def first_message(xs, lang):

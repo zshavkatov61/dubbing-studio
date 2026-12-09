@@ -468,13 +468,8 @@ class Runner:
             self.sh([self.py("hf5"), self.S / "asr_words.py", "--asr", "ovoz", "--items", self.C], step, logfile)
         else:
             env = None
-            if self.src == "ar":  # CTranslate2 needs the CUDA 12 libraries shipped as pip wheels in envs/fw
-                sp = next((self.B / "envs/fw/lib").glob("python3*/site-packages"))
-                env = {
-                    "LD_LIBRARY_PATH": ":".join(
-                        str(sp / f"nvidia/{x}/lib") for x in ("cublas", "cudnn", "cuda_runtime", "cuda_nvrtc")
-                    )
-                }
+            if self.src == "ar":
+                env = self.fw_env()
             self.sh(
                 [
                     self.py("fw" if self.src == "ar" else "qwenasr"),
@@ -541,6 +536,23 @@ class Runner:
                 step,
                 logfile,
             )
+
+        if not (self.DUB / "voiceprints.json").exists():  # whose voice each line is: the voicing pools by character
+            self.sh([self.py("nemotron"), self.S / "dub_voiceprints.py", self.DUB], step, logfile)
+        if self.src not in ("uz", "ar") and "asr_alt" not in json.loads((self.DUB / "manifest.json").read_text()):
+            # a second ASR (Whisper) hears every line again; where the two disagree the translator sees both
+            self.sh(
+                [self.py("fw"), self.S / "dub_asr_alt.py", self.DUB, "--lang", self.src],
+                step,
+                logfile,
+                env=self.fw_env(),
+            )
+
+    def fw_env(self):
+        """CTranslate2 (faster-whisper) needs the CUDA 12 libraries shipped as pip wheels in envs/fw."""
+        sp = next((self.B / "envs/fw/lib").glob("python3*/site-packages"))
+        libs = ("cublas", "cudnn", "cuda_runtime", "cuda_nvrtc")
+        return {"LD_LIBRARY_PATH": ":".join(str(sp / f"nvidia/{x}/lib") for x in libs)}
 
     def st_cast(self, step, logfile, _lang):
         if not (self.DUB / "roles.json").exists():
@@ -625,6 +637,8 @@ class Runner:
                 self.DUB / f"translate_glm_{lang}_log.json",
                 "--check-python",  # Uzbek lines are checked by Ovoz (its own env), the rest by Whisper
                 self.py("hf5"),
+                "--voiceprint-python",  # one voice per character: CAM++ fingerprints of the takes (envs/nemotron)
+                self.py("nemotron"),
             ],
             step,
             logfile,
