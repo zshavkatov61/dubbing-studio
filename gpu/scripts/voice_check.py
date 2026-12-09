@@ -396,11 +396,19 @@ def resolve_ambiguous(aw, cands, wav, prof, ratio=0.5, min_seg=0.5, margin=0.05)
     return changed
 
 
+MID_GAP = 0.1          # s between the two runs: no pause at all
+MID_MAX_WORDS, MID_MAX_SEC = 6, 2.5
+
+
 def resolve_split_phrases(aw, wav, prof, max_words=2, max_sec=0.8, min_sec=0.6, margin=0.05):
     """A pause-free phrase made of exactly two short runs ("Yeymiz,<A> yeymiz.<B>", "Vaalaykum<A> assalom.<B>") is
     one utterance cut by a turn edge; smoothing cannot pick a side (neither run is longer), so the voice of the whole
-    phrase decides between the two speakers. Returns number of phrases changed."""
-    from diar_common import phrases, word_core
+    phrase decides between the two speakers.
+    A cut in the middle of a sentence with no pause at all ("Are you satisfied<A> now, Hunter Son?<B>", 2026-12-08:
+    one character dubbed in two voices) is one speaker even with longer runs (up to MID_MAX_WORDS / MID_MAX_SEC each):
+    the voice decides, and when it does not clearly prefer one side the sentence stays with whoever began it.
+    Returns number of phrases changed."""
+    from diar_common import SENT_END, phrases, word_core
     plan = []
     for ph in phrases(aw):
         runs = []
@@ -411,17 +419,21 @@ def resolve_split_phrases(aw, wav, prof, max_words=2, max_sec=0.8, min_sec=0.6, 
                 runs.append([aw[i]["speaker"], [i]])
         if len(runs) != 2 or any(s not in prof for s, _ in runs):
             continue
-        if any(len(ix) > max_words or sum(word_core(aw[q])[1] - word_core(aw[q])[0] for q in ix) >= max_sec
-               for _, ix in runs):
+        w1, w2 = aw[runs[0][1][-1]], aw[runs[1][1][0]]
+        mid = not w1["word"].rstrip().endswith(SENT_END) and float(w2["start"]) - float(w1["end"]) < MID_GAP
+        mw, ms = (MID_MAX_WORDS, MID_MAX_SEC) if mid else (max_words, max_sec)
+        if any(len(ix) > mw or sum(word_core(aw[q])[1] - word_core(aw[q])[0] for q in ix) >= ms for _, ix in runs):
             continue
         a, b = float(aw[ph[0]]["start"]), word_core(aw[ph[-1]])[1]
         if b - a >= min_sec:
-            plan.append((ph, runs, a, b))
+            plan.append((ph, runs, a, b, mid))
     changed = 0
-    for (ph, runs, a, b), e in zip(plan, embed_spans(wav, [((p[2], p[3]),) for p in plan])):
+    for (ph, runs, a, b, mid), e in zip(plan, embed_spans(wav, [((p[2], p[3]),) for p in plan])):
         sims = {s: float(prof[s] @ e) for s, _ in runs}
         best = max(sims, key=sims.get)
-        if sims[best] - min(sims.values()) >= margin:
+        if mid and sims[best] - min(sims.values()) < margin:
+            best = runs[0][0]                     # no clear voice preference: the sentence stays with its first speaker
+        if mid or sims[best] - min(sims.values()) >= margin:
             if DEBUG:
                 print(f"  split phrase {[(aw[q]['word'], aw[q]['speaker']) for q in ph]} -> {best} {sims}")
             for q in ph:
