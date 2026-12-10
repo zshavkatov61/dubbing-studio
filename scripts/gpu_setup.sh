@@ -2,7 +2,7 @@
 # One command for a new GPU host (`make gpu-setup`): everything the studio's pipeline steps need outside Docker, then
 # `make gpu-check`. Runs again safely: what is present and right is left alone.
 #   1. tools   uv (pinned release) into $BENCH/bin
-#   2. envs    the 9 model environments in $BENCH/envs from gpu/envs/<name>.txt, each on its Python and with torch
+#   2. envs    the 10 model environments in $BENCH/envs from gpu/envs/<name>.txt, each on its Python and with torch
 #              from the CUDA build its list names (+cu121, +cu124, ... or PyPI's default); an existing env that differs
 #              from its list is only reported, `--repair` syncs it to the list
 #   3. tools   ffmpeg (the static build shipped in the tools env) linked as $BENCH/bin/ffmpeg; yt-dlp is in the env
@@ -30,7 +30,7 @@ done
 want() { case ",$ONLY," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
 
 # name:python - the versions the working host runs (2026-12)
-ENVS="3dspeaker:3.10 dub:3.11 fw:3.12 hf4:3.12 hf5:3.12 nemotron:3.12 omnivoice:3.11 qwenasr:3.12 tools:3.12"
+ENVS="3dspeaker:3.10 cohere:3.12 dub:3.11 fw:3.12 hf4:3.12 hf5:3.12 nemotron:3.12 omnivoice:3.11 qwenasr:3.12 tools:3.12"
 UV_VERSION=0.13.10
 CAMPP_URL=https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx
 CAMPP_SHA256=53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b
@@ -138,9 +138,10 @@ if want models && [ "$SKIP_MODELS" != yes ]; then
   HF='from huggingface_hub import snapshot_download as download'
   MS='from modelscope import snapshot_download as download'
   fetch hf5 "Ovoz (STT Uzbek)" "$HF; download('ali10x/ovoz-stt-v1-600m')"
-  fetch qwenasr "Qwen3-ASR + forced aligner (STT en/ru/zh/fr/es)" \
+  fetch cohere "Cohere Transcribe 2.0 (STT English)" "$HF; download('CohereLabs/cohere-transcribe-2.0')"
+  fetch qwenasr "Qwen3-ASR + forced aligner (STT ru/zh/fr/es)" \
     "$HF; download('Qwen/Qwen3-ASR-1.7B'); download('Qwen/Qwen3-ForcedAligner-0.6B')"
-  fetch fw "faster-whisper large-v3 (STT Arabic)" "$HF; download('Systran/faster-whisper-large-v3')"
+  fetch fw "faster-whisper large-v3 (STT Arabic, English second ASR)" "$HF; download('Systran/faster-whisper-large-v3')"
   fetch omnivoice "OmniVoice + Whisper large-v3-turbo (voicing, check by ear)" \
     "$HF; download('k2-fsa/OmniVoice'); download('openai/whisper-large-v3-turbo')"
   fetch dub "Demucs htdemucs_ft (voice / background)" "from demucs.pretrained import get_model; get_model('htdemucs_ft')"

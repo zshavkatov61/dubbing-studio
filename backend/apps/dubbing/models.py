@@ -15,6 +15,14 @@ def job_output_path(instance, filename):
     return f"dubbing/{instance.job.uid}/{filename}"
 
 
+def is_youtube_url(url: str) -> bool:
+    """A YouTube video link (youtube.com / youtu.be): its captions can be fetched with the video."""
+    from urllib.parse import urlparse
+
+    host = (urlparse(url or "").hostname or "").lower()
+    return host == "youtu.be" or host == "youtube.com" or host.endswith(".youtube.com")
+
+
 class Job(UIDMixin, TimestampMixin):
     """One video through the full dubbing cycle. The GPU worker runs it step by step (JobStep)."""
 
@@ -55,6 +63,20 @@ class Job(UIDMixin, TimestampMixin):
     auto_resumes = models.PositiveSmallIntegerField(
         _("Automatic resumes"), default=0, help_text=_("Times the watchdog put the job back after its worker died")
     )
+    use_captions = models.BooleanField(
+        _("Text from the video's captions"),
+        default=False,
+        help_text=_("The lines' text comes from the site's captions (YouTube) instead of our speech recognition"),
+    )
+    parent = models.ForeignKey(
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="versions",
+        verbose_name=_("Version of"),
+        help_text=_("The job this one redoes in another way; its work (audio, recognition, speakers) is reused"),
+    )
 
     class Meta(TimestampMixin.Meta):
         verbose_name = _("Dubbing job")
@@ -66,6 +88,10 @@ class Job(UIDMixin, TimestampMixin):
     @property
     def is_active(self) -> bool:
         return self.state in self.ACTIVE
+
+    @property
+    def is_youtube(self) -> bool:
+        return is_youtube_url(self.source_url)
 
 
 class JobStep(TimestampMixin):

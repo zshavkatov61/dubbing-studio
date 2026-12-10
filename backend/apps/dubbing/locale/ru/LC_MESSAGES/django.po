@@ -670,3 +670,36 @@ msgstr "Задача уже в очереди или выполняется."
 #: views.py:110
 msgid "The job is finished."
 msgstr "Задача уже завершена."
+
+msgid "Text from the video's YouTube captions instead of our speech recognition"
+msgstr "Текст из субтитров YouTube вместо нашего распознавания"
+
+msgid "YouTube captions"
+msgstr "субтитры YouTube"
+
+msgid "Version by the YouTube captions"
+msgstr "Версия по субтитрам YouTube"
+
+msgid "text from the YouTube captions"
+msgstr "текст по субтитрам YouTube"
+
+msgid "version of"
+msgstr "версия задачи"
+
+msgid "Text from the video's captions"
+msgstr "Текст из субтитров видео"
+
+msgid "The lines' text comes from the site's captions (YouTube) instead of our speech recognition"
+msgstr "Текст реплик берётся из субтитров сайта (YouTube), а не из нашего распознавания"
+
+msgid "Version of"
+msgstr "Версия задачи"
+
+msgid "The job this one redoes in another way; its work (audio, recognition, speakers) is reused"
+msgstr "Задача, которую эта переделывает иначе; её работа (звук, распознавание, говорящие) используется повторно"
+
+msgid "Captions can be used for YouTube links only."
+msgstr "Субтитры доступны только для ссылок YouTube."
+
+msgid "Wait until the job is finished."
+msgstr "Дождитесь окончания задачи."

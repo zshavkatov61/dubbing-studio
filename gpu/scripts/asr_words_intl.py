@@ -4,9 +4,13 @@ character per item) + words_<name>_stats.json.
 Engines (research 2026-12-03, see translation-model-search / studio notes):
   qwen    - Qwen/Qwen3-ASR-1.7B text + Qwen/Qwen3-ForcedAligner-0.6B word times (Apache-2.0): en, zh, ru, fr, es
             (FLEURS en 3.35, zh 2.41 CER, ru 5.99, fr 4.75, es 3.36). Env: envs/qwenasr (qwen-asr pins transformers 4.57.6)
-  whisper - faster-whisper large-v3 with word_timestamps (MIT): ar (the aligner has no Arabic). Env: envs/fw
+  whisper - faster-whisper large-v3 with word_timestamps (MIT): ar (the aligner has no Arabic). Env: envs/fw.
+            Also English's second ASR (--engine whisper --name whisper --no-speech 0.6): asr_words_cohere.py looks
+            for phrases Cohere missed where Whisper heard words
+English itself goes through asr_words_cohere.py (Cohere Transcribe 2.0) since 2026-12-09.
 Chunks: the item's VAD chunks (<item>/segments.json from vad_segment.py, <= 25 s), so timing matches the Ovoz path.
-Usage: asr_words_intl.py <item dir> --lang en|ru|zh|fr|es|ar [--name qwen3|whisper] [--batch 16]"""
+Usage: asr_words_intl.py <item dir> --lang en|ru|zh|fr|es|ar [--engine qwen|whisper] [--name qwen3|whisper]
+       [--no-speech 0.6] [--batch 16]"""
 import argparse
 import json
 import time
@@ -20,10 +24,12 @@ ap = argparse.ArgumentParser()
 ap.add_argument("item")
 ap.add_argument("--lang", required=True, choices=["en", "ru", "zh", "fr", "es", "ar"])
 ap.add_argument("--name", default="")
+ap.add_argument("--engine", choices=["qwen", "whisper"], default="", help="default: whisper for Arabic, else qwen")
+ap.add_argument("--no-speech", type=float, default=1.0, help="Whisper: drop segments with no_speech_prob >= this")
 ap.add_argument("--batch", type=int, default=16)
 args = ap.parse_args()
 item = Path(args.item)
-ENGINE = "whisper" if args.lang == "ar" else "qwen"
+ENGINE = args.engine or ("whisper" if args.lang == "ar" else "qwen")
 NAME = args.name or ("whisper" if ENGINE == "whisper" else "qwen3")
 QNAME = {"en": "English", "ru": "Russian", "zh": "Chinese", "fr": "French", "es": "Spanish"}
 wav, sr = sf.read(str(item / "audio_16k.wav"), dtype="float32")
@@ -84,6 +90,8 @@ else:
         segs, _ = model.transcribe(wav[int(c["start"] * sr):int(c["end"] * sr)], language=args.lang, beam_size=5,
                                    word_timestamps=True, vad_filter=False, condition_on_previous_text=False)
         for sg in segs:
+            if sg.no_speech_prob >= args.no_speech:
+                continue
             for w in sg.words or []:
                 if w.word.strip():
                     words.append(dict(word=w.word.strip(), start=round(c["start"] + w.start, 3),

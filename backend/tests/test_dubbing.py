@@ -852,3 +852,150 @@ def test_work_folders_of_deleted_jobs_are_removed_by_the_gpu_worker(user, tmp_pa
     assert [p for p, _ in removed] == [str(gone)] and not gone.exists()
     assert mine.exists() and fresh.exists() and legacy.exists() and elsewhere.exists()
     assert (runs / "studio_cccccccccccc").is_symlink()
+
+
+# --- the "by the video's YouTube captions" version --------------------------------------------------------------
+
+
+def test_create_with_captions_needs_a_youtube_link(api, no_queue, django_capture_on_commit_callbacks):
+    with django_capture_on_commit_callbacks(execute=True):
+        ok = api.post(
+            "/api/v1/dubbing/jobs/",
+            {"src_lang": "en", "target_langs": ["ru"], "source_url": "https://youtu.be/x", "use_captions": True},
+            format="json",
+        )
+    assert ok.status_code == 201, ok.data
+    assert Job.objects.get(uid=ok.data["uid"]).use_captions and ok.data["use_captions"] is True
+    bad = api.post(
+        "/api/v1/dubbing/jobs/",
+        {"src_lang": "en", "target_langs": ["ru"], "source_url": "https://example.com/v", "use_captions": True},
+        format="json",
+    )
+    assert bad.status_code == 400 and "use_captions" in bad.data
+    plain = api.post(
+        "/api/v1/dubbing/jobs/",
+        {"src_lang": "en", "target_langs": ["ru"], "source_url": "https://youtu.be/y"},
+        format="json",
+    )
+    assert plain.status_code == 201 and plain.data["use_captions"] is False  # our own recognition by default
+
+
+def test_captions_version_of_a_finished_youtube_job(api, user, no_queue, django_capture_on_commit_callbacks):
+    job = make_job(
+        user,
+        src_lang="en",
+        targets=["ru", "uz"],
+        source_url="https://www.youtube.com/watch?v=abc",
+        title="Episode 2",
+        state=Job.State.DONE,
+    )
+    assert api.get(f"/api/v1/dubbing/jobs/{job.uid}/").data["can_captions"] is True
+    with django_capture_on_commit_callbacks(execute=True):
+        r = api.post(f"/api/v1/dubbing/jobs/{job.uid}/captions/")
+    assert r.status_code == 201, r.data
+    new = Job.objects.get(uid=r.data["uid"])
+    assert new.parent == job and new.use_captions and new.state == Job.State.QUEUED
+    assert (new.source_url, new.src_lang, new.target_langs, new.title) == (
+        job.source_url,
+        "en",
+        ["ru", "uz"],
+        "Episode 2",
+    )
+    assert str(r.data["parent"]) == str(job.uid) and r.data["can_captions"] is False
+    no_queue.assert_called_once()
+    job.refresh_from_db()
+    assert job.state == Job.State.DONE  # the original stays as it was
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {"source_url": "https://example.com/v", "state": Job.State.DONE},  # not YouTube
+        {"source_url": "https://youtu.be/x", "state": Job.State.RUNNING},  # not finished
+        {"source_url": "https://youtu.be/x", "state": Job.State.DONE, "use_captions": True},  # already the captions one
+    ],
+)
+def test_captions_version_refused(api, user, no_queue, kw):
+    job = make_job(user, src_lang="en", **kw)
+    r = api.post(f"/api/v1/dubbing/jobs/{job.uid}/captions/")
+    assert r.status_code == 400
+    assert Job.objects.count() == 1 and not no_queue.called
+
+
+@pytest.mark.django_db
+def test_version_starts_from_the_parents_work(user, tmp_path):
+    """The captions version takes the original's media, recognition, diarization, lines and stems (media as hard
+    links), but not its translations, voicing or the cast's token log."""
+    parent = make_job(user, src_lang="en", source_url="https://youtu.be/x", state=Job.State.DONE)
+    child = make_job(user, src_lang="en", source_url="https://youtu.be/x", use_captions=True, parent=parent)
+    with override_settings(DUBBING_BENCH_DIR=str(tmp_path)):
+        p = runner_mod.Runner(parent)
+        for f, body in [
+            ("content/source.mp4", "video"),
+            ("content/audio_16k.wav", "wav"),
+            ("content/words_qwen3.json", "[]"),
+            ("diar_results/offline/x/speaker_words_qwen3.json", "[]"),
+            ("dub/manifest.json", "{}"),
+            ("dub/roles.json", "{}"),
+            ("dub/roles_log.json", "{}"),
+            ("dub/voiceprints.json", "{}"),
+            ("dub/stems/vocals_16k.wav", "v"),
+            ("dub/translate_glm_ru_log.json", "{}"),
+            ("dub/tts/ru/L001.wav", "t"),
+        ]:
+            path = p.J / f
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body)
+        c = runner_mod.Runner(child)
+        c.seed_from_parent()
+        assert c.media() and (c.J / "content/words_qwen3.json").exists()
+        assert (c.J / "diar_results/offline/x/speaker_words_qwen3.json").exists()
+        for f in ("manifest.json", "roles.json", "voiceprints.json", "stems/vocals_16k.wav"):
+            assert (c.DUB / f).exists(), f
+        for f in ("roles_log.json", "translate_glm_ru_log.json", "tts"):
+            assert not (c.DUB / f).exists(), f
+        assert (c.J / "content/source.mp4").stat().st_ino == (p.J / "content/source.mp4").stat().st_ino  # a hard link
+        assert (c.DUB / "manifest.json").stat().st_ino != (p.DUB / "manifest.json").stat().st_ino  # a real copy
+        # the original was recognised by the engine English had before: the version goes on with those words
+        assert c.asr == "qwen3" and c.spk_words.name == "speaker_words_qwen3.json"
+
+
+# --- speech recognition engines ---------------------------------------------------------------------------------
+
+
+def test_asr_name_keeps_the_words_of_an_earlier_engine(tmp_path):
+    from dubbing.languages import asr_name
+
+    assert asr_name("en", tmp_path) == "cohere"  # a new English job: Cohere Transcribe 2.0
+    (tmp_path / "words_qwen3.json").write_text("[]")
+    assert asr_name("en", tmp_path) == "qwen3"  # recognised before the change: no new recognition on resume
+    (tmp_path / "words_cohere.json").write_text("[]")
+    assert asr_name("en", tmp_path) == "cohere"
+    assert asr_name("uz", tmp_path) == "ovoz" and asr_name("ru", tmp_path) == "qwen3"
+
+
+@pytest.mark.django_db
+def test_english_stt_runs_whisper_then_cohere(user, tmp_path):
+    """English: Whisper's words first (they mark phrases Cohere may skip), then Cohere with them and the voice stem."""
+    job = make_job(user, src_lang="en")
+    with override_settings(DUBBING_BENCH_DIR=str(tmp_path)):
+        r = runner_mod.Runner(job)
+        r.C.mkdir(parents=True)
+        (r.C / "segments.json").write_text("[]")
+        (r.DUB / "stems").mkdir(parents=True)
+        (r.DUB / "stems/vocals_16k.wav").write_text("v")
+        cmds = []
+
+        def sh(cmd, step, logfile, env=None):
+            cmds.append([str(c) for c in cmd])
+            name = "words_whisper.json" if "asr_words_intl.py" in cmds[-1][1] else "words_cohere.json"
+            (r.C / name).write_text("[]")
+
+        r.sh, r.need_gpu, r.fw_env = sh, mock.Mock(), dict  # fw_env: the CUDA libraries of envs/fw (none here)
+        r.st_stt(job.steps.get(key="stt"), tmp_path / "stt.log", None)
+    assert len(cmds) == 2
+    assert cmds[0][0].endswith("envs/fw/bin/python") and cmds[0][cmds[0].index("--engine") + 1] == "whisper"
+    assert cmds[1][0].endswith("envs/cohere/bin/python") and cmds[1][1].endswith("asr_words_cohere.py")
+    assert cmds[1][cmds[1].index("--alt") + 1].endswith("words_whisper.json")
+    assert cmds[1][cmds[1].index("--stem") + 1].endswith("vocals_16k.wav")

@@ -50,7 +50,7 @@ from django.utils import timezone
 import structlog
 
 from . import host, resources, usage
-from .languages import asr_for
+from .languages import asr_name
 from .models import Job, JobOutput, JobStep
 from .realtime import notify
 from .steps import plan
@@ -201,9 +201,13 @@ class Runner:
         self.J = self.B / "runs" / f"studio_{job.uid.hex[:12]}"
         self.C, self.DUB, self.LOGS = self.J / "content", self.J / "dub", self.J / "logs"
         self.src = job.src_lang
-        self.asr = asr_for(self.src)[0]
-        self.spk_words = self.J / f"diar_results/offline/3D-Speaker__campp__overlap1s/speaker_words_{self.asr}.json"
+        self.set_asr()
         self.ff = str(self.B / "bin/ffmpeg")
+
+    def set_asr(self):
+        """The engine whose words the job uses (a job recognised before an engine change keeps its words)."""
+        self.asr = asr_name(self.src, self.C)
+        self.spk_words = self.J / f"diar_results/offline/3D-Speaker__campp__overlap1s/speaker_words_{self.asr}.json"
 
     # ------------------------------------------------------------------ helpers
     def py(self, env):
@@ -383,6 +387,7 @@ class Runner:
     # ------------------------------------------------------------------ steps
     def st_fetch(self, step, logfile, _lang):
         self.C.mkdir(parents=True, exist_ok=True)
+        self.seed_from_parent()
         free = shutil.disk_usage(self.B).free / 2**30
         if free < settings.DUBBING_MIN_FREE_GB:
             raise StepError(f"low disk space: {free:.0f} GB free, {settings.DUBBING_MIN_FREE_GB} GB needed")
@@ -450,6 +455,88 @@ class Runner:
             )
         )
 
+        if self.job.use_captions and self.job.source_url:
+            self.fetch_captions(step, logfile)
+
+    def seed_from_parent(self):
+        """A version of another job (job.parent, e.g. the same video by its YouTube captions) starts from that job's
+        work: the media, recognition, diarization, lines, voiceprints, cast and voice stems are taken over (big audio /
+        video files as hard links - no extra disk, and they outlive the original's folder), so only translation,
+        voicing and the mix run again. Without the original's folder (deleted meanwhile) the job simply runs in full."""
+        parent = self.job.parent
+        if parent is None or self.media():
+            return
+        src = self.B / "runs" / f"studio_{parent.uid.hex[:12]}"
+        if not (src / "content").exists():
+            return
+        big = {".wav", ".mp4", ".m4a", ".webm", ".mkv", ".mov", ".flac", ".mp3"}
+
+        def link_or_copy(a, b):
+            if Path(a).suffix.lower() in big:
+                try:
+                    os.link(a, b)
+                    return b
+                except OSError:
+                    pass
+            return shutil.copy2(a, b)
+
+        for sub in ("content", "diar_results"):
+            if (src / sub).exists():
+                shutil.copytree(src / sub, self.J / sub, copy_function=link_or_copy, dirs_exist_ok=True)
+        self.DUB.mkdir(parents=True, exist_ok=True)
+        for f in (
+            "manifest.json",
+            "roles.json",
+            "voiceprints.json",
+        ):  # not roles_log: the cast was paid by the original
+            if (src / "dub" / f).exists():
+                shutil.copy2(src / "dub" / f, self.DUB / f)
+        if (src / "dub/stems").exists():
+            shutil.copytree(src / "dub/stems", self.DUB / "stems", copy_function=link_or_copy, dirs_exist_ok=True)
+        self.set_asr()  # the original's recognition, whichever engine made it
+
+    def fetch_captions(self, step, logfile):
+        """The video's own captions in the source language, when the site has them (best effort, never fails the
+        step): the uploader's subtitles, else the site's automatic captions of the ORIGINAL audio ("<lang>-orig" on
+        YouTube; never machine translations). For a job made "by the captions" (job.use_captions) they become the
+        lines' text (dub_captions.py): 2026-12-09, an anime episode - YouTube's captions had the dragon's distorted
+        lines right where both our ASRs failed."""
+        info = self.C / "source.info.json"
+        if not info.exists() or list(self.C.glob("captions.*.json3")):
+            return
+        meta = json.loads(info.read_text())
+        manual, auto = meta.get("subtitles") or {}, meta.get("automatic_captions") or {}
+        if self.src in manual:
+            flags, lang = ["--write-subs"], self.src
+        elif f"{self.src}-orig" in auto:
+            flags, lang = ["--write-auto-subs"], f"{self.src}-orig"
+        else:
+            return
+        try:
+            self.sh(
+                [
+                    str(self.B / "envs/tools/bin/yt-dlp"),
+                    "--skip-download",
+                    "--no-playlist",
+                    "--no-progress",
+                    *flags,
+                    "--sub-langs",
+                    lang,
+                    "--sub-format",
+                    "json3",
+                    "-o",
+                    str(self.C / "captions.%(ext)s"),
+                    self.job.source_url,
+                ],
+                step,
+                logfile,
+            )
+            (self.C / "captions.json").write_text(
+                json.dumps({"lang": lang, "kind": "manual" if flags[0] == "--write-subs" else "auto"})
+            )
+        except StepError as e:
+            log.warning("dubbing_captions_failed", job=str(self.job.uid), error=str(e)[:200])
+
     def st_separate(self, step, logfile, _lang):
         if not (self.DUB / "stems/separate.json").exists():
             self.need_gpu(4, step)
@@ -466,6 +553,16 @@ class Runner:
         self.need_gpu(8, step)
         if self.src == "uz":
             self.sh([self.py("hf5"), self.S / "asr_words.py", "--asr", "ovoz", "--items", self.C], step, logfile)
+        elif self.asr == "cohere":
+            # Whisper first: where it hears words and Cohere does not, Cohere tries that phrase again, cut tight
+            alt = self.C / "words_whisper.json"
+            if not alt.exists():
+                cmd = [self.py("fw"), self.S / "asr_words_intl.py", self.C, "--lang", self.src, "--engine", "whisper"]
+                cmd += ["--name", "whisper", "--no-speech", "0.6"]
+                self.sh(cmd, step, logfile, env=self.fw_env())
+            stem = self.DUB / "stems/vocals_16k.wav"
+            cmd = [self.py("cohere"), self.S / "asr_words_cohere.py", self.C, "--lang", self.src, "--alt", alt]
+            self.sh(cmd + (["--stem", stem] if stem.exists() else []), step, logfile)
         else:
             env = None
             if self.src == "ar":
@@ -537,6 +634,10 @@ class Runner:
                 logfile,
             )
 
+        caps = list(self.C.glob("captions.*.json3")) if self.job.use_captions else []
+        if caps and "captions" not in json.loads((self.DUB / "manifest.json").read_text()):
+            # the video's own captions (fetch): their words become the lines' text, our ASR stays as text_asr
+            self.sh([self.py("dub"), self.S / "dub_captions.py", self.DUB, caps[0]], step, logfile)
         if not (self.DUB / "voiceprints.json").exists():  # whose voice each line is: the voicing pools by character
             self.sh([self.py("nemotron"), self.S / "dub_voiceprints.py", self.DUB], step, logfile)
         if self.src not in ("uz", "ar") and "asr_alt" not in json.loads((self.DUB / "manifest.json").read_text()):

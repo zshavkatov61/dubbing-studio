@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Is this GPU host ready for the studio's pipeline steps? (`make gpu-check`; stdlib only, runs on the system python3)
 
-Checks the GPU, disk, tools, the 9 model environments (they start and import their libraries, the GPU ones see CUDA;
+Checks the GPU, disk, tools, the 10 model environments (they start and import their libraries, the GPU ones see CUDA;
 `--quick` skips that), whether each env still matches its package list, the diarization files, the model weights in
 the caches, the LLM key and the GPU worker. Every problem comes with the command that fixes it.
 Exit code 1 when something required is missing.
@@ -46,8 +46,9 @@ ENVS = {
     "tools": ("yt-dlp, ffmpeg", "import yt_dlp, imageio_ffmpeg", False),
     "hf4": ("speech segments (Silero VAD)", "import torch, silero_vad", True),
     "hf5": ("STT Uzbek (Ovoz)", "import torch, transformers", True),
-    "qwenasr": ("STT en/ru/zh/fr/es (Qwen3-ASR)", "import torch, qwen_asr", True),
-    "fw": ("STT Arabic (faster-whisper)", "import faster_whisper, ctranslate2", False),
+    "cohere": ("STT English (Cohere Transcribe 2.0)", "import torch, transformers", True),
+    "qwenasr": ("STT ru/zh/fr/es (Qwen3-ASR)", "import torch, qwen_asr", True),
+    "fw": ("STT Arabic, English second ASR (faster-whisper)", "import faster_whisper, ctranslate2", False),
     "3dspeaker": ("who speaks when (3D-Speaker)", "import torch, modelscope", True),
     "nemotron": ("speaker overlap + voice checks", "import numpy, soundfile, sherpa_onnx", False),
     "dub": ("Demucs, emotions, translation, mix", "import torch, demucs, funasr, soundfile", True),
@@ -56,9 +57,10 @@ ENVS = {
 # (cache, repo id, what for)
 MODELS = [
     ("hf", "ali10x/ovoz-stt-v1-600m", "STT Uzbek"),
-    ("hf", "Qwen/Qwen3-ASR-1.7B", "STT en/ru/zh/fr/es"),
+    ("hf", "CohereLabs/cohere-transcribe-2.0", "STT English"),
+    ("hf", "Qwen/Qwen3-ASR-1.7B", "STT ru/zh/fr/es"),
     ("hf", "Qwen/Qwen3-ForcedAligner-0.6B", "word timestamps"),
-    ("hf", "Systran/faster-whisper-large-v3", "STT Arabic"),
+    ("hf", "Systran/faster-whisper-large-v3", "STT Arabic, second ASR"),
     ("hf", "k2-fsa/OmniVoice", "voicing"),
     ("hf", "openai/whisper-large-v3-turbo", "voicing check"),
     ("hf", "adefossez/HTDemucs-ft", "voice / background"),

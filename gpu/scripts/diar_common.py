@@ -104,12 +104,14 @@ def fmt(t):
 SENT_END = (".", "?", "!", "…")
 # non-word sounds the ASR writes out (Ovoz especially): breath "h", humming "m", "mh", "mhm", "hmm", a stray "y".
 # No Uzbek word consists only of h / m / y. Real interjections ("a", "e", "aa", "voy", "ey") are kept.
+# English "my" does (2026-12-09: every English dub had lost it - "That is correct, my lord" -> "correct, lord").
 FILLER = re.compile(r"^[hmy]+$")
+NOT_FILLER = {"my"}
 
 
 def is_filler(word):
     letters = re.sub(r"[^\w]", "", word.lower())
-    return bool(letters) and bool(FILLER.match(letters))
+    return bool(letters) and bool(FILLER.match(letters)) and letters not in NOT_FILLER
 
 
 def clean_words(words, drop_fillers=True):

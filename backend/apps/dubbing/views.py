@@ -70,6 +70,7 @@ class JobViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Destro
                 src_lang=data["src_lang"],
                 target_langs=data["target_langs"],
                 source_url=data.get("source_url") or "",
+                use_captions=data.get("use_captions", False),
             )
             if data.get("upload_key"):
                 job.source_file.name = data["upload_key"]  # already in the bucket (presigned upload)
@@ -100,6 +101,30 @@ class JobViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Destro
         job.refresh_from_db()
         notify(job)
         return Response(JobDetailSerializer(job).data)
+
+    @action(detail=True, methods=["post"])
+    def captions(self, request, uid=None):
+        """A new version of a finished YouTube job with the lines' text from the video's captions, next to the original
+        (which stays as it is). It reuses the original's work on the GPU host - audio, recognition timings, speakers,
+        cast - and redoes translation, voicing and the mix."""
+        job = self.get_object()
+        if not job.is_youtube or job.use_captions:
+            raise ValidationError(_("Captions can be used for YouTube links only."))
+        if job.state != Job.State.DONE:
+            raise ValidationError(_("Wait until the job is finished."))
+        with transaction.atomic():
+            new = Job.objects.create(
+                owner=request.user,
+                title=job.title,
+                source_url=job.source_url,
+                src_lang=job.src_lang,
+                target_langs=job.target_langs,
+                use_captions=True,
+                parent=job,
+            )
+            ensure_steps(new)
+            transaction.on_commit(lambda: (enqueue(new), notify(new)))
+        return Response(JobDetailSerializer(new).data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["post"])
     def resume(self, request, uid=None):

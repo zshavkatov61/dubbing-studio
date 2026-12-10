@@ -59,6 +59,9 @@ a.wordmark:hover { text-decoration: underline; text-decoration-color: var(--colo
 .langs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-md); }
 .langs label { display: flex; align-items: center; gap: var(--space-xs); min-height: 32px; cursor: pointer; }
 .langs input { width: 16px; height: 16px; margin: 0; accent-color: var(--color-accent); flex-shrink: 0; }
+.opt { display: flex; align-items: center; gap: var(--space-xs); min-height: 32px; margin-top: var(--space-xs); cursor: pointer; font-size: var(--text-sm); color: var(--color-ink-2); }
+.opt input { width: 16px; height: 16px; margin: 0; accent-color: var(--color-accent); flex-shrink: 0; }
+.job__caps { color: var(--color-accent); }
 
 /* buttons */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-xs); min-height: 40px; padding: 0 var(--space-md); border: 1px solid var(--color-rule-2); border-radius: var(--radius-pill); background: transparent; color: var(--color-ink); font-weight: 500; white-space: nowrap; cursor: pointer; text-decoration: none; transition: background-color var(--dur-short) var(--ease-out), transform var(--dur-micro) var(--ease-out); }

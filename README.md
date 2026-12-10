@@ -1,7 +1,7 @@
 # Dubbing Studio
 
 Web studio for dubbing videos: a link or a file goes through the full cycle — voice / background separation (Demucs),
-speech recognition (Uzbek: Ovoz; English, Russian, Chinese, French, Spanish: Qwen3-ASR; Arabic: Whisper large-v3),
+speech recognition (Uzbek: Ovoz; English: Cohere Transcribe 2.0; Russian, Chinese, French, Spanish: Qwen3-ASR; Arabic: Whisper large-v3),
 speaker diarization (3D-Speaker CAM++), lines and emotions, cast list and translation (GLM), voice-cloned speech
 (OmniVoice) and the final mix — and comes back as an mp4 with the dubbed and the original audio tracks plus subtitles.
 
