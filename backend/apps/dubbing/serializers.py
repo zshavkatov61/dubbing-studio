@@ -9,6 +9,7 @@ from rest_framework import serializers
 from . import usage
 from .languages import SOURCE_LANGUAGES, TARGET_LANGUAGES
 from .models import Job, JobOutput, JobStep, LLMUsage, is_youtube_url
+from .versions import captions_child
 
 UPLOAD_PREFIX = "dubbing/uploads/"
 
@@ -52,6 +53,7 @@ class JobListSerializer(serializers.ModelSerializer):
     steps_total = serializers.SerializerMethodField()
     parent = serializers.SlugRelatedField(slug_field="uid", read_only=True)
     can_captions = serializers.SerializerMethodField()
+    captions_child = serializers.SerializerMethodField()
 
     class Meta:
         model = Job
@@ -71,13 +73,21 @@ class JobListSerializer(serializers.ModelSerializer):
             "steps_done",
             "steps_total",
             "use_captions",
+            "captions_version",
             "parent",
+            "captions_child",
             "can_captions",
         )
 
+    def get_captions_child(self, obj) -> str | None:
+        """The uid of this job's version by the YouTube captions, once it exists."""
+        child = captions_child(obj)
+        return str(child.uid) if child else None
+
     def get_can_captions(self, obj) -> bool:
-        """A version of this job by the video's YouTube captions can be made (a finished job of a YouTube link)."""
-        return obj.is_youtube and not obj.use_captions and obj.state == Job.State.DONE
+        """A version of this job by the video's YouTube captions can be made (a finished job of a YouTube link that
+        has none yet)."""
+        return obj.is_youtube and not obj.use_captions and obj.state == Job.State.DONE and not captions_child(obj)
 
     def _steps(self, obj):
         return list(obj.steps.all())  # prefetched
@@ -160,13 +170,15 @@ class JobCreateSerializer(serializers.Serializer):
     source_url = serializers.URLField(required=False, allow_blank=True, max_length=1000)
     upload_key = serializers.CharField(required=False, allow_blank=True, max_length=500)
     use_captions = serializers.BooleanField(required=False, default=False)
+    captions_version = serializers.BooleanField(required=False, default=False)
 
     def validate(self, attrs):
         url, key = attrs.get("source_url") or "", attrs.get("upload_key") or ""
         if bool(url) == bool(key):
             raise serializers.ValidationError(_("Give either a video link or an uploaded file."))
-        if attrs.get("use_captions") and not is_youtube_url(url):
-            raise serializers.ValidationError({"use_captions": _("Captions can be used for YouTube links only.")})
+        for field in ("use_captions", "captions_version"):
+            if attrs.get(field) and not is_youtube_url(url):
+                raise serializers.ValidationError({field: _("Captions can be used for YouTube links only.")})
         if url and not url.lower().startswith(("http://", "https://")):
             raise serializers.ValidationError({"source_url": _("The link must start with http:// or https://")})
         if key and (not key.startswith(UPLOAD_PREFIX) or ".." in key or not default_storage.exists(key)):

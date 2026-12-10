@@ -35,7 +35,7 @@
       <h2 class="pane-head" id="newHead">{% translate "New job" %}</h2>
       <div class="seg"><button id="tUrl" class="on" type="button" aria-pressed="true">{% translate "Link" %}</button><button id="tFile" type="button" aria-pressed="false">{% translate "File" %}</button></div>
       <div class="field" id="pUrl"><label for="url">{% translate "Video link (YouTube and others)" %}</label><input class="input" id="url" name="url" type="url" inputmode="url" autocomplete="url" placeholder="https://youtu.be/…">
-        <label class="opt" id="capOpt" hidden><input type="checkbox" id="useCap"> {% translate "Text from the video's YouTube captions instead of our speech recognition" %}</label></div>
+        <label class="opt" id="capOpt" hidden><input type="checkbox" id="useCap"> {% translate "Also a version by the video's YouTube captions, next to ours (made when ours is done)" %}</label></div>
       <div class="field" id="pFile" hidden><label for="file" id="fileLabel"></label><input class="input" id="file" name="file" type="file" accept="video/*,audio/*"></div>
       <div class="field"><label for="src">{% translate "Original language" %}</label><select class="input" id="src" name="src"></select><div class="hint" id="srcNote"></div></div>
       <fieldset class="group"><legend>{% translate "Translate into" %}</legend><div class="langs" id="tg"></div></fieldset>
@@ -76,6 +76,7 @@ const T = {
   workFiles: "{% translate 'work files' %}", original: "{% translate 'uploaded original' %}",
   capsBadge: "{% translate 'YouTube captions' %}", capsBtn: "{% translate 'Version by the YouTube captions' %}",
   capsFact: "{% translate 'text from the YouTube captions' %}", versionOf: "{% translate 'version of' %}",
+  capsPending: "{% translate 'A version by the YouTube captions will be made when this job is done' %}",
   source: "{% translate 'original' %}",
   kb: "{% translate 'KB' %}", mb: "{% translate 'MB' %}", tb: "{% translate 'TB' %}",
   studioData: "{% translate 'dubbing jobs' %}", orphans: "{% translate 'left by deleted jobs' %}", other: "{% translate 'other' %}",
@@ -175,7 +176,7 @@ $("#go").onclick = async () => {
   const body = {src_lang: $("#src").value, target_langs: [...document.querySelectorAll("#tg input:checked")].map(i => i.value)};
   $("#go").disabled = true;
   try {
-    if(mode === "url"){ body.source_url = $("#url").value.trim(); body.use_captions = $("#useCap").checked; $("#go").textContent = T.creating; }
+    if(mode === "url"){ body.source_url = $("#url").value.trim(); body.captions_version = $("#useCap").checked; $("#go").textContent = T.creating; }
     else {
       const f = $("#file").files[0];
       if(!f) throw new Error("—");
@@ -272,7 +273,7 @@ function drawDetail(j){
   $("#dHead").innerHTML = `<h2 class="sheet__title">${esc(j.title || j.source_url || j.uid)}</h2>
     <ul class="facts"><li>${esc(j.src_lang)} → ${esc(j.target_langs.join(", "))}</li><li><span class="st s-${esc(j.state)}">${T[j.state] || esc(j.state)}</span></li>
     <li>${T.created} ${new Date(j.created_at).toLocaleString(LOCALE)}</li>${work ? `<li class="num">${T.work} ${fmtDur(work)}</li>` : ""}
-    ${j.use_captions ? `<li>${T.capsFact}</li>` : ""}${j.parent ? `<li><a href="#${esc(j.parent)}" data-pick="${esc(j.parent)}">${T.versionOf}: ${esc(parentTitle(j.parent))}</a></li>` : ""}
+    ${j.use_captions ? `<li>${T.capsFact}</li>` : ""}${j.captions_child ? `<li><a href="#${esc(j.captions_child)}" data-pick="${esc(j.captions_child)}">${T.capsBtn}</a></li>` : j.captions_version && j.state !== "done" ? `<li>${T.capsPending}</li>` : ""}${j.parent ? `<li><a href="#${esc(j.parent)}" data-pick="${esc(j.parent)}">${T.versionOf}: ${esc(parentTitle(j.parent))}</a></li>` : ""}
     ${j.source_url ? `<li><a href="${esc(j.source_url)}" target="_blank" rel="noopener noreferrer" title="${esc(j.source_url)}">${T.source}: ${esc(host(j.source_url))}</a></li>` : ""}</ul>
     <ul class="facts facts--sizes">${outBytes ? `<li class="num">${T.results} ${fmtBytes(outBytes)}</li>` : ""}${j.work_bytes ? `<li class="num">${T.workFiles} ${fmtBytes(j.work_bytes)}</li>` : ""}${j.source_bytes ? `<li class="num">${j.source_file_url ? `<a href="${esc(j.source_file_url)}" download>${T.original} ${fmtBytes(j.source_bytes)}</a>` : `${T.original} ${fmtBytes(j.source_bytes)}`}</li>` : ""}</ul>
     ${j.error ? `<div class="err">${esc(j.error)}</div>` : ""}`;

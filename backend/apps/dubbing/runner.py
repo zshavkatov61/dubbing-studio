@@ -884,7 +884,24 @@ class Runner:
         if failure:
             step, exc = failure
             return self.finish(Job.State.FAILED, f"{step.title}: {str(exc).splitlines()[0][:300]}")
-        return self.finish(Job.State.DONE, "")
+        state = self.finish(Job.State.DONE, "")
+        self.make_versions()
+        return state
+
+    def make_versions(self):
+        """The versions asked for when the job was created (job.captions_version): made once it is done, so they start
+        from its finished work. A problem here is logged and never fails the finished job."""
+        job = self.job
+        if not (job.captions_version and job.is_youtube and not job.use_captions):
+            return
+        from .versions import captions_child, make_captions_version  # here: versions imports this module
+
+        try:
+            if db(captions_child, job) is None:
+                new = db(make_captions_version, job)
+                log.info("dubbing_captions_version_made", job=str(job.uid), version=str(new.uid))
+        except Exception as e:  # the job itself is done: never fail it here
+            log.warning("dubbing_captions_version_failed", job=str(job.uid), error=str(e))
 
     def measure(self):
         try:

@@ -68,6 +68,13 @@ class Job(UIDMixin, TimestampMixin):
         default=False,
         help_text=_("The lines' text comes from the site's captions (YouTube) instead of our speech recognition"),
     )
+    captions_version = models.BooleanField(
+        _("Also a version by the YouTube captions"),
+        default=False,
+        help_text=_(
+            "When the job is done, a version with the lines' text from the video's YouTube captions is made next to it"
+        ),
+    )
     parent = models.ForeignKey(
         "self",
         on_delete=models.SET_NULL,

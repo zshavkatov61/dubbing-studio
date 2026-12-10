@@ -27,7 +27,8 @@ def api(user):
 
 @pytest.fixture
 def no_queue():
-    with mock.patch("dubbing.views.enqueue") as enqueue:
+    # versions (dubbing.versions) queue through dubbing.tasks.enqueue: one mock for both
+    with mock.patch("dubbing.views.enqueue") as enqueue, mock.patch("dubbing.tasks.enqueue", enqueue):
         yield enqueue
 
 
@@ -999,3 +1000,57 @@ def test_english_stt_runs_whisper_then_cohere(user, tmp_path):
     assert cmds[1][0].endswith("envs/cohere/bin/python") and cmds[1][1].endswith("asr_words_cohere.py")
     assert cmds[1][cmds[1].index("--alt") + 1].endswith("words_whisper.json")
     assert cmds[1][cmds[1].index("--stem") + 1].endswith("vocals_16k.wav")
+
+
+# --- our recognition AND a version by the YouTube captions -------------------------------------------------------
+
+
+def test_create_with_a_captions_version_too(api, no_queue, django_capture_on_commit_callbacks):
+    """The form's checkbox: our job as usual (our recognition), the captions version comes when it is done."""
+    with django_capture_on_commit_callbacks(execute=True):
+        r = api.post(
+            "/api/v1/dubbing/jobs/",
+            {"src_lang": "en", "target_langs": ["ru"], "source_url": "https://youtu.be/x", "captions_version": True},
+            format="json",
+        )
+    assert r.status_code == 201, r.data
+    job = Job.objects.get(uid=r.data["uid"])
+    assert job.captions_version and not job.use_captions and Job.objects.count() == 1
+    assert r.data["captions_version"] is True and r.data["captions_child"] is None and r.data["can_captions"] is False
+    bad = api.post(
+        "/api/v1/dubbing/jobs/",
+        {"src_lang": "en", "target_langs": ["ru"], "source_url": "https://example.com/v", "captions_version": True},
+        format="json",
+    )
+    assert bad.status_code == 400 and "captions_version" in bad.data
+
+
+@pytest.mark.django_db
+def test_finished_job_makes_its_captions_version_once(user, tmp_path, django_capture_on_commit_callbacks):
+    job = make_job(user, src_lang="en", source_url="https://youtu.be/x", captions_version=True, title="E2")
+    plain = make_job(user, src_lang="en", source_url="https://youtu.be/y")
+    with (
+        override_settings(DUBBING_BENCH_DIR=str(tmp_path)),
+        mock.patch("dubbing.tasks.enqueue") as enqueue,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        assert fake_runner(job, tmp_path).run() == Job.State.DONE
+        assert fake_runner(plain, tmp_path).run() == Job.State.DONE
+        job.steps.update(state=JobStep.State.PENDING)
+        assert fake_runner(job, tmp_path).run() == Job.State.DONE  # done again (resumed): no second version
+    versions = list(job.versions.all())
+    assert len(versions) == 1 and not plain.versions.exists()
+    v = versions[0]
+    assert v.use_captions and not v.captions_version and v.state == Job.State.QUEUED
+    assert (v.title, v.src_lang, v.target_langs, v.owner) == ("E2", "en", ["ru"], user)
+    enqueue.assert_called_once_with(v)
+
+
+@pytest.mark.django_db
+def test_captions_button_hidden_once_the_version_exists(api, user, no_queue):
+    job = make_job(user, src_lang="en", source_url="https://youtu.be/x", state=Job.State.DONE)
+    child = make_job(user, src_lang="en", source_url="https://youtu.be/x", use_captions=True, parent=job)
+    d = api.get(f"/api/v1/dubbing/jobs/{job.uid}/").data
+    assert d["can_captions"] is False and d["captions_child"] == str(child.uid)
+    r = api.post(f"/api/v1/dubbing/jobs/{job.uid}/captions/")
+    assert r.status_code == 400 and Job.objects.count() == 2

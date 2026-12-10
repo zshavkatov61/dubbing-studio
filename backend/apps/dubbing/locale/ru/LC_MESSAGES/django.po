@@ -671,8 +671,6 @@ msgstr "Задача уже в очереди или выполняется."
 msgid "The job is finished."
 msgstr "Задача уже завершена."
 
-msgid "Text from the video's YouTube captions instead of our speech recognition"
-msgstr "Текст из субтитров YouTube вместо нашего распознавания"
 
 msgid "YouTube captions"
 msgstr "субтитры YouTube"
@@ -703,3 +701,18 @@ msgstr "Субтитры доступны только для ссылок YouTu
 
 msgid "Wait until the job is finished."
 msgstr "Дождитесь окончания задачи."
+
+msgid "Also a version by the video's YouTube captions, next to ours (made when ours is done)"
+msgstr "Ещё и версия по субтитрам YouTube — рядом с нашей (создаётся, когда наша готова)"
+
+msgid "Also a version by the YouTube captions"
+msgstr "Ещё версия по субтитрам YouTube"
+
+msgid "When the job is done, a version with the lines' text from the video's YouTube captions is made next to it"
+msgstr "Когда задача готова, рядом создаётся её версия с текстом реплик из субтитров YouTube"
+
+msgid "A version by the YouTube captions will be made when this job is done"
+msgstr "Версия по субтитрам YouTube будет создана, когда задача закончится"
+
+msgid "A version by the YouTube captions already exists."
+msgstr "Версия по субтитрам YouTube уже есть."

@@ -29,6 +29,7 @@ from .serializers import (
     UploadRequestSerializer,
 )
 from .tasks import enqueue
+from .versions import captions_child, make_captions_version
 
 
 @login_required
@@ -49,7 +50,7 @@ class JobViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Destro
     filterset_fields = ("state", "src_lang")
 
     def get_queryset(self):
-        qs = Job.objects.prefetch_related("steps", "outputs", "llm_usage")
+        qs = Job.objects.prefetch_related("steps", "outputs", "llm_usage", "versions")
         user = self.request.user
         return qs if user.is_staff else qs.filter(owner=user)
 
@@ -71,6 +72,8 @@ class JobViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Destro
                 target_langs=data["target_langs"],
                 source_url=data.get("source_url") or "",
                 use_captions=data.get("use_captions", False),
+                # our recognition first; the captions version is made next to it when this job is done
+                captions_version=data.get("captions_version", False) and not data.get("use_captions", False),
             )
             if data.get("upload_key"):
                 job.source_file.name = data["upload_key"]  # already in the bucket (presigned upload)
@@ -112,18 +115,9 @@ class JobViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Destro
             raise ValidationError(_("Captions can be used for YouTube links only."))
         if job.state != Job.State.DONE:
             raise ValidationError(_("Wait until the job is finished."))
-        with transaction.atomic():
-            new = Job.objects.create(
-                owner=request.user,
-                title=job.title,
-                source_url=job.source_url,
-                src_lang=job.src_lang,
-                target_langs=job.target_langs,
-                use_captions=True,
-                parent=job,
-            )
-            ensure_steps(new)
-            transaction.on_commit(lambda: (enqueue(new), notify(new)))
+        if captions_child(job):
+            raise ValidationError(_("A version by the YouTube captions already exists."))
+        new = make_captions_version(job, owner=request.user)
         return Response(JobDetailSerializer(new).data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["post"])
