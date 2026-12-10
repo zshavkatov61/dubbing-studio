@@ -116,8 +116,11 @@ if groups:
     import soundfile as sf
     from funasr import AutoModel
 
+    emo_local = Path.home() / ".cache/modelscope/hub/models/iic/emotion2vec_plus_large"  # no modelscope.cn call
+    EMO_MODEL = str(emo_local) if (emo_local / "configuration.json").exists() else "iic/emotion2vec_plus_large"
+
     voc, sr = sf.read(str(D / "stems/vocals_16k.wav"), dtype="float32")
-    emo = AutoModel(model="iic/emotion2vec_plus_large", hub="ms", disable_update=True, device="cuda")
+    emo = AutoModel(model=EMO_MODEL, hub="ms", disable_update=True, device="cuda")
     n = max((int(x["id"][1:]) for x in m["lines"] if re.fullmatch(r"L\d+", x["id"])), default=0)
     for g in groups:
         s, e = max(0.0, words[g[0]][0] - 0.05), word_end(g[-1])

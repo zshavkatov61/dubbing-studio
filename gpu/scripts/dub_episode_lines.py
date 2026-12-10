@@ -68,8 +68,12 @@ voc, sr = sf.read(str(OUT / "stems/vocals_16k.wav"), dtype="float32")
 assert sr == 16000
 from funasr import AutoModel  # noqa: E402
 
+# the downloaded copy when there is one: the ModelScope id makes every run ask modelscope.cn first
+EMO_LOCAL = Path.home() / ".cache/modelscope/hub/models/iic/emotion2vec_plus_large"
+EMO_MODEL = str(EMO_LOCAL) if (EMO_LOCAL / "configuration.json").exists() else "iic/emotion2vec_plus_large"
+
 t0 = time.perf_counter()
-emo = AutoModel(model="iic/emotion2vec_plus_large", hub="ms", disable_update=True, device="cuda")
+emo = AutoModel(model=EMO_MODEL, hub="ms", disable_update=True, device="cuda")
 lines = []
 for n, u in enumerate(utts):
     s, e = float(u[0]["start"]), float(u[-1]["end"])

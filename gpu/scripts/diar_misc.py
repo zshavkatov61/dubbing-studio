@@ -85,7 +85,10 @@ elif args.system == "3dspeaker":
     import os
 
     def load():
-        kw = dict(device="cuda", include_overlap=args.overlap)
+        # the models' ModelScope cache: with it 3D-Speaker loads them from disk; without it every run asks
+        # modelscope.cn for the file list, and the step failed when the site timed out (2026-12-10)
+        kw = dict(device="cuda", include_overlap=args.overlap,
+                  model_cache_dir=str(Path.home() / ".cache/modelscope/hub/models"))
         if args.overlap:
             kw["hf_access_token"] = open(os.path.expanduser("~/.cache/huggingface/token")).read().strip()
         p = Diarization3Dspeaker(**kw)
