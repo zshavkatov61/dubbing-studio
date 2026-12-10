@@ -1087,3 +1087,26 @@ def test_captions_version_without_captions_stops_with_a_clear_error(user, tmp_pa
             r.st_lines(job.steps.get(key="lines"), tmp_path / "lines.log", None)
     r.fetch_captions.assert_called_once()  # tried again before giving up
     assert not any("dub_captions.py" in str(c) for c in r.sh.call_args_list)
+
+
+@pytest.mark.django_db
+def test_diarize_checks_voice_turns_once(user, tmp_path):
+    """After the diarization (also on a job diarized before this pass existed) the voice-turns pass runs once."""
+    job = make_job(user, src_lang="en")
+    with override_settings(DUBBING_BENCH_DIR=str(tmp_path)):
+        r = runner_mod.Runner(job)
+        r.spk_words.parent.mkdir(parents=True)
+        r.spk_words.write_text("[]")  # diarized already
+        cmds = []
+
+        def sh(cmd, step, logfile, env=None):
+            cmds.append([str(c) for c in cmd])
+            (r.spk_words.parent / "voice_turns.json").write_text("{}")
+
+        r.sh, r.need_gpu = sh, mock.Mock()
+        step = job.steps.get(key="diarize")
+        r.st_diarize(step, tmp_path / "d.log", None)
+        r.st_diarize(step, tmp_path / "d.log", None)
+    assert len(cmds) == 1 and cmds[0][0].endswith("envs/nemotron/bin/python")
+    assert cmds[0][1].endswith("diar_voice_turns.py") and cmds[0][2] == str(r.spk_words)
+    assert cmds[0][3].endswith("stems/vocals_16k.wav")

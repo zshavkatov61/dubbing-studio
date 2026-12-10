@@ -585,8 +585,15 @@ class Runner:
             raise StepError(f"speech recognition did not write {words.name}")
 
     def st_diarize(self, step, logfile, _lang):
-        if self.spk_words.exists():
-            return
+        if not self.spk_words.exists():
+            self.diarize(step, logfile)
+        if not (self.spk_words.parent / "voice_turns.json").exists():
+            # a short exchange with no long pause can come out as one speaker's turn: sentences whose pitch and
+            # voice belong to someone else go to that speaker (or a label of their own)
+            stem = self.DUB / "stems/vocals_16k.wav"
+            self.sh([self.py("nemotron"), self.S / "diar_voice_turns.py", self.spk_words, stem], step, logfile)
+
+    def diarize(self, step, logfile):
         self.need_gpu(6, step)
         if not (self.J / "diar_results/offline/3D-Speaker__campp/diarization.rttm").exists():
             self.sh([self.py("3dspeaker"), self.S / "diar_misc.py", "3dspeaker", "--items", self.C], step, logfile)
