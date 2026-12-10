@@ -50,7 +50,7 @@ class JobViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Destro
     filterset_fields = ("state", "src_lang")
 
     def get_queryset(self):
-        qs = Job.objects.prefetch_related("steps", "outputs", "llm_usage", "versions")
+        qs = Job.objects.select_related("parent").prefetch_related("steps", "outputs", "llm_usage", "versions")
         user = self.request.user
         return qs if user.is_staff else qs.filter(owner=user)
 

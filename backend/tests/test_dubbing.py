@@ -902,7 +902,7 @@ def test_captions_version_of_a_finished_youtube_job(api, user, no_queue, django_
         ["ru", "uz"],
         "Episode 2",
     )
-    assert str(r.data["parent"]) == str(job.uid) and r.data["can_captions"] is False
+    assert r.data["parent"] == str(job.uid) and r.data["can_captions"] is False
     no_queue.assert_called_once()
     job.refresh_from_db()
     assert job.state == Job.State.DONE  # the original stays as it was
@@ -1054,3 +1054,19 @@ def test_captions_button_hidden_once_the_version_exists(api, user, no_queue):
     assert d["can_captions"] is False and d["captions_child"] == str(child.uid)
     r = api.post(f"/api/v1/dubbing/jobs/{job.uid}/captions/")
     assert r.status_code == 400 and Job.objects.count() == 2
+
+
+@pytest.mark.django_db
+def test_live_updates_can_send_a_version_job(user):
+    """The WebSocket consumer sends serializer data through plain json.dumps: a version (parent set) must encode."""
+    import json
+
+    from dubbing.serializers import JobDetailSerializer, JobListSerializer
+
+    job = make_job(user, src_lang="en", source_url="https://youtu.be/x", state=Job.State.DONE, captions_version=True)
+    child = make_job(user, src_lang="en", source_url="https://youtu.be/x", use_captions=True, parent=job)
+    jobs = Job.objects.select_related("parent").prefetch_related("versions")
+    data = json.loads(json.dumps(JobListSerializer(jobs, many=True).data))
+    by_uid = {d["uid"]: d for d in data}
+    assert by_uid[str(child.uid)]["parent"] == str(job.uid) and by_uid[str(job.uid)]["captions_child"] == str(child.uid)
+    json.dumps(JobDetailSerializer(child).data)

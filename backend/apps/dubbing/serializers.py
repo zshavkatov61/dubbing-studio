@@ -51,7 +51,7 @@ class JobListSerializer(serializers.ModelSerializer):
     data_bytes = serializers.SerializerMethodField()
     steps_done = serializers.SerializerMethodField()
     steps_total = serializers.SerializerMethodField()
-    parent = serializers.SlugRelatedField(slug_field="uid", read_only=True)
+    parent = serializers.SerializerMethodField()
     can_captions = serializers.SerializerMethodField()
     captions_child = serializers.SerializerMethodField()
 
@@ -78,6 +78,11 @@ class JobListSerializer(serializers.ModelSerializer):
             "captions_child",
             "can_captions",
         )
+
+    def get_parent(self, obj) -> str | None:
+        """The uid of the job this one is a version of, as text: the WebSocket sends this data through plain
+        json.dumps, which has no UUID (a version job broke the studio's live list on 2026-12-10)."""
+        return str(obj.parent.uid) if obj.parent_id else None
 
     def get_captions_child(self, obj) -> str | None:
         """The uid of this job's version by the YouTube captions, once it exists."""
