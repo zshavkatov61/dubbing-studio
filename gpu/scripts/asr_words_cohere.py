@@ -12,8 +12,10 @@ Holes: in a long chunk Cohere may skip a phrase said in an odd voice next to nor
 "Human must die. I will kill you all." - recognised word for word when cut alone). Whisper (words_whisper.json, made
 before in envs/fw) rarely hears words where nobody speaks, so a run of its words with no Cohere word near them marks
 such a hole: the span is cut tight (the mix and the voice stem, 3 paddings), recognised again, and the text most of
-the 6 variants agree on is added when it is Latin, not only interjections, and shares a content word with Whisper's
-(2026-12-09 on both episodes: the dragon line added, nothing added where nobody speaks).
+the 6 variants agree on is added when it is Latin, not only interjections, and either shares a content word with
+Whisper's or at least 2 variants agree on it and it has 2+ words (2026-12-09 on both episodes: the dragon line added,
+nothing added where nobody speaks; 2026-12-10: Whisper heard "Show them the stars on the close away!" there, so the
+content-word check alone threw away "Human Master, I will kill you" that 2 of 6 variants agreed on).
 Hub kernels are off (USE_HUB_KERNELS=NO): transformers would fetch a Triton RMSNorm kernel that needs a C compiler,
 and the GPU host has none; the plain PyTorch layers give the same result.
 Usage: asr_words_cohere.py <item dir> [--lang en] [--alt <item>/words_whisper.json] [--stem vocals_16k.wav]
@@ -135,8 +137,9 @@ for run in runs:
     pick = variants[norm.index(best)]
     text = " ".join(w for w, _, _ in pick)
     shared = {w for w in tokens(text) if len(w) >= 3 and w not in STOP} & set(tokens(heard))
+    agreed = n >= 2 and len(tokens(text)) >= 2
     why = ("not Latin" if re.search(r"[^\x00-\x7f’‘“”—–…]", text) else "only interjections" if only_interjections(text)
-           else "no word in common with Whisper" if not shared else "")
+           else "no word in common with Whisper and no 2 variants agree" if not (shared or agreed) else "")
     entry.update(cohere=text, agree=n, why=why, added=not why)
     holes.append(entry)
     if not why:

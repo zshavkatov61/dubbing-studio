@@ -652,7 +652,10 @@ class Runner:
                 )
         if caps and "captions" not in json.loads((self.DUB / "manifest.json").read_text()):
             # the video's own captions (fetch): their words become the lines' text, our ASR stays as text_asr
-            self.sh([self.py("dub"), self.S / "dub_captions.py", self.DUB, caps[0]], step, logfile)
+            # (phrases our recognition missed entirely become new lines, with the diarization's speaker there)
+            rttm = self.spk_words.parent / "diarization.rttm"
+            cmd = [self.py("dub"), self.S / "dub_captions.py", self.DUB, caps[0]]
+            self.sh(cmd + (["--rttm", rttm] if rttm.exists() else []), step, logfile)
         if not (self.DUB / "voiceprints.json").exists():  # whose voice each line is: the voicing pools by character
             self.sh([self.py("nemotron"), self.S / "dub_voiceprints.py", self.DUB], step, logfile)
         if self.src not in ("uz", "ar") and "asr_alt" not in json.loads((self.DUB / "manifest.json").read_text()):
