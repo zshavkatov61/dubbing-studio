@@ -35,7 +35,11 @@
       <h2 class="pane-head" id="newHead">{% translate "New job" %}</h2>
       <div class="seg"><button id="tUrl" class="on" type="button" aria-pressed="true">{% translate "Link" %}</button><button id="tFile" type="button" aria-pressed="false">{% translate "File" %}</button></div>
       <div class="field" id="pUrl"><label for="url">{% translate "Video link (YouTube and others)" %}</label><input class="input" id="url" name="url" type="url" inputmode="url" autocomplete="url" placeholder="https://youtu.be/…">
-        <label class="opt" id="capOpt" hidden><input type="checkbox" id="useCap"> {% translate "Also a version by the video's YouTube captions, next to ours (made when ours is done)" %}</label></div>
+        <fieldset class="group" id="capOpt" hidden><legend>{% translate "Text of the lines" %}</legend>
+          <label class="opt"><input type="checkbox" id="useOurs" checked> {% translate "Our speech recognition" %}</label>
+          <label class="opt"><input type="checkbox" id="useCap"> {% translate "The video's YouTube captions" %}</label>
+          <div class="hint">{% translate "Both: two versions next to each other; the captions one is made when ours is done and reuses its work." %}</div>
+        </fieldset></div>
       <div class="field" id="pFile" hidden><label for="file" id="fileLabel"></label><input class="input" id="file" name="file" type="file" accept="video/*,audio/*"></div>
       <div class="field"><label for="src">{% translate "Original language" %}</label><select class="input" id="src" name="src"></select><div class="hint" id="srcNote"></div></div>
       <fieldset class="group"><legend>{% translate "Translate into" %}</legend><div class="langs" id="tg"></div></fieldset>
@@ -74,8 +78,13 @@ const T = {
   total: "{% translate 'Total' %}", cast: "{% translate 'Who is who' %}", tr: "{% translate 'Translation' %}",
   disk: "{% translate 'Disk' %}", free: "{% translate 'free' %}", results: "{% translate 'results' %}",
   workFiles: "{% translate 'work files' %}", original: "{% translate 'uploaded original' %}",
-  capsBadge: "{% translate 'YouTube captions' %}", capsBtn: "{% translate 'Version by the YouTube captions' %}",
-  capsFact: "{% translate 'text from the YouTube captions' %}", versionOf: "{% translate 'version of' %}",
+  capsBadge: "{% translate 'YouTube captions' %}", oursBadge: "{% translate 'our recognition' %}",
+  capsMake: "{% translate 'Make a version by the YouTube captions' %}",
+  kindCaps: "{% translate 'Text of the lines: from the YouTube captions' %}",
+  kindOurs: "{% translate 'Text of the lines: our speech recognition' %}",
+  toCaps: "{% translate 'Go to the version by the YouTube captions' %}",
+  toOurs: "{% translate 'Go to the version with our speech recognition' %}",
+  pickText: "{% translate 'Pick at least one: our speech recognition or the YouTube captions.' %}",
   capsPending: "{% translate 'A version by the YouTube captions will be made when this job is done' %}",
   source: "{% translate 'original' %}",
   kb: "{% translate 'KB' %}", mb: "{% translate 'MB' %}", tb: "{% translate 'TB' %}",
@@ -155,7 +164,10 @@ function pick(m){
   capOption();
 }
 function isYouTube(u){ try { const h = new URL(u).hostname.toLowerCase(); return h === "youtu.be" || h === "youtube.com" || h.endsWith(".youtube.com"); } catch(e){ return false; } }
-function capOption(){ const show = mode === "url" && isYouTube($("#url").value.trim()); $("#capOpt").hidden = !show; if(!show) $("#useCap").checked = false; }
+function capOption(){  // the text choice exists for YouTube links only; elsewhere: our recognition
+  const show = mode === "url" && isYouTube($("#url").value.trim()); $("#capOpt").hidden = !show;
+  if(!show){ $("#useOurs").checked = true; $("#useCap").checked = false; }
+}
 $("#url").addEventListener("input", capOption);
 $("#tUrl").onclick = () => pick("url");
 $("#tFile").onclick = () => pick("file");
@@ -176,7 +188,15 @@ $("#go").onclick = async () => {
   const body = {src_lang: $("#src").value, target_langs: [...document.querySelectorAll("#tg input:checked")].map(i => i.value)};
   $("#go").disabled = true;
   try {
-    if(mode === "url"){ body.source_url = $("#url").value.trim(); body.captions_version = $("#useCap").checked; $("#go").textContent = T.creating; }
+    if(mode === "url"){
+      body.source_url = $("#url").value.trim();
+      if(!$("#capOpt").hidden){  // ours (default), the captions, or both: ours now and the captions version after it
+        const ours = $("#useOurs").checked, caps = $("#useCap").checked;
+        if(!ours && !caps) throw new Error(T.pickText);
+        if(ours && caps) body.captions_version = true; else if(caps) body.use_captions = true;
+      }
+      $("#go").textContent = T.creating;
+    }
     else {
       const f = $("#file").files[0];
       if(!f) throw new Error("—");
@@ -185,7 +205,7 @@ $("#go").onclick = async () => {
       body.upload_key = up.upload_key; $("#go").textContent = T.creating;
     }
     const j = await api("jobs/", {method: "POST", json: body});
-    $("#url").value = ""; $("#file").value = ""; capOption();
+    $("#url").value = ""; $("#file").value = ""; capOption();  // back to the default: our recognition only
     upsert(j); select(j.uid);
   } catch(e){ $("#formErr").textContent = e.message; }
   finally { $("#go").disabled = false; $("#go").textContent = T.start; }
@@ -201,13 +221,12 @@ function upsert(item){
   jobs.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
   drawList();
 }
-function parentTitle(uid){ const p = jobs.find(x => x.uid === uid); return p ? (p.title || p.source_url || uid) : uid.slice(0, 8); }
 function host(u){ try { return new URL(u).hostname.replace(/^www\./, ""); } catch(e){ return u; } }
 function drawList(){
   $("#jobs").innerHTML = jobs.length ? jobs.map(j => `
     <div class="job ${j.uid === sel ? "sel" : ""}" data-id="${j.uid}" role="button" tabindex="0" aria-current="${j.uid === sel}">
       <div class="job__title" title="${esc(j.title || j.source_url || j.uid)}">${esc(j.title || j.source_url || j.uid)}</div>
-      <div class="job__meta"><span class="job__left"><span>${esc(j.src_lang)} → ${esc(j.target_langs.join(", "))}</span>${j.data_bytes != null ? `<span class="num">${fmtBytes(j.data_bytes)}</span>` : ""}${j.use_captions ? `<span class="job__caps">${T.capsBadge}</span>` : ""}</span>
+      <div class="job__meta"><span class="job__left"><span>${esc(j.src_lang)} → ${esc(j.target_langs.join(", "))}</span>${j.data_bytes != null ? `<span class="num">${fmtBytes(j.data_bytes)}</span>` : ""}${j.use_captions ? `<span class="job__caps">${T.capsBadge}</span>` : j.captions_child || j.captions_version ? `<span class="job__ours">${T.oursBadge}</span>` : ""}</span>
         <span class="job__state"><span class="st s-${esc(j.state)}">${T[j.state] || esc(j.state)}</span><span class="num">${T.step} ${j.steps_done}/${j.steps_total}</span></span></div>
       ${j.state === "running" && j.current_step ? `<div class="job__now">${esc(j.current_step)}</div>` : ""}
     </div>`).join("") : `<div class="empty">${T.none}</div>`;
@@ -270,22 +289,25 @@ function drawDetail(j){
   const now = Date.now()/1000;
   const work = j.started_at ? (ts(j.finished_at) || now) - ts(j.started_at) : null;
   const outBytes = j.outputs.reduce((s, o) => s + (o.size || 0), 0);
-  $("#dHead").innerHTML = `<h2 class="sheet__title">${esc(j.title || j.source_url || j.uid)}</h2>
+  const kind = j.use_captions ? `<p class="kind kind--caps">${T.kindCaps}</p>` : isYouTube(j.source_url || "") ? `<p class="kind">${T.kindOurs}</p>` : "";
+  $("#dHead").innerHTML = `${kind}<h2 class="sheet__title">${esc(j.title || j.source_url || j.uid)}</h2>
     <ul class="facts"><li>${esc(j.src_lang)} → ${esc(j.target_langs.join(", "))}</li><li><span class="st s-${esc(j.state)}">${T[j.state] || esc(j.state)}</span></li>
     <li>${T.created} ${new Date(j.created_at).toLocaleString(LOCALE)}</li>${work ? `<li class="num">${T.work} ${fmtDur(work)}</li>` : ""}
-    ${j.use_captions ? `<li>${T.capsFact}</li>` : ""}${j.captions_child ? `<li><a href="#${esc(j.captions_child)}" data-pick="${esc(j.captions_child)}">${T.capsBtn}</a></li>` : j.captions_version && j.state !== "done" ? `<li>${T.capsPending}</li>` : ""}${j.parent ? `<li><a href="#${esc(j.parent)}" data-pick="${esc(j.parent)}">${T.versionOf}: ${esc(parentTitle(j.parent))}</a></li>` : ""}
+    ${!j.captions_child && j.captions_version && j.state !== "done" ? `<li>${T.capsPending}</li>` : ""}
     ${j.source_url ? `<li><a href="${esc(j.source_url)}" target="_blank" rel="noopener noreferrer" title="${esc(j.source_url)}">${T.source}: ${esc(host(j.source_url))}</a></li>` : ""}</ul>
     <ul class="facts facts--sizes">${outBytes ? `<li class="num">${T.results} ${fmtBytes(outBytes)}</li>` : ""}${j.work_bytes ? `<li class="num">${T.workFiles} ${fmtBytes(j.work_bytes)}</li>` : ""}${j.source_bytes ? `<li class="num">${j.source_file_url ? `<a href="${esc(j.source_file_url)}" download>${T.original} ${fmtBytes(j.source_bytes)}</a>` : `${T.original} ${fmtBytes(j.source_bytes)}`}</li>` : ""}</ul>
     ${j.error ? `<div class="err">${esc(j.error)}</div>` : ""}`;
-  $("#dHead").querySelectorAll("[data-pick]").forEach(a => { a.onclick = e => { e.preventDefault(); pickJob(a.dataset.pick); }; });
   const active = ["queued", "running"].includes(j.state);
-  const ak = `${j.state}`;
-  if(D.dataset.ak !== ak){ D.dataset.ak = ak;  // buttons re-drawn only when the state changes
-    $("#dAct").innerHTML = (active ? `<button class="btn" id="bStop" type="button">${T.stop}</button>` : "")
+  const other = j.captions_child || (j.use_captions ? j.parent : null);  // the other version of the same video
+  const ak = `${j.state}|${other}|${j.can_captions}`;
+  if(D.dataset.ak !== ak){ D.dataset.ak = ak;  // buttons re-drawn only when they change
+    $("#dAct").innerHTML = (other ? `<button class="btn btn--primary" id="bOther" type="button">${j.use_captions ? T.toOurs : T.toCaps}</button>` : "")
+      + (active ? `<button class="btn" id="bStop" type="button">${T.stop}</button>` : "")
       + (["failed", "cancelled"].includes(j.state) ? `<button class="btn" id="bResume" type="button">${T.resume}</button>` : "")
-      + (j.can_captions ? `<button class="btn" id="bCaps" type="button">${T.capsBtn}</button>` : "")
+      + (j.can_captions ? `<button class="btn" id="bCaps" type="button">${T.capsMake}</button>` : "")
       + (!active ? `<button class="btn" id="bDel" type="button">${T.del}</button>` : "");
     const b = (q, f) => { const el = $(q); if(el) el.onclick = f; };
+    b("#bOther", () => pickJob(other));
     b("#bStop", async () => { await api(`jobs/${id}/cancel/`, {method: "POST"}); });
     b("#bResume", async () => { await api(`jobs/${id}/resume/`, {method: "POST"}); });
     b("#bCaps", async () => { const nj = await api(`jobs/${id}/captions/`, {method: "POST"}); if(nj && nj.uid){ upsert(nj); pickJob(nj.uid); } });

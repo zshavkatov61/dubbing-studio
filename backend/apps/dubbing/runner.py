@@ -635,6 +635,14 @@ class Runner:
             )
 
         caps = list(self.C.glob("captions.*.json3")) if self.job.use_captions else []
+        if self.job.use_captions and not caps and self.job.source_url:
+            self.fetch_captions(step, logfile)  # the fetch step may have met a passing network error
+            caps = list(self.C.glob("captions.*.json3"))
+            if not caps:  # never a "captions" version that silently has our recognition's text
+                raise StepError(
+                    f"The video has no YouTube captions in the original language ({self.src}): "
+                    "this version cannot take its text from them"
+                )
         if caps and "captions" not in json.loads((self.DUB / "manifest.json").read_text()):
             # the video's own captions (fetch): their words become the lines' text, our ASR stays as text_asr
             self.sh([self.py("dub"), self.S / "dub_captions.py", self.DUB, caps[0]], step, logfile)

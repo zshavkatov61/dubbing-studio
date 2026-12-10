@@ -671,18 +671,8 @@ msgstr "Задача уже в очереди или выполняется."
 msgid "The job is finished."
 msgstr "Задача уже завершена."
 
-
 msgid "YouTube captions"
 msgstr "субтитры YouTube"
-
-msgid "Version by the YouTube captions"
-msgstr "Версия по субтитрам YouTube"
-
-msgid "text from the YouTube captions"
-msgstr "текст по субтитрам YouTube"
-
-msgid "version of"
-msgstr "версия задачи"
 
 msgid "Text from the video's captions"
 msgstr "Текст из субтитров видео"
@@ -702,9 +692,6 @@ msgstr "Субтитры доступны только для ссылок YouTu
 msgid "Wait until the job is finished."
 msgstr "Дождитесь окончания задачи."
 
-msgid "Also a version by the video's YouTube captions, next to ours (made when ours is done)"
-msgstr "Ещё и версия по субтитрам YouTube — рядом с нашей (создаётся, когда наша готова)"
-
 msgid "Also a version by the YouTube captions"
 msgstr "Ещё версия по субтитрам YouTube"
 
@@ -716,3 +703,36 @@ msgstr "Версия по субтитрам YouTube будет создана, 
 
 msgid "A version by the YouTube captions already exists."
 msgstr "Версия по субтитрам YouTube уже есть."
+
+msgid "Text of the lines"
+msgstr "Текст реплик"
+
+msgid "Our speech recognition"
+msgstr "Наше распознавание речи"
+
+msgid "The video's YouTube captions"
+msgstr "Субтитры YouTube"
+
+msgid "Both: two versions next to each other; the captions one is made when ours is done and reuses its work."
+msgstr "Оба варианта — две версии рядом; версия по субтитрам создаётся, когда наша готова, и берёт её готовую работу."
+
+msgid "our recognition"
+msgstr "наше распознавание"
+
+msgid "Make a version by the YouTube captions"
+msgstr "Сделать версию по субтитрам YouTube"
+
+msgid "Text of the lines: from the YouTube captions"
+msgstr "Текст реплик: из субтитров YouTube"
+
+msgid "Text of the lines: our speech recognition"
+msgstr "Текст реплик: наше распознавание речи"
+
+msgid "Go to the version by the YouTube captions"
+msgstr "Перейти к версии по субтитрам YouTube"
+
+msgid "Go to the version with our speech recognition"
+msgstr "Перейти к версии с нашим распознаванием"
+
+msgid "Pick at least one: our speech recognition or the YouTube captions."
+msgstr "Выберите хотя бы один вариант: наше распознавание или субтитры YouTube."

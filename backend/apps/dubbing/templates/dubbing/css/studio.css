@@ -62,6 +62,9 @@ a.wordmark:hover { text-decoration: underline; text-decoration-color: var(--colo
 .opt { display: flex; align-items: center; gap: var(--space-xs); min-height: 32px; margin-top: var(--space-xs); cursor: pointer; font-size: var(--text-sm); color: var(--color-ink-2); }
 .opt input { width: 16px; height: 16px; margin: 0; accent-color: var(--color-accent); flex-shrink: 0; }
 .job__caps { color: var(--color-accent); }
+.job__ours { color: var(--color-ink-2); }
+.kind { display: inline-block; margin: 0 0 var(--space-xs); padding: 2px var(--space-xs); border-radius: 4px; font-size: var(--text-sm); color: var(--color-ink-2); background: color-mix(in oklch, var(--color-ink-2) 14%, transparent); }
+.kind--caps { color: var(--color-accent-ink); background: var(--color-accent); }
 
 /* buttons */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-xs); min-height: 40px; padding: 0 var(--space-md); border: 1px solid var(--color-rule-2); border-radius: var(--radius-pill); background: transparent; color: var(--color-ink); font-weight: 500; white-space: nowrap; cursor: pointer; text-decoration: none; transition: background-color var(--dur-short) var(--ease-out), transform var(--dur-micro) var(--ease-out); }

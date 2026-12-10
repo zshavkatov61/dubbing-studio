@@ -1070,3 +1070,20 @@ def test_live_updates_can_send_a_version_job(user):
     by_uid = {d["uid"]: d for d in data}
     assert by_uid[str(child.uid)]["parent"] == str(job.uid) and by_uid[str(job.uid)]["captions_child"] == str(child.uid)
     json.dumps(JobDetailSerializer(child).data)
+
+
+@pytest.mark.django_db
+def test_captions_version_without_captions_stops_with_a_clear_error(user, tmp_path):
+    """No captions in the original language: the version fails instead of quietly using our recognition's text."""
+    job = make_job(user, src_lang="en", source_url="https://youtu.be/x", use_captions=True)
+    with override_settings(DUBBING_BENCH_DIR=str(tmp_path)):
+        r = runner_mod.Runner(job)
+        r.C.mkdir(parents=True)
+        r.DUB.mkdir(parents=True)
+        (r.DUB / "manifest.json").write_text('{"lines": []}')
+        r.fetch_captions = mock.Mock()  # the site has none
+        r.sh = mock.Mock()
+        with pytest.raises(runner_mod.StepError, match="no YouTube captions"):
+            r.st_lines(job.steps.get(key="lines"), tmp_path / "lines.log", None)
+    r.fetch_captions.assert_called_once()  # tried again before giving up
+    assert not any("dub_captions.py" in str(c) for c in r.sh.call_args_list)
