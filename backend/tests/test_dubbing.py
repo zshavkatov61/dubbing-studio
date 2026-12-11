@@ -939,6 +939,7 @@ def test_version_starts_from_the_parents_work(user, tmp_path):
             ("diar_results/offline/x/speaker_words_qwen3.json", "[]"),
             ("dub/manifest.json", "{}"),
             ("dub/roles.json", "{}"),
+            ("dub/line_moves.json", "{}"),
             ("dub/roles_log.json", "{}"),
             ("dub/voiceprints.json", "{}"),
             ("dub/stems/vocals_16k.wav", "v"),
@@ -952,7 +953,7 @@ def test_version_starts_from_the_parents_work(user, tmp_path):
         c.seed_from_parent()
         assert c.media() and (c.J / "content/words_qwen3.json").exists()
         assert (c.J / "diar_results/offline/x/speaker_words_qwen3.json").exists()
-        for f in ("manifest.json", "roles.json", "voiceprints.json", "stems/vocals_16k.wav"):
+        for f in ("manifest.json", "roles.json", "voiceprints.json", "line_moves.json", "stems/vocals_16k.wav"):
             assert (c.DUB / f).exists(), f
         for f in ("roles_log.json", "translate_glm_ru_log.json", "tts"):
             assert not (c.DUB / f).exists(), f
@@ -1110,3 +1111,23 @@ def test_diarize_checks_voice_turns_once(user, tmp_path):
     assert len(cmds) == 1 and cmds[0][0].endswith("envs/nemotron/bin/python")
     assert cmds[0][1].endswith("diar_voice_turns.py") and cmds[0][2] == str(r.spk_words)
     assert cmds[0][3].endswith("stems/vocals_16k.wav")
+
+
+@pytest.mark.django_db
+def test_cast_then_line_moves_once(user, tmp_path):
+    """The cast step names the characters, then moves lines the diarization gave to another character's label."""
+    job = make_job(user, src_lang="en")
+    with override_settings(DUBBING_BENCH_DIR=str(tmp_path)):
+        r = runner_mod.Runner(job)
+        r.DUB.mkdir(parents=True)
+        cmds = []
+
+        def sh(cmd, step, logfile, env=None):
+            cmds.append(Path(str(cmd[1])).name)
+            (r.DUB / ("roles.json" if cmds[-1] == "dub_roles.py" else "line_moves.json")).write_text("{}")
+
+        r.sh, r.changed = sh, mock.Mock()
+        step = job.steps.get(key="cast")
+        r.st_cast(step, tmp_path / "c.log", None)
+        r.st_cast(step, tmp_path / "c.log", None)
+    assert cmds == ["dub_roles.py", "dub_line_moves.py"]

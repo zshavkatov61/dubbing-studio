@@ -202,7 +202,21 @@ def natural_s(text):
     return u / RATE[args.lang] if u and args.lang in RATE else None
 
 
-jobs, kept = [], []
+SILENT_DB = -45.0  # the line's loudest 0.2 s on the voice stem below this: nobody speaks there
+
+
+def stem_peak_db(x):
+    """Loudest 0.2 s of the line on the voice stem, dB. 2026-12-10, S3E3 0:43: Cohere wrote "Thank you." where the
+    voice stem is at -59 dB (lines are -38 dB and louder in all 10 jobs); it was voiced over silence."""
+    seg = voc[int(x["start"] * SR_IN):int(x["end"] * SR_IN)]
+    n = max(1, int(0.2 * SR_IN))
+    k = len(seg) // n
+    if k == 0:
+        return -120.0
+    return max(10 * np.log10(np.mean(seg[i * n:(i + 1) * n] ** 2) + 1e-12) for i in range(k))
+
+
+jobs, kept, silent = [], [], []
 for i, x in enumerate(lines[: args.limit or None]):
     if x["id"] not in tr:
         continue
@@ -210,6 +224,10 @@ for i, x in enumerate(lines[: args.limit or None]):
     window = max(x["dur"], nxt - x["start"] - 0.08)                 # until the next line starts
     if non_verbal(tr[x["id"]]) or non_verbal_src(x[src_key]):
         kept.append(x["id"])
+        continue
+    if stem_peak_db(x) < SILENT_DB:  # words the recognition heard in silence: the original sound stays
+        kept.append(x["id"])
+        silent.append(x["id"])
         continue
     need = natural_s(tr[x["id"]])
     need = need * (1.3 if need < 1.5 else 1.15) if need else x["dur"]  # the rate is a median: short shouts need more
@@ -554,6 +572,7 @@ info = dict(
     foreign_sounding=[r["id"] for r in runs.values() if (r.get("foreign") or -99) > ACCENT_LOG10],
     voice_outliers_fixed=outliers_fixed, voice_outliers_left=outliers_left,
     kept_original=kept,
+    silent=silent,
     gen_s=round(time.perf_counter() - t1, 1), speaker_refs={k: [r[2] for r in v] for k, v in REFS.items()},
     runs=sorted(runs.values(), key=lambda r: r["id"]),
 )

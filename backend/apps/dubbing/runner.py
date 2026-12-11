@@ -488,6 +488,7 @@ class Runner:
             "manifest.json",
             "roles.json",
             "voiceprints.json",
+            "line_moves.json",
         ):  # not roles_log: the cast was paid by the original
             if (src / "dub" / f).exists():
                 shutil.copy2(src / "dub" / f, self.DUB / f)
@@ -681,6 +682,9 @@ class Runner:
                 if not llm_up():
                     raise LLMUnavailable(str(e)) from e
                 raise
+        if not (self.DUB / "line_moves.json").exists():
+            # lines the diarization gave to another character's label, found from the script (never fails the step)
+            self.sh([self.py("dub"), self.S / "dub_line_moves.py", self.DUB], step, logfile)
         db(usage.record, self.job, "cast", model=LLM_MODEL, **usage.from_cast(self.DUB / "roles_log.json"))
         self.changed()
 
