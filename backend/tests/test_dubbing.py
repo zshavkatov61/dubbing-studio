@@ -331,6 +331,137 @@ def test_gpu_busy_waits_then_runs(user, tmp_path):
     assert r.wait.call_count == 2
 
 
+@pytest.mark.django_db
+def test_llm_step_stops_when_server_goes_quiet(user, tmp_path):
+    """The LLM server stops answering while a translation runs: the page says so at once, and after
+    DUBBING_LLM_STOP_MIN the script is stopped and the step goes to waiting for the server (LLMUnavailable)."""
+    job = make_job(user)
+    step = job.steps.get(key="translate:ru")
+    with (
+        override_settings(DUBBING_BENCH_DIR=str(tmp_path), DUBBING_LLM_STOP_MIN=0.01),
+        mock.patch("dubbing.runner.LLM_PROBE_S", 0),
+        mock.patch("dubbing.runner.llm_up", return_value=False),
+    ):
+        r = runner_mod.Runner(job)
+        r.LOGS.mkdir(parents=True)
+        log = r.LOGS / "translate_ru.log"
+        t0 = time.monotonic()
+        with pytest.raises(runner_mod.LLMUnavailable) as err:
+            r.sh(["sleep", "30"], step, log)
+    assert time.monotonic() - t0 < 15  # stopped, not waited out
+    assert "no connection to the LLM server since" in str(err.value) and err.value.since
+    assert not r.procs and not r.banners
+    assert "requests stopped" in log.read_text()
+    step.refresh_from_db()
+    assert step.log_tail.startswith("LLM server not answering since")
+
+
+@pytest.mark.django_db
+def test_llm_step_runs_on_when_server_comes_back(user, tmp_path):
+    job = make_job(user)
+    step = job.steps.get(key="translate:ru")
+    up = iter([False] + [True] * 20)
+    with (
+        override_settings(DUBBING_BENCH_DIR=str(tmp_path), DUBBING_LLM_STOP_MIN=10),
+        mock.patch("dubbing.runner.LLM_PROBE_S", 0),
+        mock.patch("dubbing.runner.llm_up", side_effect=lambda: next(up)),
+    ):
+        r = runner_mod.Runner(job)
+        r.LOGS.mkdir(parents=True)
+        r.sh(["sleep", "5"], step, r.LOGS / "translate_ru.log")  # no exception: the server answered again
+    step.refresh_from_db()
+    assert "not answering" not in step.log_tail
+
+
+@pytest.mark.django_db
+def test_llm_wait_names_when_the_server_went_quiet(user, tmp_path):
+    job = make_job(user)
+    calls = {"n": 0}
+
+    def translate(step, logfile, lang):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise runner_mod.LLMUnavailable("no connection to the LLM server since 18:25", since="18:25")
+
+    up = iter([False, False, True, True])
+    with (
+        override_settings(DUBBING_BENCH_DIR=str(tmp_path)),
+        mock.patch("dubbing.runner.llm_up", side_effect=lambda: next(up)),
+    ):
+        r = fake_runner(job, tmp_path, translate=translate)
+        assert r.run() == Job.State.DONE
+    assert "unavailable since 18:25" in r.wait.call_args_list[0].args[2]
+
+
+def test_glm_progress_tells_silent_requests_from_streaming(tmp_path):
+    """glm_client: a request the server has not replied to is not reported as "streaming: 0 tokens"."""
+    import sys
+
+    scripts = Path(__file__).resolve().parents[2] / "gpu/scripts"
+    if not (scripts / "glm_client.py").exists():  # the Docker test image holds backend/ only
+        pytest.skip("gpu/scripts is not in this checkout (backend-only image)")
+    sys.path.insert(0, str(scripts))
+    import glm_client
+
+    (tmp_path / "llm_url").write_text("http://llm.example/v1")
+    (tmp_path / "llm_key").write_text("k")
+    with mock.patch.object(glm_client, "SEC", tmp_path):
+        g = glm_client.GLM("m", 8, 1)
+    now = time.monotonic()
+    g.live = {1: {"tokens": 0, "answering": False, "replied": False, "since": now - 100}}
+    assert g.live_summary() == "1 request(s) sent, no reply from the GLM server yet (longest 100 s)"
+    g.live[2] = {"tokens": 1500, "answering": True, "replied": True, "since": now - 40}
+    assert g.live_summary().startswith("1 request(s) streaming: 1 500 tokens so far (0 reasoning, 1 answering)")
+    assert "1 request(s) sent, no reply" in g.live_summary()
+
+
+def test_glm_moves_to_the_next_key_round_robin(tmp_path, monkeypatch, capsys):
+    """GLM_KEYS="k1,k2,k3": a key that gets no answer or is refused hands over to the next one, for every later
+    request too (the current key is in the shared slot ledger); keys never appear in the output."""
+    import io
+    import sys
+    import urllib.error
+
+    scripts = Path(__file__).resolve().parents[2] / "gpu/scripts"
+    if not (scripts / "glm_client.py").exists():  # the Docker test image holds backend/ only
+        pytest.skip("gpu/scripts is not in this checkout (backend-only image)")
+    sys.path.insert(0, str(scripts))
+    import glm_client
+
+    (tmp_path / "llm_url").write_text("http://llm.example/v1")
+    monkeypatch.setenv("GLM_KEYS", "k1, k2,k3")
+    monkeypatch.setenv("GLM_STREAM", "0")
+    seen, refuse = [], {"Bearer k1"}
+
+    def urlopen(req, timeout):
+        key = req.get_header("Authorization")
+        seen.append(key)
+        if key == "Bearer k1":
+            raise urllib.error.URLError(TimeoutError("timed out"))
+        if key in refuse:
+            raise urllib.error.HTTPError(req.full_url, 401, "unauthorized", {}, None)
+        return io.BytesIO(b'{"choices": [{"message": {"content": "ok"}}]}')
+
+    with (
+        mock.patch.object(glm_client, "SEC", tmp_path),
+        mock.patch("glm_client.urllib.request.urlopen", urlopen),
+        mock.patch("glm_client.time.sleep"),
+    ):
+        g = glm_client.GLM("m", 8, 1, min_interval=0)
+        g.slots = glm_client.Slots(tmp_path)
+        msgs = [{"role": "user", "content": "hi"}]
+        assert g.chat(msgs)["choices"][0]["message"]["content"] == "ok"
+        assert seen == ["Bearer k1", "Bearer k2"]
+        g.chat(msgs)  # the next request starts on the key that worked
+        assert seen[-1] == "Bearer k2"
+        refuse.add("Bearer k2")  # k2 blocked: 401 -> k3
+        g.chat(msgs)
+        assert seen[-2:] == ["Bearer k2", "Bearer k3"]
+    out = capsys.readouterr().out
+    assert "GLM key 1/3: no answer -> key 2/3" in out and "GLM key 2/3: HTTP 401 -> key 3/3" in out
+    assert "k1" not in out and "Bearer" not in out
+
+
 def test_llm_probe_counts_401_as_up(tmp_path):
     url_file = tmp_path / "llm_url"
     url_file.write_text("http://llm.example/v1")

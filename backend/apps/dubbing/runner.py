@@ -8,7 +8,8 @@ Self-healing - a job finishes without anyone watching it:
 - LLM (GLM) unreachable: the step does not fail; the job waits, probing the server every DUBBING_LLM_CHECK_S
   (an unauthenticated GET, no tokens), and re-runs the step when it answers - translation then redoes only the
   lines that failed (partial file). Gives up after DUBBING_LLM_MAX_WAIT_H, or if the LLM answers but lines keep
-  failing for 3 rounds.
+  failing for 3 rounds. A server that goes quiet while an LLM step's script runs is probed every LLM_PROBE_S: the
+  page says so at once, and after DUBBING_LLM_STOP_MIN the script is stopped and the step waits the same way.
 - GPU memory taken by another process: waits up to DUBBING_GPU_MAX_WAIT_MIN instead of failing.
 - any other failure: the step is retried DUBBING_STEP_RETRIES times (pause 2, 4 min); bad input (no audio track,
   video too long, no source) fails at once (InputError) - retrying cannot fix it.
@@ -72,7 +73,12 @@ class InputError(StepError):
 
 
 class LLMUnavailable(StepError):
-    """The LLM did not answer (some lines untranslated, or the call failed): wait for it, then re-run the step."""
+    """The LLM did not answer (some lines untranslated, or the call failed): wait for it, then re-run the step.
+    since: when it went quiet (HH:MM), if known."""
+
+    def __init__(self, message="", since=None):
+        super().__init__(message)
+        self.since = since
 
 
 class Cancelled(Exception):
@@ -86,6 +92,7 @@ class WorkerStopping(BaseException):
 
 LLM_STEPS = ("cast", "translate")
 LLM_MODEL = "GLM-5.3-Flash-NVFP4"
+LLM_PROBE_S = 60  # while an LLM step's script runs: how often the runner asks whether the server answers at all
 
 
 def db(fn, *args, **kwargs):
@@ -196,6 +203,7 @@ class Runner:
         self.procs = set()  # running step commands: several steps run side by side
         self.procs_lock = threading.Lock()
         self.stopping = threading.Event()  # the worker is being stopped: the job goes to the next worker
+        self.banners = {}  # step pk -> a line shown above the step's log tail (the LLM server stopped answering)
         self.B = Path(settings.DUBBING_BENCH_DIR).expanduser()
         self.S = Path(settings.DUBBING_SCRIPTS_DIR).expanduser()
         self.J = self.B / "runs" / f"studio_{job.uid.hex[:12]}"
@@ -239,8 +247,8 @@ class Runner:
                 raise Cancelled
             time.sleep(min(10, max(0.0, end - time.monotonic())))
 
-    def wait_for_llm(self, step, deadline):
-        since = timezone.localtime().strftime("%H:%M")
+    def wait_for_llm(self, step, deadline, since=None):
+        since = since or timezone.localtime().strftime("%H:%M")
         while not llm_up():
             if time.monotonic() > deadline:
                 raise StepError(f"the LLM server has not answered for {settings.DUBBING_LLM_MAX_WAIT_H:g} h")
@@ -271,7 +279,9 @@ class Runner:
 
     def update_step(self, step, logfile):
         tail = Path(logfile).read_text(errors="replace").splitlines()[-15:] if Path(logfile).exists() else []
-        fields = {"log_tail": "\n".join(tail)[-4000:], "updated_at": timezone.now()}
+        banner = self.banners.get(step.pk)
+        text = "\n".join(tail)[-3500:]
+        fields = {"log_tail": f"{banner}\n{text}" if banner else text, "updated_at": timezone.now()}
         pr = self.progress(step.key)
         if pr:
             fields.update(progress_done=pr[0], progress_total=pr[1])
@@ -309,6 +319,10 @@ class Runner:
             )
             with self.procs_lock:
                 self.procs.add(p)
+            # an LLM step: is the server still there? (no extra clock reads for other steps)
+            llm = None
+            if step.key.partition(":")[0] in LLM_STEPS:
+                llm = {"next": time.monotonic() + LLM_PROBE_S, "down": None}
             try:
                 last = 0.0
                 while p.poll() is None:
@@ -322,13 +336,45 @@ class Runner:
                         if self.cancel_requested():
                             self.kill(p)
                             raise Cancelled
+                    if llm and time.monotonic() >= llm["next"]:
+                        self.check_llm(p, step, logfile, llm)
+                        llm["next"] = time.monotonic() + LLM_PROBE_S
             finally:
                 with self.procs_lock:
                     self.procs.discard(p)
+                self.banners.pop(step.pk, None)
         self.update_step(step, logfile)
         if p.returncode != 0:
             tail = Path(logfile).read_text(errors="replace").splitlines()[-25:]
             raise StepError(f"exit code {p.returncode}\n" + "\n".join(tail))
+
+    def check_llm(self, p, step, logfile, llm):
+        """An LLM step's script runs while its server stops answering (2026-12-12: GLM unreachable for an hour, the
+        translation sat on "6 request(s) streaming: 0 tokens so far" and looked hung). The page says so at once; after
+        DUBBING_LLM_STOP_MIN without an answer the script is stopped (its finished lines are kept in the partial file)
+        and the step waits for the server like one that could not start, then continues by itself."""
+        if llm_up():
+            if llm["down"]:
+                llm["down"] = None
+                self.banners.pop(step.pk, None)
+                self.update_step(step, logfile)
+            return
+        if llm["down"] is None:
+            llm["down"] = (time.monotonic(), timezone.localtime().strftime("%H:%M"))
+        t0, since = llm["down"]
+        stop = settings.DUBBING_LLM_STOP_MIN
+        if time.monotonic() - t0 >= stop * 60:
+            with open(logfile, "a") as f:
+                f.write(f"no connection to the LLM server since {since}: requests stopped, waiting for the server\n")
+            self.kill(p)
+            raise LLMUnavailable(
+                f"no connection to the LLM server since {since} - requests stopped after {stop:g} min", since=since
+            )
+        self.banners[step.pk] = (
+            f"LLM server not answering since {since} (no connection). If it is still down {stop:g} min later, the "
+            "requests stop and the step waits for the server, then continues by itself; finished lines are kept."
+        )
+        self.update_step(step, logfile)
 
     def request_stop(self):
         """The worker's SIGTERM handler: every running step command (and what it started) gets SIGTERM now; the step
@@ -678,6 +724,8 @@ class Runner:
         if not (self.DUB / "roles.json").exists():
             try:
                 self.sh([self.py("dub"), self.S / "dub_roles.py", self.DUB, "--src", self.src], step, logfile)
+            except LLMUnavailable:
+                raise
             except StepError as e:
                 if not llm_up():
                     raise LLMUnavailable(str(e)) from e
@@ -1004,7 +1052,7 @@ class Runner:
                         raise StepError(f"{e} - still failing after 3 rounds while the LLM server answers") from e
                     self.wait(step, 60, f"{e}; the LLM server answers - retrying the remaining lines in 1 min")
                 else:
-                    self.wait_for_llm(step, llm_deadline)
+                    self.wait_for_llm(step, llm_deadline, since=e.since)
             except Exception as e:
                 if name in LLM_STEPS and not llm_up():
                     self.wait_for_llm(step, llm_deadline)

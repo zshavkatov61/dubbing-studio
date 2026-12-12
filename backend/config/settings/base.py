@@ -306,6 +306,9 @@ DUBBING_CPU_SLOTS = config("DUBBING_CPU_SLOTS", default=2, cast=int)
 DUBBING_LLM_URL_FILE = config("DUBBING_LLM_URL_FILE", default="~/stt_bench/.secrets/llm_url")
 DUBBING_LLM_CHECK_S = config("DUBBING_LLM_CHECK_S", default=120, cast=int)
 DUBBING_LLM_MAX_WAIT_H = config("DUBBING_LLM_MAX_WAIT_H", default=12.0, cast=float)
+# The LLM server stops answering while a step's script runs: after this long the script is stopped and the step
+# waits for the server as above (instead of its requests hanging on with no answer).
+DUBBING_LLM_STOP_MIN = config("DUBBING_LLM_STOP_MIN", default=10.0, cast=float)
 # GPU memory taken by another process: wait up to this long.
 DUBBING_GPU_MAX_WAIT_MIN = config("DUBBING_GPU_MAX_WAIT_MIN", default=120, cast=int)
 # Any other step failure: retry this many times (pause 2, 4 min) unless it is bad input.

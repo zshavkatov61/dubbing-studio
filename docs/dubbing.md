@@ -61,7 +61,7 @@ fetch ─┬─ separate (Demucs) ─────────────┬─ 
 
 | What goes wrong | What the platform does |
 |---|---|
-| LLM (GLM) server unreachable / timeouts | the step does not fail: the job waits, probing the server every `DUBBING_LLM_CHECK_S` (120 s, an unauthenticated `GET /models`, no tokens), and continues by itself when it answers — translation redoes only the lines that failed. Gives up after `DUBBING_LLM_MAX_WAIT_H` (12 h), or when the server answers but lines keep failing for 3 rounds. The step shows "LLM server unavailable since HH:MM" meanwhile. |
+| LLM (GLM) server unreachable / timeouts | the step does not fail: the job waits, probing the server every `DUBBING_LLM_CHECK_S` (120 s, an unauthenticated `GET /models`, no tokens), and continues by itself when it answers — translation redoes only the lines that failed. Gives up after `DUBBING_LLM_MAX_WAIT_H` (12 h), or when the server answers but lines keep failing for 3 rounds. The step shows "LLM server unavailable since HH:MM" meanwhile. If the server stops answering while the translation (or cast) script runs, the runner notices within a minute (same probe, every 60 s): the step shows "LLM server not answering since HH:MM (no connection)", and after `DUBBING_LLM_STOP_MIN` (10 min) the script is stopped and the step waits as above — before, its requests hung on as "6 request(s) streaming: 0 tokens so far" and the job looked frozen. The script's own progress line now tells "request(s) sent, no reply from the GLM server yet" from streaming ones. |
 | GPU memory taken by another process | waits up to `DUBBING_GPU_MAX_WAIT_MIN` (120 min) |
 | any other step failure (network during a download, a crash) | the step is retried `DUBBING_STEP_RETRIES` (2) times, after 2 and 4 min |
 | bad input (no audio track, longer than `DUBBING_MAX_HOURS`, no source) | fails at once with the reason — retrying cannot fix it |
@@ -136,8 +136,12 @@ only for that install step.
 2. In `.env`: `DUBBING_BENCH_DIR` (default `~/stt_bench`), and `DJANGO_MINIO_CUSTOM_URL` = the address the
    **browser** uses for the bucket — uploads go straight from the browser to MinIO (presigned PUT), and videos play
    from it. MinIO's default CORS allows any origin; with S3 or a locked-down MinIO allow `PUT` from the studio origin.
-3. LLM key: the translation scripts read `~/stt_bench/.secrets/llm_url` and `llm_key` (chmod 600) — never put the
-   key in `.env`, code or logs. The shared GLM rules (≤ 8 parallel requests per key — shared by all runs on the host,
+3. LLM keys: the server URL is in `~/stt_bench/.secrets/llm_url` (chmod 600). Keys: `GLM_KEYS` in the repo's `.env`
+   on the GPU host, comma-separated, any number (`.env` chmod 600; the worker passes it to the scripts) — a key that
+   gets no answer (timeout, no connection) or is refused (401/403/429) hands over to the next one for every run on
+   the host, round robin; the step log says "GLM key 1/3: no answer -> key 2/3" (never the key). Without `GLM_KEYS`
+   the scripts read `~/stt_bench/.secrets/llm_key`. Never put keys in code or logs. A new key in `.env` takes effect
+   after `make gpu-restart`. The shared GLM rules (≤ 8 parallel requests — one limit for all keys, shared by all runs on the host,
    backoff) are enforced in `gpu/scripts/glm_client.py`. Request timeout: `DUBBING_GLM_TIMEOUT_S` (3600 — the administrator allowed this key
    answers of any length; set 300 for a key under the shared 300 s rule).
 4. Keep the worker running: **`make gpu-cron`** (once) — a user crontab, no sudo: it starts the worker in the tmux

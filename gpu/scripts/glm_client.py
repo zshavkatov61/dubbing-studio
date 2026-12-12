@@ -10,6 +10,10 @@
     answers of any length for the current key -> the studio sets GLM_TIMEOUT=3600 (a safety net against dead
     connections, not a limit on the answer);
   - request starts spaced by min_interval across all runs (non-reasoning replies come in ~1 s and otherwise hit 429).
+Keys: GLM_KEYS (comma-separated, the GPU worker takes it from the repo's .env) - any number; else the key file. A
+request that gets no answer with a key (timeout / no connection) or is refused for it (401/403/429) moves everyone on
+this host to the next key, round robin (the current one is kept in the slot ledger). The 8-request limit stays one
+limit for all keys together. Keys are never printed - only their number ("key 2/3").
 Streaming (GLM_STREAM=1, default): the answer arrives as server-sent events, so
   - a stalled server is noticed after GLM_IDLE_TIMEOUT s without a chunk (default 120) and the request is retried,
     instead of waiting out the whole timeout;
@@ -17,7 +21,8 @@ Streaming (GLM_STREAM=1, default): the answer arrives as server-sent events, so
   - stopping a job closes the stream and the server stops generating (frees its slot on the shared server).
 The result has the same shape as a non-streamed reply (choices[0].message.content / reasoning_content, usage).
 Server notes: `enable_thinking: false` is ignored; `reasoning_effort: "low"` switches the reasoning off.
-URL and key are read from ~/stt_bench/.secrets/llm_url, llm_key (chmod 600) - never from code or the command line."""
+URL is read from ~/stt_bench/.secrets/llm_url; the key from GLM_KEYS or ~/stt_bench/.secrets/llm_key (chmod 600) -
+never from code or the command line."""
 import fcntl
 import json
 import os
@@ -29,6 +34,7 @@ from pathlib import Path
 
 SEC = Path.home() / "stt_bench/.secrets"
 RETRY_HTTP = {429, 502, 503, 504}
+NEXT_KEY_HTTP = {401, 403, 429}                          # refused for this key: another key may pass
 MAX_PARALLEL = 8                                         # per key, the shared rule
 
 
@@ -57,7 +63,7 @@ class Slots:
                 st = {}
             st = {"inflight": [h for h in st.get("inflight", []) if _alive(h["pid"])],
                   "waiting": [h for h in st.get("waiting", []) if _alive(h["pid"])],
-                  "last_start": st.get("last_start", 0.0)}
+                  "last_start": st.get("last_start", 0.0), "key": st.get("key", 0)}
             out = fn(st)
             tmp = self.path.with_suffix(".tmp")
             tmp.write_text(json.dumps(st))
@@ -97,6 +103,24 @@ class Slots:
 
     def snapshot(self):
         return self._edit(lambda st: (len(st["inflight"]), len(st["waiting"])))
+
+    def key(self, n):
+        """Index of the key every run on this host uses now (0 .. n-1)."""
+        return self._edit(lambda st: st["key"]) % n
+
+    def next_key(self, failed, n):
+        """Key `failed` did not work: everyone moves to the next one - unless another request already moved on."""
+        def move(st):
+            if st["key"] % n == failed:
+                st["key"] = (failed + 1) % n
+            return st["key"] % n
+        return self._edit(move)
+
+
+def load_keys():
+    """GLM_KEYS="k1,k2,..." (the .env the GPU worker reads), else the key file."""
+    keys = [k.strip() for k in os.environ.get("GLM_KEYS", "").split(",") if k.strip()]
+    return keys or [(SEC / "llm_key").read_text().strip()]
 # Client timeout per request (seconds). The shared rule is <= 300 s; a key allowed answers of any length sets
 # GLM_TIMEOUT higher (the studio: 3600). Read when a request is sent, so a caller can set it in its environment.
 def timeout_s() -> float:
@@ -166,32 +190,40 @@ class GLM:
         self._tls = threading.local()                    # per worker thread: seconds the last chat() queued
         self._waits = {}                                 # request slot id -> when it started waiting
         self.url = (SEC / "llm_url").read_text().strip().rstrip("/") + "/chat/completions"
-        self._key = (SEC / "llm_key").read_text().strip()
+        self._keys = load_keys()
         self.model, self.min_interval, self.extra = model, min_interval, dict(extra or {})
         self.params = dict(temperature=temperature, max_tokens=max_tokens, **self.extra)
         self.requests = 0
-        self.live = {}                                   # request id -> {"tokens": n, "answering": bool, "since": t}
+        self.live = {}                     # request id -> {"tokens": n, "answering": bool, "replied": bool, "since": t}
         self._live_lock = threading.Lock()
         self._next_id = 0
 
     def live_summary(self):
-        """'3 requests streaming, 21 400 tokens so far (2 reasoning, 1 answering)' or None."""
+        """'3 request(s) streaming: 21 400 tokens so far (2 reasoning, 1 answering), longest 40 s' or None.
+        A request the server has not replied to at all (no response yet) is not "streaming": with the server
+        unreachable (2026-12-12) every request read "streaming: 0 tokens so far" and the step looked hung."""
         with self._live_lock:
             items = list(self.live.values())
             # the 2 s spacing between request starts is not "waiting for a slot": only waits longer than 5 s count
             waiting = sum(1 for t in self._waits.values() if time.monotonic() - t > 5)
         if not items and not waiting:
             return None
-        ans = sum(1 for x in items if x["answering"])
-        tok = sum(x["tokens"] for x in items)
-        text = f"{len(items)} request(s) streaming"
-        if items:
-            longest = max(time.monotonic() - x["since"] for x in items)
-            text += (f": {tok:,} tokens so far ({len(items) - ans} reasoning, {ans} answering), "
-                     f"longest {longest:.0f} s").replace(",", " ")
+        now = time.monotonic()
+        live = [x for x in items if x["replied"]]
+        silent = [x for x in items if not x["replied"]]
+        parts = []
+        if live:
+            ans = sum(1 for x in live if x["answering"])
+            tok = sum(x["tokens"] for x in live)
+            tokens = f"{tok:,}".replace(",", " ")
+            parts.append(f"{len(live)} request(s) streaming: {tokens} tokens so far ({len(live) - ans} reasoning, "
+                         f"{ans} answering), longest {max(now - x['since'] for x in live):.0f} s")
+        if silent:
+            parts.append(f"{len(silent)} request(s) sent, no reply from the GLM server yet "
+                         f"(longest {max(now - x['since'] for x in silent):.0f} s)")
         if waiting:
-            text += f"; {waiting} waiting for a free slot of the key (all 8 in use by other runs)"
-        return text
+            parts.append(f"{waiting} waiting for a free slot of the key (all 8 in use by other runs)")
+        return "; ".join(parts)
 
     def queued_s(self):
         """Seconds the calling thread's last chat() waited for a slot (not part of the model's time)."""
@@ -216,32 +248,38 @@ class GLM:
         if stream:
             params.update(stream=True, stream_options={"include_usage": True})
         body = json.dumps(dict(model=self.model, messages=messages, **params)).encode()
-        req = urllib.request.Request(self.url, data=body, headers={"Authorization": f"Bearer {self._key}",
-                                                                    "Content-Type": "application/json"})
+        n_keys = len(self._keys)
         self._tls.queued = 0.0
         for k in range(3):                               # at most 3 attempts; pauses 5, 10 s
             with self._live_lock:
                 rid, self._next_id = self._next_id, self._next_id + 1
             slot = f"{threading.get_ident()}-{rid}"
             self._take_slot(slot)
+            ki = self.slots.key(n_keys) if n_keys > 1 else 0
+            req = urllib.request.Request(self.url, data=body, headers={"Authorization": f"Bearer {self._keys[ki]}",
+                                                                        "Content-Type": "application/json"})
             try:
                 if not stream:
                     with urllib.request.urlopen(req, timeout=timeout_s()) as r:
                         return json.loads(r.read())
                 with self._live_lock:
-                    self.live[rid] = {"tokens": 0, "answering": False, "since": time.monotonic()}
+                    self.live[rid] = {"tokens": 0, "answering": False, "replied": False, "since": time.monotonic()}
 
                 def on_chunk(n, answering, rid=rid):
                     self.live[rid].update(tokens=n, answering=answering)
 
                 # socket timeout = the longest silence between chunks; the whole answer is capped by GLM_TIMEOUT
                 with urllib.request.urlopen(req, timeout=idle_timeout_s()) as r:
+                    self.live[rid]["replied"] = True     # the server answered (headers); tokens may still be queued
                     return read_stream(r, on_chunk, total_limit=timeout_s())
             except urllib.error.HTTPError as e:
-                if e.code not in RETRY_HTTP or k == 2:
+                if e.code in NEXT_KEY_HTTP:
+                    self._next_key(ki, n_keys, f"HTTP {e.code}")
+                if k == 2 or (e.code not in RETRY_HTTP and not (e.code in NEXT_KEY_HTTP and n_keys > 1)):
                     raise
             except (urllib.error.URLError, TimeoutError) as e:
                 timed_out = isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError)
+                self._next_key(ki, n_keys, "no answer" if timed_out else f"no connection ({getattr(e, 'reason', e)})")
                 if k == 2 or (timed_out and not retry_timeout and not stream):
                     raise
             finally:
@@ -249,6 +287,11 @@ class GLM:
                 with self._live_lock:
                     self.live.pop(rid, None)
             time.sleep(5 * 2 ** k)
+
+    def _next_key(self, failed, n, why):
+        if n > 1:
+            now = self.slots.next_key(failed, n)
+            print(f"  GLM key {failed + 1}/{n}: {why} -> key {now + 1}/{n}", flush=True)
 
 
 class LocalLLM:

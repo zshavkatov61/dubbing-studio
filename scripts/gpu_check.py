@@ -169,10 +169,18 @@ for cache, repo_id, what in MODELS:
 # ---------------------------------------------------------------- LLM and worker
 sec = BENCH / ".secrets"
 url_f, key_f = sec / "llm_url", sec / "llm_key"
-have_key = url_f.exists() and key_f.exists() and key_f.stat().st_size > 0
-private = have_key and (key_f.stat().st_mode & 0o077) == 0
-report("llm", "key files", have_key and private, "llm_url + llm_key (0600)" if have_key else str(sec),
-       f"see the end of {SETUP}'s output; chmod 600 {sec}/llm_*")
+n_env_keys = len([k for k in CFG.get("GLM_KEYS", "").split(",") if k.strip()])
+if n_env_keys:  # GLM_KEYS in .env (comma-separated, rotated when one gets no answer); the URL still from llm_url
+    env_f = REPO / ".env"
+    have_key = url_f.exists()
+    private = have_key and (env_f.stat().st_mode & 0o077) == 0 and (url_f.stat().st_mode & 0o077) == 0
+    report("llm", "keys", have_key and private, f"{n_env_keys} in GLM_KEYS (.env 0600) + llm_url",
+           f"chmod 600 {env_f} {url_f}")
+else:
+    have_key = url_f.exists() and key_f.exists() and key_f.stat().st_size > 0
+    private = have_key and (key_f.stat().st_mode & 0o077) == 0
+    report("llm", "key files", have_key and private, "llm_url + llm_key (0600)" if have_key else str(sec),
+           f"see the end of {SETUP}'s output; chmod 600 {sec}/llm_*")
 if have_key:
     url = url_f.read_text().strip().rstrip("/") + "/models"
     try:
