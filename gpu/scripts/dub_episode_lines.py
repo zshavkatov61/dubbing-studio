@@ -9,6 +9,7 @@ Usage: dub_episode_lines.py <run name> [out dir] [--words speaker_words json] [-
 -> <out>/manifest.json in the test-set manifest format (dub_translate_scene.py reads it); out = dub_eval/<run>.
 Text of a line: text_src (+ text_uz for Uzbek, the older key)."""
 import json
+import re
 import sys
 import time
 from collections import Counter, defaultdict
@@ -33,6 +34,18 @@ OUT = Path(args.out) if args.out else B / "dub_eval" / RUN
 WORDS = Path(args.words) if args.words else R / "diar_results/offline/3D-Speaker__campp__overlap1s/speaker_words_ovoz.json"
 JOIN = "" if args.lang == "zh" else " "
 ow = sorted((w for w in json.loads(WORDS.read_text()) if w.get("word", "").strip()), key=lambda w: w["start"])
+
+
+def plausible_end(w):
+    """A word end the ASR stretched over the music or silence after it is cut to a length the word can be said in:
+    0.2 s a letter + 0.5 s, at least 1.5 s. 2026-12-11, an Uzbek show: "oʻp...." 43.5 s and "xohlaysan?." 32 s long
+    made one-word lines of that length (voicing failed: the hearing check takes 30 s at most), "Ketdik.." 6.4 s."""
+    letters = len(re.sub(r"\W", "", w["word"]))
+    return min(float(w["end"]), float(w["start"]) + max(1.5, 0.2 * letters + 0.5))
+
+
+for w in ow:
+    w["end"] = plausible_end(w)
 
 utts, cur = [], []
 for w in ow:

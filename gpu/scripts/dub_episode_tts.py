@@ -341,7 +341,8 @@ def heard(y):
         while (line := OVOZ.stdout.readline()) and not line.startswith("@@"):
             pass
         return json.loads(line[2:])["text"].strip() if line else ""
-    return asr({"raw": y16, "sampling_rate": 16000},
+    long = {"return_timestamps": True} if len(y16) > 30 * 16000 else {}  # Whisper takes 30 s, longer = long-form
+    return asr({"raw": y16, "sampling_rate": 16000}, **long,
                generate_kwargs={"language": WL.get(args.lang, args.lang), "task": "transcribe"})["text"].strip()
 
 
