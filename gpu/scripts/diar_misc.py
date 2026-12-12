@@ -84,6 +84,8 @@ elif args.system == "3dspeaker":
     from speakerlab.bin.infer_diarization import Diarization3Dspeaker
     import os
 
+    MANY_VOICES = 0.25  # mean cosine of all speech pieces below which the audio is not one voice
+
     def load():
         # the models' ModelScope cache: with it 3D-Speaker loads them from disk; without it every run asks
         # modelscope.cn for the file list, and the step failed when the site timed out (2026-12-10)
@@ -94,7 +96,23 @@ elif args.system == "3dspeaker":
         p = Diarization3Dspeaker(**kw)
         if args.seg_dur:
             p.chunk = lambda st, ed, D=args.seg_dur: Diarization3Dspeaker.chunk(p, st, ed, dur=D, step=D / 2)
+        p.cluster.cluster.__class__ = many_voices_spectral(type(p.cluster.cluster))
         return p
+
+    def many_voices_spectral(base):
+        """3D-Speaker counts speakers by the largest gap between the eigenvalues, the first one (always 0)
+        included. On a long show with many voices the graph of pieces is loosely tied, that first gap wins, and
+        the whole cast became one speaker (Million jamoasi, 28 min, 7+ voices, 2026-12-12). A single voice is
+        told by the pieces' mean cosine: 0.32-0.50 on 14 single-speaker cuts of our jobs (TV drama, anime),
+        0.14-0.21 on whole multi-speaker episodes. Below MANY_VOICES the count starts at two, as in SpeechBrain;
+        clusters of one voice are still joined after it (merge_by_cos 0.8)."""
+        from sklearn.metrics.pairwise import cosine_similarity
+
+        class ManyVoices(base):
+            def __call__(self, X, **kw):
+                self.min_num_spks = 2 if float(cosine_similarity(X, X).mean()) < MANY_VOICES else 1
+                return super().__call__(X, **kw)
+        return ManyVoices
 
     def infer(p, item, warm=False):
         return [(float(s), float(e), str(k)) for s, e, k in p(str(item / "audio_16k.wav"))]
