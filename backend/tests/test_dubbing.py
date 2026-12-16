@@ -1315,7 +1315,10 @@ def test_llm_probe_sends_the_key(tmp_path, monkeypatch):
 def line_cast(monkeypatch):
     import importlib
 
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "gpu/scripts"))
+    scripts = Path(__file__).resolve().parents[2] / "gpu/scripts"
+    if not scripts.exists():
+        pytest.skip("gpu/scripts is not in this checkout (backend-only image)")
+    monkeypatch.syspath_prepend(str(scripts))
     return importlib.import_module("dub_line_cast")
 
 
