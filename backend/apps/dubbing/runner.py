@@ -6,7 +6,7 @@ STT / diarization scripts expect).
 
 Self-healing - a job finishes without anyone watching it:
 - LLM (GLM) unreachable: the step does not fail; the job waits, probing the server every DUBBING_LLM_CHECK_S
-  (an unauthenticated GET, no tokens), and re-runs the step when it answers - translation then redoes only the
+  (a GET /models, no tokens), and re-runs the step when it answers - translation then redoes only the
   lines that failed (partial file). Gives up after DUBBING_LLM_MAX_WAIT_H, or if the LLM answers but lines keep
   failing for 3 rounds. A server that goes quiet while an LLM step's script runs is probed every LLM_PROBE_S: the
   page says so at once, and after DUBBING_LLM_STOP_MIN the script is stopped and the step waits the same way.
@@ -113,14 +113,26 @@ def llm_url() -> str | None:
     return f.read_text().strip().rstrip("/") if f.exists() else None
 
 
+def llm_key() -> str | None:
+    """A key for the probe below: the worker's GLM_KEYS, else the key file next to the URL file. Never logged."""
+    keys = [k.strip() for k in os.environ.get("GLM_KEYS", "").split(",") if k.strip()]
+    f = Path(settings.DUBBING_LLM_URL_FILE).expanduser().with_name("llm_key")
+    return keys[0] if keys else (f.read_text().strip() if f.exists() else None)
+
+
 def llm_up() -> bool:
-    """Does the LLM server answer at all? An unauthenticated GET /models: 200/401/404 = up, no answer or 5xx = down.
-    No key, no tokens - cheap enough to ask every couple of minutes."""
+    """Does the LLM server answer at all? GET /models (no tokens): 2xx/4xx = up, no answer or 5xx = down.
+    With the key, so a running step is not a 401 every minute in the server's log (2026-12-16: its firewall dropped
+    everything from this host's address for an hour at a time while it answered other addresses; why is not known)."""
     url = llm_url()
     if not url:
         return True  # nothing to check against: let the step itself find out
+    key = llm_key()
+    req = urllib.request.Request(
+        url + "/models", method="GET", headers={"Authorization": f"Bearer {key}"} if key else {}
+    )
     try:
-        with urllib.request.urlopen(urllib.request.Request(url + "/models", method="GET"), timeout=15):
+        with urllib.request.urlopen(req, timeout=15):
             return True
     except urllib.error.HTTPError as e:
         return e.code < 500
@@ -131,17 +143,17 @@ def llm_up() -> bool:
 def deps(key: str, keys: list[str]) -> list[str]:
     """Steps that must be done before `key` starts; independent branches run side by side:
     fetch -> separate (Demucs) -> stt (speech is also looked for on the voice stem: voices under loud music are missed
-    on the mix) -> diarize -> lines; then per language translate -> tts -> mix, so a translated language is voiced and
-    mixed while the next one translates."""
+    on the mix) -> diarize -> cast (who says every phrase) -> lines; then per language translate -> tts -> mix, so a
+    translated language is voiced and mixed while the next one translates."""
     name, _, lang = key.partition(":")
     return {
         "fetch": [],
         "separate": ["fetch"],
         "stt": ["fetch", "separate"],
         "diarize": ["stt"],
-        "lines": ["diarize", "separate"],
-        "cast": ["lines"],
-        "translate": ["cast"],
+        "cast": ["diarize", "separate"],
+        "lines": ["cast"],
+        "translate": ["lines"],
         "tts": [f"translate:{lang}", "separate"],
         "mix": [f"tts:{lang}"],
         "report": [k for k in keys if k.startswith("mix:")],
@@ -535,6 +547,7 @@ class Runner:
             "roles.json",
             "voiceprints.json",
             "line_moves.json",
+            "line_cast.json",
         ):  # not roles_log: the cast was paid by the original
             if (src / "dub" / f).exists():
                 shutil.copy2(src / "dub" / f, self.DUB / f)
@@ -721,20 +734,42 @@ class Runner:
         return {"LD_LIBRARY_PATH": ":".join(str(sp / f"nvidia/{x}/lib") for x in libs)}
 
     def st_cast(self, step, logfile, _lang):
-        if not (self.DUB / "roles.json").exists():
-            try:
-                self.sh([self.py("dub"), self.S / "dub_roles.py", self.DUB, "--src", self.src], step, logfile)
-            except LLMUnavailable:
-                raise
-            except StepError as e:
-                if not llm_up():
-                    raise LLMUnavailable(str(e)) from e
-                raise
-        if not (self.DUB / "line_moves.json").exists():
-            # lines the diarization gave to another character's label, found from the script (never fails the step)
-            self.sh([self.py("dub"), self.S / "dub_line_moves.py", self.DUB], step, logfile)
+        """Who says every phrase (GLM reads the script): the words get the character's label before the lines are
+        built. A job whose lines were cast before 2026-12-16 (roles.json, no line_cast.json) keeps its cast."""
+        if (self.DUB / "line_cast.json").exists() or (self.DUB / "roles.json").exists():
+            return
+        if not llm_up():
+            raise LLMUnavailable("the LLM server does not answer")
+        early = (self.DUB / "manifest.json").exists()  # an interrupted older job: its lines came before the cast
+        try:
+            self.sh(
+                [
+                    self.py("dub"),
+                    self.S / "dub_line_cast.py",
+                    self.DUB,
+                    self.spk_words,
+                    "--lang",
+                    self.src,
+                    "--title",
+                    self.job.title or "",
+                    "--voiceprint-python",
+                    self.py("nemotron"),
+                ],
+                step,
+                logfile,
+            )
+        except LLMUnavailable:
+            raise
+        except StepError as e:
+            if not llm_up():
+                raise LLMUnavailable(str(e)) from e
+            raise
         db(usage.record, self.job, "cast", model=LLM_MODEL, **usage.from_cast(self.DUB / "roles_log.json"))
         self.changed()
+        if early:
+            for f in ("manifest.json", "voiceprints.json"):
+                (self.DUB / f).unlink(missing_ok=True)
+            self.st_lines(step, logfile, None)
 
     def st_translate(self, step, logfile, lang):
         out = self.DUB / f"translate_glm_{lang}_log.json"

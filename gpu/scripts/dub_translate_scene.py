@@ -47,7 +47,7 @@ ap.add_argument("--url", default="")
 ap.add_argument("--max-tokens", type=int, default=10000,
                 help="per request; 0 = from the measured decode speed so a request ends within GLM_TIMEOUT "
                      "(always so with --batch auto)")
-ap.add_argument("--roles", default="", help="JSON speaker label -> description (dub_roles.py); default: ROLE_EN")
+ap.add_argument("--roles", default="", help="JSON speaker label -> description (dub_line_cast.py); default: ROLE_EN")
 ap.add_argument("--tok-s", type=float, default=40.0, help="auto: prior GLM decode speed per request, tokens/s")
 ap.add_argument("--margin-s", type=float, default=30.0, help="auto: seconds kept free of the timeout (queue, prefill)")
 ap.add_argument("--max-tokens-cap", type=int, default=32000,
@@ -77,7 +77,7 @@ ap.add_argument("--fix", default="counts", choices=["counts", "versions"],
 args = ap.parse_args()
 LABEL = ROLE_EN                                          # how a speaker is named in the script and the line list
 CAST = ""
-if args.roles:                                           # this episode's cast (dub_roles.py): full descriptions once
+if args.roles:                                           # this episode's cast (dub_line_cast.py): full descriptions once
     ROLE_EN.clear()                                      # in a cast block, short "Name [gender]" labels everywhere else
     ROLE_EN.update(json.loads(Path(args.roles).read_text()))
     LABEL = {}

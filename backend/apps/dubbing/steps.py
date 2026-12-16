@@ -12,8 +12,8 @@ def plan(src: str, targets: list[str]) -> list[tuple[str, str]]:
         ("separate", _("Voice apart from the background (Demucs)")),
         ("stt", _("Speech recognition (%(asr)s)") % {"asr": asr_for(src)[1]}),
         ("diarize", _("Who speaks when (3D-Speaker)")),
-        ("lines", _("Lines and emotions")),
         ("cast", _("Who is who (GLM)")),
+        ("lines", _("Lines and emotions")),
     ]
     for t in targets:
         steps += [

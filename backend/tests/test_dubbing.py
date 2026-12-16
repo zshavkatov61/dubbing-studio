@@ -46,7 +46,7 @@ def make_job(owner, **kw):
 
 def test_plan_has_per_language_steps():
     keys = [k for k, _ in plan("uz", ["ru", "en"])]
-    assert keys[:6] == ["fetch", "separate", "stt", "diarize", "lines", "cast"]
+    assert keys[:6] == ["fetch", "separate", "stt", "diarize", "cast", "lines"]
     assert keys[6:9] == ["translate:ru", "tts:ru", "mix:ru"]
     assert keys[9:12] == ["translate:en", "tts:en", "mix:en"]
     assert keys[-1] == "report"
@@ -711,9 +711,10 @@ def test_usage_report_groups_and_exports_csv(client, user, superuser):
 def test_step_graph_runs_independent_steps_side_by_side():
     keys = [k for k, _ in plan("uz", ["ru", "en"])]
     assert runner_mod.deps("stt", keys) == ["fetch", "separate"] and runner_mod.deps("separate", keys) == ["fetch"]
-    assert set(runner_mod.deps("lines", keys)) == {"diarize", "separate"}
+    assert set(runner_mod.deps("cast", keys)) == {"diarize", "separate"}
+    assert runner_mod.deps("lines", keys) == ["cast"]  # the lines are built from the characters, not the voice groups
     assert set(runner_mod.deps("tts:en", keys)) == {"translate:en", "separate"}
-    assert runner_mod.deps("translate:en", keys) == ["cast"]  # not after the other language
+    assert runner_mod.deps("translate:en", keys) == ["lines"]  # not after the other language
     assert set(runner_mod.deps("report", keys)) == {"mix:ru", "mix:en"}
     for k in keys:  # every dependency comes earlier in the plan: the graph has no cycles
         assert all(keys.index(d) < keys.index(k) for d in runner_mod.deps(k, keys))
@@ -1071,6 +1072,7 @@ def test_version_starts_from_the_parents_work(user, tmp_path):
             ("dub/manifest.json", "{}"),
             ("dub/roles.json", "{}"),
             ("dub/line_moves.json", "{}"),
+            ("dub/line_cast.json", "{}"),
             ("dub/roles_log.json", "{}"),
             ("dub/voiceprints.json", "{}"),
             ("dub/stems/vocals_16k.wav", "v"),
@@ -1084,7 +1086,7 @@ def test_version_starts_from_the_parents_work(user, tmp_path):
         c.seed_from_parent()
         assert c.media() and (c.J / "content/words_qwen3.json").exists()
         assert (c.J / "diar_results/offline/x/speaker_words_qwen3.json").exists()
-        for f in ("manifest.json", "roles.json", "voiceprints.json", "line_moves.json", "stems/vocals_16k.wav"):
+        for f in ("manifest.json", "roles.json", "voiceprints.json", "line_cast.json", "stems/vocals_16k.wav"):
             assert (c.DUB / f).exists(), f
         for f in ("roles_log.json", "translate_glm_ru_log.json", "tts"):
             assert not (c.DUB / f).exists(), f
@@ -1245,20 +1247,144 @@ def test_diarize_checks_voice_turns_once(user, tmp_path):
 
 
 @pytest.mark.django_db
-def test_cast_then_line_moves_once(user, tmp_path):
-    """The cast step names the characters, then moves lines the diarization gave to another character's label."""
+@pytest.mark.parametrize("early", [False, True])
+def test_cast_runs_once_before_the_lines(user, tmp_path, early):
+    """The cast names the speaker of every phrase, once; an older job stopped between its lines and its cast gets its
+    lines built again from the characters."""
     job = make_job(user, src_lang="en")
-    with override_settings(DUBBING_BENCH_DIR=str(tmp_path)):
+    with (
+        override_settings(DUBBING_BENCH_DIR=str(tmp_path)),
+        mock.patch("dubbing.runner.llm_up", return_value=True),
+    ):
         r = runner_mod.Runner(job)
         r.DUB.mkdir(parents=True)
+        if early:
+            (r.DUB / "manifest.json").write_text("{}")
         cmds = []
 
         def sh(cmd, step, logfile, env=None):
             cmds.append(Path(str(cmd[1])).name)
-            (r.DUB / ("roles.json" if cmds[-1] == "dub_roles.py" else "line_moves.json")).write_text("{}")
+            for f in ("roles.json", "line_cast.json"):
+                (r.DUB / f).write_text("{}")
 
-        r.sh, r.changed = sh, mock.Mock()
+        r.sh, r.changed, r.st_lines = sh, mock.Mock(), mock.Mock()
         step = job.steps.get(key="cast")
         r.st_cast(step, tmp_path / "c.log", None)
         r.st_cast(step, tmp_path / "c.log", None)
-    assert cmds == ["dub_roles.py", "dub_line_moves.py"]
+        assert cmds == ["dub_line_cast.py"]
+        assert r.st_lines.call_count == int(early) and not (r.DUB / "manifest.json").exists()
+
+
+@pytest.mark.django_db
+def test_an_older_cast_is_kept(user, tmp_path):
+    job = make_job(user, src_lang="en")
+    with override_settings(DUBBING_BENCH_DIR=str(tmp_path)):
+        r = runner_mod.Runner(job)
+        r.DUB.mkdir(parents=True)
+        (r.DUB / "roles.json").write_text("{}")
+        r.sh = mock.Mock()
+        r.st_cast(job.steps.get(key="cast"), tmp_path / "c.log", None)
+    assert not r.sh.called
+
+
+def test_llm_probe_sends_the_key(tmp_path, monkeypatch):
+    """The probe is a normal request of the key's owner, not a 401 every minute."""
+    (tmp_path / "llm_url").write_text("https://llm.example/v1\n")
+    (tmp_path / "llm_key").write_text("from-file\n")
+    seen = []
+
+    def urlopen(req, timeout):
+        seen.append(req.get_header("Authorization"))
+        return mock.MagicMock()
+
+    monkeypatch.setattr(runner_mod.urllib.request, "urlopen", urlopen)
+    with override_settings(DUBBING_LLM_URL_FILE=str(tmp_path / "llm_url")):
+        monkeypatch.setenv("GLM_KEYS", " k1 , k2")
+        assert runner_mod.llm_up()
+        monkeypatch.delenv("GLM_KEYS")
+        assert runner_mod.llm_up()
+        (tmp_path / "llm_key").unlink()
+        assert runner_mod.llm_up()
+    assert seen == ["Bearer k1", "Bearer from-file", None]
+
+
+# --- who says every phrase (gpu/scripts/dub_line_cast.py) --------------------------------------------------------
+
+
+@pytest.fixture
+def line_cast(monkeypatch):
+    import importlib
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "gpu/scripts"))
+    return importlib.import_module("dub_line_cast")
+
+
+def _words(*items):
+    """(speaker, start, "words of a phrase") -> words 0.3 s long, one after another."""
+    out = []
+    for spk, start, text in items:
+        for i, w in enumerate(text.split()):
+            out.append({"word": w, "speaker": spk, "start": start + 0.3 * i, "end": start + 0.3 * i + 0.28})
+    return out
+
+
+def test_phrases_split_at_sentences_groups_and_pauses(line_cast):
+    ph = line_cast.phrases(
+        _words(("SPK_06", 0, "He saw it. Father, who? Owen. He's"), ("SPK_04", 2.2, "here."), ("SPK_04", 9, "My son"))
+    )
+    assert [" ".join(w["word"] for w in u) for u in ph] == [
+        "He saw it.",
+        "Father, who?",
+        "Owen.",
+        "He's",
+        "here.",
+        "My son",
+    ]
+
+
+def test_blocks_cover_every_phrase_once(line_cast):
+    for n in (1, 5, 69, 71, 140, 423, 1000):
+        ph = line_cast.phrases(_words(*[("SPK_00", i * (2 if i % 7 else 2.5), "One two.") for i in range(n)]))
+        bs = line_cast.blocks(ph)
+        assert [i for a, b in bs for i in range(a, b + 1)] == list(range(1, n + 1))
+        assert all(b - a + 1 <= 1.5 * line_cast.BLOCK for a, b in bs)
+
+
+def test_expand_takes_only_known_characters_and_its_own_numbers(line_cast):
+    ids = {"A", "B", "XM"}
+    assert line_cast.expand("9A 10-12B, 13: XM 14Q 15-99A", ids, 10, 16) == {
+        10: "B",
+        11: "B",
+        12: "B",
+        13: "XM",
+        15: "A",
+        16: "A",
+    }
+
+
+def test_majority_then_voice_then_voice_group(line_cast):
+    pytest.importorskip("numpy")
+    who, votes = line_cast.majority([{"1": "A", "2": "A", "3": "B"}, {"1": "A", "2": "B"}, {"1": "A", "2": "B"}])
+    assert who == {1: "A", 2: "B", 3: "B"}
+    prints = {1: [1.0, 0.0], 2: [1.0, 0.0], 3: [0.0, 1.0]}
+    assert line_cast.by_voice(who, votes, prints) == {2: "A"}  # two of three said B, the voice is clearly A's
+    assert line_cast.by_voice(who, votes, {}) == {}
+    ph = line_cast.phrases(_words(("SPK_00", 0, "a."), ("SPK_01", 1, "b."), ("SPK_01", 2, "c."), ("SPK_07", 3, "d.")))
+    assert line_cast.fill({1: "A", 2: "B"}, ph) == ({1: "A", 2: "B", 3: "B", 4: "B"}, [3, 4])
+
+
+def test_bit_parts_get_one_voice_per_voice_group(line_cast):
+    """ "Another man" of two voice groups is two people; characters never share a name (the voicing pools by it)."""
+    ph = line_cast.phrases(
+        _words(("SPK_00", 0, "a b c d."), ("SPK_01", 2, "b."), ("SPK_02", 3, "c."), ("SPK_02?", 4, "d."))
+    )
+    cast = line_cast.clean_cast(
+        [{"id": "a", "name": "Owen, the Captain", "role": "hero", "gender": "man"}, {"id": "1"}]
+    )
+    who, cast = line_cast.split_others({1: "A", 2: "XM", 3: "XM", 4: "XM"}, ph, cast + line_cast.OTHER)
+    assert who == {1: "A", 2: "XM@SPK_01", 3: "XM@SPK_02", 4: "XM@SPK_02"}
+    labels = line_cast.labels_of(who, ph)
+    roles = line_cast.describe(cast, labels)
+    assert labels["A"] == "CHR_01" and roles["CHR_01"] == "Owen the Captain, hero, a man"
+    names = [r.split(",")[0] for r in roles.values()]
+    assert sorted(names) == ["Another man", "Another man 2", "Owen the Captain"]
