@@ -85,6 +85,8 @@ elif args.system == "3dspeaker":
     import os
 
     MANY_VOICES = 0.25  # mean cosine of all speech pieces below which the audio is not one voice
+    GROUP_COS = 0.3     # average-linkage cosine for the second speaker count
+    GROUP_MIN = 20      # pieces (1.5 s every 0.75 s: ~15 s of speech) for a group to count as a voice
 
     def load():
         # the models' ModelScope cache: with it 3D-Speaker loads them from disk; without it every run asks
@@ -105,13 +107,33 @@ elif args.system == "3dspeaker":
         the whole cast became one speaker (Million jamoasi, 28 min, 7+ voices, 2026-12-12). A single voice is
         told by the pieces' mean cosine: 0.32-0.50 on 14 single-speaker cuts of our jobs (TV drama, anime),
         0.14-0.21 on whole multi-speaker episodes. Below MANY_VOICES the count starts at two, as in SpeechBrain;
-        clusters of one voice are still joined after it (merge_by_cos 0.8)."""
+        clusters of one voice are still joined after it (merge_by_cos 0.8).
+        The largest gap can also stop at a few voices: "They Called Him Powerless" (25 min, en, 2026-12-16) came
+        out as 3 - one male, one female, one shouting - and the villain's cloned voice spoke the hero's calm lines,
+        his father's, the thugs', the doctor's and the announcer's (gaps 0.15 0.13 0.31 0.28 ...: 3 barely beat 4).
+        So many-voice audio is also counted a second way: average-linkage groups at cosine GROUP_COS with at least
+        GROUP_MIN pieces. When that count is at least twice the eigengap's, it is taken (that video: 11 groups,
+        11 speakers; the villain's taunts, the hero's calm lines, the officer and three women each get a label).
+        Too many labels cost little - the cast step names them and labels of one character share one voice - too
+        few put several people in one voice. On the 23 jobs on the server (2026-12-16) and 9 single-voice cuts
+        only that video changes."""
         from sklearn.metrics.pairwise import cosine_similarity
+        from speakerlab.process.cluster import AHCluster
 
         class ManyVoices(base):
             def __call__(self, X, **kw):
-                self.min_num_spks = 2 if float(cosine_similarity(X, X).mean()) < MANY_VOICES else 1
-                return super().__call__(X, **kw)
+                many = float(cosine_similarity(X, X).mean()) < MANY_VOICES
+                self.min_num_spks = 2 if many else 1
+                labels = super().__call__(X, **kw)
+                if many and kw.get("speaker_num") is None:
+                    groups = AHCluster(GROUP_COS)(X)
+                    n = int(sum((groups == g).sum() >= GROUP_MIN for g in set(groups.tolist())))
+                    k = len(set(labels.tolist()))
+                    if n >= 2 * k:
+                        print(f"[speakers] eigengap {k}, {n} voice groups of >= {GROUP_MIN} pieces: "
+                              f"counted as {min(n, self.max_num_spks)}", file=sys.stderr, flush=True)
+                        labels = super().__call__(X, **dict(kw, speaker_num=min(n, self.max_num_spks)))
+                return labels
         return ManyVoices
 
     def infer(p, item, warm=False):
