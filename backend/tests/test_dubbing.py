@@ -1258,12 +1258,16 @@ def test_cast_runs_once_before_the_lines(user, tmp_path, early):
     ):
         r = runner_mod.Runner(job)
         r.DUB.mkdir(parents=True)
+        r.C.mkdir(parents=True)
+        (r.C / "source.info.json").write_text("{}")
+        (r.C / "source.mp4").write_bytes(b"")
         if early:
             (r.DUB / "manifest.json").write_text("{}")
         cmds = []
 
         def sh(cmd, step, logfile, env=None):
             cmds.append(Path(str(cmd[1])).name)
+            assert cmd[cmd.index("--video") + 1] == r.C / "source.mp4"  # a frame per phrase shows who speaks
             for f in ("roles.json", "line_cast.json"):
                 (r.DUB / f).write_text("{}")
 
@@ -1345,6 +1349,46 @@ def test_phrases_split_at_sentences_groups_and_pauses(line_cast):
     ]
 
 
+def test_a_short_pause_after_a_comma_splits(line_cast):
+    """ "...and I'll kill her, | Mom." 0.27 s apart: the monster and the son were one phrase in one voice."""
+    w = _words(("SPK_00", 0, "and I'll kill her,"), ("SPK_00", 1.45, "Mom."), ("SPK_00", 3, "No, no"))
+    assert [" ".join(x["word"] for x in u) for u in line_cast.phrases(w)] == ["and I'll kill her,", "Mom.", "No, no"]
+
+
+def test_looks_asks_again_and_survives_a_model_without_eyes(line_cast, monkeypatch):
+    import threading
+    import urllib.error
+
+    ph = line_cast.phrases(_words(*[("SPK_00", 3 * i, "One two.") for i in range(20)]))
+    monkeypatch.setattr(line_cast, "frame", lambda video, u: None if u[0]["start"] == 57 else "data:,")
+    asked = []
+
+    def request(messages, what, max_tokens):
+        ns = [int(p["text"].split()[1][:-1]) for p in messages[0]["content"][1:] if p["type"] == "text"]
+        asked.append(ns)
+        return None if len(asked) == 1 else {str(n): {"who": "a monster", "mouth_open": n % 2} for n in [*ns, 99]}
+
+    monkeypatch.setattr(line_cast, "WORKERS", 1)
+    saved = {}
+    have = line_cast.looks(ph, "v.mp4", saved, request, " ", threading.Lock())
+    assert sorted(map(int, have)) == list(range(1, 20))  # the failed request was asked again; 20 has no picture
+    assert have["1"] == "a monster, mouth open" and have["2"] == "a monster, mouth closed" and saved["looks"] is have
+    n = len(asked)
+    line_cast.looks(ph, "v.mp4", saved, request, " ", threading.Lock())
+    assert len(asked) == n  # nothing is asked twice
+
+    def blind(messages, what, max_tokens):
+        raise urllib.error.HTTPError("u", 400, "no images", {}, None)
+
+    assert line_cast.looks(ph, "v.mp4", {}, blind, " ", threading.Lock()) == {}
+
+    def down(messages, what, max_tokens):
+        raise urllib.error.URLError("no connection")
+
+    with pytest.raises(urllib.error.URLError):  # the server went away: the step stops and continues later
+        line_cast.looks(ph, "v.mp4", {}, down, " ", threading.Lock())
+
+
 def test_blocks_cover_every_phrase_once(line_cast):
     for n in (1, 5, 69, 71, 140, 423, 1000):
         ph = line_cast.phrases(_words(*[("SPK_00", i * (2 if i % 7 else 2.5), "One two.") for i in range(n)]))
@@ -1376,6 +1420,35 @@ def test_majority_then_voice_then_voice_group(line_cast):
     assert line_cast.fill({1: "A", 2: "B"}, ph) == ({1: "A", 2: "B", 3: "B", 4: "B"}, [3, 4])
 
 
+def test_a_phrase_that_sounds_like_a_main_character_is_his(line_cast):
+    """All the answers followed the frame (it showed the listener): the voice and the pitch give the phrase back."""
+    pytest.importorskip("numpy")
+    a, b, c = [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]
+    who, prints, pitch = {}, {}, []
+    for ch, v, hz, n in (("A", a, 120, 20), ("B", b, 220, 20), ("C", c, 90, 4), ("D", a, 120, 2)):
+        for _ in range(n):
+            who[len(who) + 1], prints[len(prints) + 1] = ch, v
+            pitch.append(hz)
+    ph = line_cast.phrases(_words(*[("SPK_00", 3 * i, "One two three four.") for i in range(60)]))
+    votes = {i: ["A"] * 3 for i in range(1, 61)}  # by_ear only asks whether the answers agree
+    assert line_cast.by_ear(who, votes, prints, ph, pitch + [None] * 14) == {}  # everybody sounds like himself
+    # (D, a bit part of two phrases, has A's voice: too few phrases to say what his own voice is)
+
+    def moved(ch, voice, hz, crowd=(), short=False, numbers=(47,)):
+        w, p, hzs = dict(who), dict(prints), pitch + [None] * 14
+        for i in numbers:
+            w[i], p[i], hzs[i - 1] = ch, voice, hz
+        some = [u[:2] if short and n in numbers else u for n, u in enumerate(ph, 1)]
+        return line_cast.by_ear(w, votes, p, some, hzs, crowd)
+
+    assert moved("B", a, 125) == {47: "A"}  # given to B, but it is A's voice at A's pitch
+    assert moved("B", a, 190) == {}  # a pitch far from A's: the fingerprint alone does not move it
+    assert moved("B", a, 125, short=True) == {}  # too short to trust its fingerprint
+    assert moved("XM", a, 125, crowd={"XM"}) == {}  # "another man" is not one voice
+    # four of C's eight phrases are A's: without them C's voice is his own, and they go back to A
+    assert moved("C", a, 118, numbers=(47, 48, 49, 50)) == dict.fromkeys((47, 48, 49, 50), "A")
+
+
 def test_bit_parts_get_one_voice_per_voice_group(line_cast):
     """ "Another man" of two voice groups is two people; characters never share a name (the voicing pools by it)."""
     ph = line_cast.phrases(
@@ -1391,3 +1464,20 @@ def test_bit_parts_get_one_voice_per_voice_group(line_cast):
     assert labels["A"] == "CHR_01" and roles["CHR_01"] == "Owen the Captain, hero, a man"
     names = [r.split(",")[0] for r in roles.values()]
     assert sorted(names) == ["Another man", "Another man 2", "Owen the Captain"]
+
+
+def test_bit_parts_sorted_by_person(line_cast):
+    """The monster and a man in the crowd share a voice group but not a voice; a named character's phrase stays his."""
+    ph = line_cast.phrases(_words(*[("SPK_00", i, "a.") for i in range(6)]))
+    cast = [{"id": "A", "name": "Owen", "role": "hero", "gender": "man"}, {"id": "B", "name": "Man in the crowd"}]
+    cast = line_cast.clean_cast(cast) + line_cast.OTHER
+    who = {1: "XM", 2: "A", 3: "B", 4: "XM", 5: "XM", 6: "B"}
+    people = [
+        {"name": "Monster", "gender": "man", "phrases": "1-2 4"},
+        {"name": "Man with a phone", "gender": "man", "phrases": "3-4"},
+        {"name": "Nobody", "phrases": "2"},
+    ]
+    who, cast = line_cast.split_others(who, ph, cast, people)
+    assert who == {1: "P@1", 2: "A", 3: "P@2", 4: "P@1", 5: "XM@SPK_00", 6: "B@SPK_00"}
+    names = [r.split(",")[0] for r in line_cast.describe(cast, line_cast.labels_of(who, ph)).values()]
+    assert sorted(names) == ["Another man", "Man in the crowd", "Man with a phone", "Monster", "Owen"]

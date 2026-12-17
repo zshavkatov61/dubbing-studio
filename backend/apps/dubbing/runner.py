@@ -734,8 +734,9 @@ class Runner:
         return {"LD_LIBRARY_PATH": ":".join(str(sp / f"nvidia/{x}/lib") for x in libs)}
 
     def st_cast(self, step, logfile, _lang):
-        """Who says every phrase (GLM reads the script): the words get the character's label before the lines are
-        built. A job whose lines were cast before 2026-12-16 (roles.json, no line_cast.json) keeps its cast."""
+        """Who says every phrase (GLM reads the script and sees a frame per phrase): the words get the character's
+        label before the lines are built. A job whose lines were cast before 2026-12-16 (roles.json, no
+        line_cast.json) keeps its cast."""
         if (self.DUB / "line_cast.json").exists() or (self.DUB / "roles.json").exists():
             return
         if not llm_up():
@@ -754,6 +755,7 @@ class Runner:
                     self.job.title or "",
                     "--voiceprint-python",
                     self.py("nemotron"),
+                    *(["--video", src] if (src := self.media()) else []),
                 ],
                 step,
                 logfile,

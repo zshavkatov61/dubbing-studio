@@ -6,29 +6,38 @@ Vance (28 phrases) had no group of his own and spoke with Owen's voice everywher
 were one line. Checked by hand on the 222 phrases of the four main characters: 156 had the right voice. Naming the
 groups (the older dub_roles.py) and moving single lines (dub_line_moves.py) cannot repair that.
 Here the words are cut into phrases (voice group change, sentence end, pause) and GLM names the speaker of each:
-  1. one request: the cast (one entry per person, whatever he is called) and the story in a few sentences;
-  2. blocks of ~BLOCK phrases in parallel, each with the whole script, the cast and the story. The voice group and the
+  1. --video: it looks at one frame per phrase (LOOK frames a request) and says who is on screen and whether his mouth
+     is open. The script alone does not name everybody: in the first scene a monster holds a woman, her son cries for
+     help - the monster spoke as the hero and the son as "a man in the crowd" in every run without the frames;
+  2. one request: the cast (one entry per person, whatever he is called, with his looks) and the story;
+  3. blocks of ~BLOCK phrases in parallel, each with the whole script, the cast and the story. The voice group and the
      pitch of a phrase are hints. Short blocks keep the reasoning short: one request for everything ran out of tokens
      (10 minutes of reasoning, no answer - three times out of four that day).
-  3. every block is answered VOTES times and the majority names the speaker; where the answers differ, the phrase's own
-     voice (CAM++ fingerprint) chooses among the characters they named. On those 222 phrases: one answer 191-205 right,
-     majority 203, with the voice 207; the whole step run anew 203. (The voice alone found the right one of the four
-     in 96 of 163.)
-Bit parts missing from the cast go to "another man / woman", one voice per voice group.
+  4. every block is answered VOTES times and the majority names the speaker; where the answers differ, the phrase's own
+     voice (CAM++ fingerprint) chooses among the characters they named;
+  5. a frame often shows the listener, and every answer then names him: a phrase that sounds like a main character and
+     not like the one it was given to goes to the main character (by_ear);
+  6. one request sorts the phrases of bit parts and of "a man in the crowd" by person: every one has his own voice.
+Checked by hand, the labels corrected from the frames (227 phrases): 202-208 right from the script alone, 215-226 with
+the frames (seven runs, five of them 225-226; 2026-12-17). (The voice alone found the right one of the four main
+characters in 96 of 163.) On three other series the frames gave 9 long phrases to the listener ("I am thinking of
+divorcing your son" to the mother-in-law); by_ear took 8 of them back and moved nothing in this one.
 Every finished request is saved (line_cast_partial.json): a step stopped because the LLM server went away continues
 with the missing blocks. A phrase without an answer keeps its voice group's most frequent character.
 The words get the character's label (CHR_01 = the one who speaks most; the diarization's stays in speaker_diar), so
 everything after - lines, script, translation, voicing - works with characters.
 Usage: dub_line_cast.py <set dir> <speaker words json> --lang en [--title T] [--voiceprint-python envs/nemotron python]
-       (env: envs/dub; needs stems/)
+       [--video source.mp4]   (env: envs/dub; needs stems/)
 -> the words file relabelled, <set>/roles.json {label: "Name, role, a man"}, <set>/line_cast.json, roles_log.json"""
 import argparse
+import base64
 import json
 import re
 import subprocess
 import sys
 import threading
 import time
+import urllib.error
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -38,8 +47,17 @@ from dub_text import SRC_LANG
 BLOCK = 70           # phrases per request
 VOTES = 3            # answers per block; the majority names the speaker (one answer alone: 86-92 % right, see above)
 VOTE_COS = 0.1       # one answer's weight against the voice's cosine
+MAIN = 20            # phrases all the answers agree on: so many make a voice the answers can be checked against
+OWN = 5              # ... and so many a voice a phrase can be said not to have
+EAR_S = 1.0          # s: a shorter phrase's fingerprint is not trusted against the answers
+EAR_COS = 0.55       # the main character's voice is this close ...
+EAR_GAP = 0.3        # ... closer than the phrase's own character's by this much ...
+EAR_PITCH = 1.2      # ... and the phrase's pitch is within this factor of his usual one
 WORKERS = 8          # the key's limit (glm_client keeps it across all runs)
 PAUSE = 0.8          # s: a longer pause starts a new phrase
+COMMA = 0.2          # s: after a comma a shorter one does ("...and I'll kill her, | Mom." - two people)
+LOOK = 15            # video frames per request
+LOOK_PASSES = 3      # times a phrase without a description is asked for
 ENDS = ".?!。？！؟…"
 GEN = {"man": "a man", "woman": "a woman", "boy": "a boy", "girl": "a girl"}
 MODEL = "GLM-5.3-Flash-NVFP4"
@@ -53,16 +71,26 @@ RULES = (
     "over several groups. The pitch is of that phrase; shouting raises it.\n"
     "Decide from the story: who is addressed and who answers, names and forms of address, what each character knows "
     "and wants. A sentence cut into pieces has one speaker. The speaker can change inside a voice group.")
+LOOK_RULES = (
+    "\nAfter the words, in [ ]: what one video frame in the middle of the phrase shows - the person on screen and "
+    "whether his mouth is open. The person with the open mouth is usually the speaker, and that is stronger evidence "
+    "than the voice group; a closed mouth or 'not visible' says little (the speaker can be off screen or a narrator, "
+    "the frame can show the listener). The recognition sometimes joins two people's words into one sentence: a short "
+    "cry before or after a comma (a name, a call, 'no') that falls on another person with an open mouth is that "
+    "person's. The frames were described in separate batches: one person can be worded in several ways.")
 
 
 def phrases(words):
-    """Words (time order) -> phrases of one voice group: cut at a group change, a sentence end, a pause."""
+    """Words (time order) -> phrases of one voice group: cut at a group change, a sentence end, a pause (after a comma
+    a short one)."""
     out, cur = [], []
     for w in words:
-        if cur and (w["speaker"] != cur[-1]["speaker"] or w["start"] - cur[-1]["end"] >= PAUSE
-                    or cur[-1]["word"].rstrip()[-1:] in ENDS):
-            out.append(cur)
-            cur = []
+        if cur:
+            gap, last = w["start"] - cur[-1]["end"], cur[-1]["word"].rstrip()[-1:]
+            if (w["speaker"] != cur[-1]["speaker"] or gap >= PAUSE or last in ENDS
+                    or (last in ",，、" and gap >= COMMA)):
+                out.append(cur)
+                cur = []
         cur.append(w)
     return out + ([cur] if cur else [])
 
@@ -91,6 +119,14 @@ def expand(text, ids, a, b):
     return out
 
 
+def numbers(text, allowed):
+    """"1-3 7" -> [1, 2, 3, 7]: the allowed ones."""
+    out = []
+    for x, y in re.findall(r"(\d+)(?:\s*[-–]\s*(\d+))?", str(text)):
+        out += [i for i in range(int(x), min(int(y or x), int(x) + 5000) + 1) if i in allowed]
+    return out
+
+
 def found_json(msg):
     content = re.sub(r"<think>.*?</think>", "", msg.get("content") or "", flags=re.S)
     mm = re.search(r"\{.*\}", content, re.S)
@@ -108,7 +144,8 @@ def clean_cast(chars):
         if re.fullmatch(r"[A-Z]+", i) and i not in seen | {"XM", "XW"}:
             seen.add(i)
             out.append(dict(id=i, name=str(c.get("name") or "").strip(), role=str(c.get("role") or "").strip(),
-                            gender=str(c.get("gender") or "unknown").strip().lower()))
+                            gender=str(c.get("gender") or "unknown").strip().lower(),
+                            looks=str(c.get("looks") or "").strip()))
     return out
 
 
@@ -142,6 +179,50 @@ def by_voice(who, votes, prints):
     return out
 
 
+def by_ear(who, votes, prints, ph, pitch, crowd=()):
+    """Phrases every answer gave to the wrong voice: the frame showed the listener or the next shot, and the answers
+    followed it. A phrase of EAR_S and more that sounds like a main character (MAIN phrases all the answers agree on;
+    cosine EAR_COS, the pitch within EAR_PITCH of his median) and not like its own (lower by EAR_GAP; OWN phrases) is
+    the main character's. A character's voice is the mean of his agreed phrases without the phrase itself and without
+    those closer to a main character than to him - they may be the same mistake (four of a shadow soldier's eight
+    phrases were the hero's thoughts, spoken over the beast's picture). The fingerprint alone is not enough: a woman
+    announcing in a hall was as close to the hero as his own phrases are, at a pitch a third above his.
+    `pitch`: Hz per phrase, `crowd`: ids that are not one person. -> {number: id} of the changes"""
+    import statistics
+
+    import numpy as np
+
+    def unit(v):
+        return v / (np.linalg.norm(v) or 1.0)
+
+    p = {i: np.array(v) for i, v in prints.items() if who.get(i) not in (None, *crowd)}
+    mine = defaultdict(list)
+    for i in p:
+        if len(set(votes.get(i, []))) == 1:
+            mine[who[i]].append(i)
+    main = {c: unit(sum(p[i] for i in ns)) for c, ns in mine.items() if len(ns) >= MAIN}
+    usual = {c: statistics.median(hz) for c in main if (hz := [pitch[i - 1] for i in mine[c] if pitch[i - 1]])}
+
+    def own(i, without, least):
+        ns = [j for j in mine[who[i]] if j not in without]
+        return float(p[i] @ unit(sum(p[j] for j in ns))) if len(ns) >= least else None
+
+    def other(i):
+        return max(((float(p[i] @ m), c) for c, m in main.items() if c != who[i]), default=(0.0, None))
+
+    doubt = {i for ns in mine.values() for i in ns
+             if (s := own(i, {i}, OWN - 1)) is not None and other(i)[0] >= max(0.5, s)}
+    out = {}
+    for i in p:
+        if len(mine[who[i]]) >= OWN and ph[i - 1][-1]["end"] - ph[i - 1][0]["start"] >= EAR_S:
+            s, (best, c) = own(i, doubt | {i}, 3), other(i)
+            hz = pitch[i - 1]
+            if (s is not None and best >= EAR_COS and best - s >= EAR_GAP and hz and c in usual
+                    and max(hz / usual[c], usual[c] / hz) <= EAR_PITCH):
+                out[i] = c
+    return out
+
+
 def fill(who, ph):
     """A phrase the model left out: its voice group's most frequent character, else the nearest phrase's."""
     by = defaultdict(Counter)
@@ -155,12 +236,29 @@ def fill(who, ph):
     return full, missing
 
 
-def split_others(who, ph, cast):
-    """"Another man / woman" is not one person: one entry per voice group (XM@SPK_07). -> (who, cast)"""
-    other = {c["id"]: c for c in OTHER}
-    who = {i: f"{c}@{ph[i - 1][0]['speaker'].rstrip('?')}" if c in other else c for i, c in who.items()}
-    extra = [dict(other[k.split("@")[0]], id=k) for k in sorted({c for c in who.values() if "@" in c})]
-    return who, [c for c in cast if c["id"] not in other] + extra
+def bit_ids(cast):
+    """Ids that are not one person: another man / woman, a man / woman in the crowd."""
+    return {c["id"] for c in cast if c["id"] in ("XM", "XW") or re.search(r"\bcrowd\b", c["name"].lower())}
+
+
+def split_others(who, ph, cast, people=()):
+    """"Another man / woman" and "a man in the crowd" are not one person: one entry per person as GLM sorted them
+    (people: [{"name", "gender", "phrases"}]), the rest one per voice group (XM@SPK_07). -> (who, cast)"""
+    by_id = {c["id"]: c for c in cast}
+    bits = bit_ids(cast)
+    left = {i for i, c in who.items() if c in bits}
+    who, extra = dict(who), []
+    for n, p in enumerate(people, 1):
+        mine = [i for i in dict.fromkeys(numbers(p.get("phrases") or "", left)) if i in left]
+        name = str(p.get("name") or "").strip()
+        if mine and name:
+            extra.append(dict(id=f"P@{n}", name=name, role="a bit part", gender=str(p.get("gender") or "").lower()))
+            left -= set(mine)
+            who.update(dict.fromkeys(mine, f"P@{n}"))
+    for i in sorted(left):
+        who[i] = f"{who[i]}@{ph[i - 1][0]['speaker'].rstrip('?')}"
+    extra += [dict(by_id[k.split("@")[0]], id=k) for k in sorted({who[i] for i in left})]
+    return who, [c for c in cast if c["id"] not in bits] + extra
 
 
 def labels_of(who, ph):
@@ -207,6 +305,57 @@ def pitches(ph, stem):
         return list(ex.map(one, ph))
 
 
+def frame(video, u):
+    """The middle of the phrase as a data URL; None when the file has no picture there."""
+    t = (u[0]["start"] + u[-1]["end"]) / 2
+    try:
+        r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t:.2f}", "-i", video, "-frames:v", "1", "-vf",
+                            "scale=512:-2", "-f", "image2", "-c:v", "mjpeg", "-"], capture_output=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return "data:image/jpeg;base64," + base64.b64encode(r.stdout).decode() if r.stdout else None
+
+
+def looks(ph, video, saved, request, join, lock):
+    """{"number": "young man in a green jacket, mouth open"}: who is on screen while a phrase is spoken. A model that
+    takes no pictures or a file without video: whatever there is ({}) - the script then decides alone."""
+    have, off = saved.setdefault("looks", {}), threading.Event()
+
+    def one(ns):
+        shots = [] if off.is_set() else [(n, f) for n in ns if (f := frame(video, ph[n - 1]))]
+        if not shots:
+            return
+        parts = [dict(type="text", text=(
+            "One video frame per spoken phrase, in order. For each phrase: who is on screen, described in 3-7 words by "
+            "what stays the same (age, sex, hair, build, clothes; a creature as what it is) - the same words for the "
+            "same person every time - and whether the mouth is open as in speech. Several people: the one who speaks. "
+            'Nobody\'s face visible: "not visible". Reply with JSON only: {"1": {"who": "...", "mouth_open": true}, '
+            '...} - every phrase number once.'))]
+        for n, f in shots:
+            parts += [dict(type="text", text=f"Phrase {n}: {join.join(w['word'].strip() for w in ph[n - 1])}"),
+                      dict(type="image_url", image_url=dict(url=f))]
+        try:
+            d = request([dict(role="user", content=parts)], f"frames {ns[0]}-{ns[-1]}", 4000) or {}
+        except urllib.error.HTTPError as e:
+            if e.code not in (400, 413, 415, 422):
+                raise
+            off.set()
+            print(f"the model takes no pictures (HTTP {e.code}): the script decides alone", flush=True)
+            return
+        new = {str(n): f"{str(x['who']).strip()}, mouth {'open' if x.get('mouth_open') else 'closed'}"
+               for n, _ in shots if isinstance(x := d.get(str(n)), dict) and x.get("who")}
+        with lock:
+            have.update(new)
+
+    for _ in range(LOOK_PASSES):
+        todo = [n for n in range(1, len(ph) + 1) if str(n) not in have]
+        if not todo or off.is_set():
+            break
+        with ThreadPoolExecutor(WORKERS) as ex:
+            list(ex.map(one, [todo[i:i + LOOK] for i in range(0, len(todo), LOOK)]))
+    return have
+
+
 def fingerprints(ph, D, python):
     """{number: CAM++ fingerprint} of the phrases of 0.5 s and more (dub_voiceprints.py in its own environment);
     {} when it cannot be made - the majority then stands."""
@@ -233,6 +382,7 @@ def main():
     ap.add_argument("--lang", default="en")
     ap.add_argument("--title", default="")
     ap.add_argument("--voiceprint-python", default="", help="Python of envs/nemotron: the voice decides split votes")
+    ap.add_argument("--video", default="", help="the source: one frame per phrase shows who speaks")
     args = ap.parse_args()
     D, wpath = Path(args.set_dir), Path(args.words)
     words = sorted((w for w in json.loads(wpath.read_text())), key=lambda w: w["start"])
@@ -255,13 +405,7 @@ def main():
 
     save()
     join = "" if args.lang == "zh" else " "
-    script = "\n".join(
-        f"{i} [{int(u[0]['start'] // 60)}:{u[0]['start'] % 60:04.1f}] {u[0]['speaker'].replace('SPK_', 'g')} "
-        f"{f'{p}Hz' if p else '-'}: {join.join(w['word'].strip() for w in u)}"
-        for i, (u, p) in enumerate(zip(ph, saved["pitch"]), 1))
-    head = (f"Programme ({SRC_LANG.get(args.lang, args.lang)}): {args.title or '-'}\n\nThe whole script, {len(ph)} "
-            f"phrases:\n{script}\n\n")
-    glm = GLM(MODEL, workers=WORKERS, n_jobs=1 + VOTES * (len(ph) // BLOCK + 1), approved=True)
+    glm = GLM(MODEL, workers=WORKERS, n_jobs=3 + VOTES * (len(ph) // BLOCK + 1) + len(ph) // LOOK, approved=True)
     stop = threading.Event()
 
     def live():
@@ -272,41 +416,69 @@ def main():
 
     threading.Thread(target=live, daemon=True).start()
 
+    def request(messages, what, max_tokens, good=lambda d: d, reply=None):
+        """One request, logged -> what `good` makes of its JSON (None: no usable answer)."""
+        t0 = time.perf_counter()
+        r = glm.chat(messages, max_tokens=max_tokens, reasoning_effort="low")
+        c = r["choices"][0]
+        res = good(found_json(c["message"]))
+        with lock:
+            saved["tries"].append(dict(purpose=what, seconds=round(time.perf_counter() - t0 - glm.queued_s(), 1),
+                                       usage=r.get("usage"), finish=c.get("finish_reason"),
+                                       content=c["message"].get("content"), ok=res is not None))
+            save()
+            print(f"  {what}: {saved['tries'][-1]['seconds']} s, {(r.get('usage') or {}).get('completion_tokens')} "
+                  f"tokens, {'ok' if res is not None else 'no answer'} ({c.get('finish_reason')})", flush=True)
+        if reply is not None:
+            reply.update(c["message"])
+        return res
+
     def ask(system, user, good, what, max_tokens):
         """One answer that `good` accepts. Out of tokens while reasoning: once more with those notes."""
         notes = ""
         for _ in range(3):
-            t0 = time.perf_counter()
             body = user + (f"\n\nYour notes from an earlier pass (they stop before the answer):\n{notes}\n\nNow give "
                            "the JSON, without further analysis." if notes else "")
-            r = glm.chat([{"role": "system", "content": system}, {"role": "user", "content": body}],
-                         max_tokens=max_tokens, reasoning_effort="low")
-            c = r["choices"][0]
-            msg = c["message"]
-            res = good(found_json(msg))
-            with lock:
-                saved["tries"].append(dict(purpose=what, seconds=round(time.perf_counter() - t0 - glm.queued_s(), 1),
-                                           usage=r.get("usage"), finish=c.get("finish_reason"),
-                                           content=msg.get("content"), ok=res is not None))
-                save()
-            print(f"  {what}: {saved['tries'][-1]['seconds']} s, {(r.get('usage') or {}).get('completion_tokens')} "
-                  f"tokens, {'ok' if res is not None else 'no answer'} ({c.get('finish_reason')})", flush=True)
+            msg = {}
+            res = request([{"role": "system", "content": system}, {"role": "user", "content": body}], what, max_tokens,
+                          good, msg)
             if res is not None:
                 return res
             notes = (msg.get("reasoning_content") or "")[-30000:]
         return None
 
+    seen = looks(ph, args.video, saved, request, join, lock) if args.video else {}
+    if args.video:
+        save()
+        print(f"who is on screen: {len(seen)} of {len(ph)} phrases", flush=True)
+    rules = RULES + (LOOK_RULES if seen else "")
+
+    def line(i):
+        u, p = ph[i - 1], saved["pitch"][i - 1]
+        return (f"{i} [{int(u[0]['start'] // 60)}:{u[0]['start'] % 60:04.1f}] {u[0]['speaker'].replace('SPK_', 'g')} "
+                f"{f'{p}Hz' if p else '-'}: {join.join(w['word'].strip() for w in u)}"
+                f"{f' [{seen[str(i)]}]' if str(i) in seen else ''}")
+
+    script = "\n".join(line(i) for i in range(1, len(ph) + 1))
+    head = (f"Programme ({SRC_LANG.get(args.lang, args.lang)}): {args.title or '-'}\n\nThe whole script, {len(ph)} "
+            f"phrases:\n{script}\n\n")
+
     if not saved["cast"]:
         system = ("You prepare the cast of a TV programme for dubbing: every character gets one voice of his own.\n"
-                  + RULES + "\nList every person who speaks. A person called by different names (a name, a title, "
+                  + rules + "\nList every person who speaks. A person called by different names (a name, a title, "
                   "'father', 'the captain') is ONE entry; say all the names in the role. Different people are never "
-                  "one entry: an announcer, a doctor, a nurse, a thug, a fan are each their own, and people in a crowd "
-                  "are 'Man in the crowd' and 'Woman in the crowd', never a named character or his follower. Then "
+                  "one entry: a narrator, an announcer, a doctor, a nurse, a thug, a fan are each their own, and "
+                  "people in a crowd are 'Man in the crowd' and 'Woman in the crowd', never a named character or his "
+                  "follower. Nobody may be missing because the script never names him: an attacker, a monster, a "
+                  "hostage-taker, a guard. Find them scene by scene: the one who threatens, the one who is "
+                  "threatened, the one who begs for help and the one who comes to help are different people. Then "
                   "tell the story in "
                   "5-10 sentences with the names: who wants what, who is related to whom, secrets and wrong beliefs, "
                   "and in which time ranges the scenes play. Keep the reasoning short. Reply with JSON only: "
                   '{"characters": [{"id": "A", "name": "...", "role": "short role and relation to the others, in '
-                  'English", "gender": "man|woman|boy|girl|unknown"}], "story": "..."}; ids are capital letters.')
+                  'English", "gender": "man|woman|boy|girl|unknown"'
+                  + (', "looks": "how the frames describe him, every outfit"' if seen else "")
+                  + '}], "story": "..."}; ids are capital letters.')
 
         def good(d):
             c = clean_cast((d or {}).get("characters"))
@@ -318,10 +490,13 @@ def main():
         save()
     cast = saved["cast"]["characters"] + OTHER
     ids = {c["id"] for c in cast}
-    people = "\n".join(f"{c['id']} = {c['name']}: {c['role']} ({c['gender']})" for c in cast)
+    people = "\n".join(f"{c['id']} = {c['name']}: {c['role']} ({c['gender']})"
+                       + (f"; on screen: {c['looks']}" if c.get("looks") else "") for c in cast)
     system = ("You work out who says every phrase of a TV programme for dubbing: a phrase given to the wrong character "
-              "is heard in the wrong voice.\n" + RULES + "\nShouts about a character from the crowd, an announcement "
-              "or a staff answer are not the main characters' phrases. A man's phrase never goes to a woman or the "
+              "is heard in the wrong voice.\n" + rules + "\nShouts about a character from the crowd, an announcement "
+              "or a staff answer are not the main characters' phrases. In every scene first settle who is there: a "
+              "threat, the cry of the victim's family and the rescuer's words belong to different people, and a short "
+              "cry inside another one's speech is usually someone else's. A man's phrase never goes to a woman or the "
               "other way round (a low pitch is a man's; a high one can be a shouting man's too). Keep the reasoning "
               "short: one pass over the phrases, no re-checking. Reply with JSON only: "
               '{"phrases": "12-14A 15B 16-17A"} - number or range, then the character\'s id; every number asked for '
@@ -346,15 +521,35 @@ def main():
 
     with ThreadPoolExecutor(WORKERS) as ex:
         list(ex.map(block, [(ab, v) for v in range(VOTES) for ab in blocks(ph)]))
-    stop.set()
     who, votes = majority([saved["blocks"][k] for k in sorted(saved["blocks"], key=lambda k: k.split("/")[1])])
     if len(who) < 0.5 * len(ph):
         raise SystemExit(f"GLM named the speaker of {len(who)} of {len(ph)} phrases only")
     split = sorted(i for i, cs in votes.items() if len(set(cs)) > 1)
-    changed = by_voice(who, votes, fingerprints(ph, D, args.voiceprint_python)) if split and args.voiceprint_python \
-        else {}
-    who, missing = fill({**who, **changed}, ph)
-    who, cast = split_others(who, ph, cast)
+    prints = fingerprints(ph, D, args.voiceprint_python) if args.voiceprint_python else {}
+    changed = by_voice(who, votes, prints) if split else {}
+    who.update(changed)
+    heard = by_ear(who, votes, prints, ph, saved["pitch"], bit_ids(cast))
+    who, missing = fill({**who, **heard}, ph)
+    bits = sorted(i for i, c in who.items() if c in bit_ids(cast))
+    if len(bits) > 1 and not saved.get("people"):
+        system = ("You sort the bit parts of a TV programme for dubbing: everyone gets one voice of his own.\n" + rules
+                  + "\nThe phrases asked for belong to people outside the main cast. Group them by person: the same "
+                  "looks or the same scene and manner is one person; different looks or scenes far apart are different "
+                  "people. A phrase with nobody visible goes to the person of its scene it fits, else to a person of "
+                  "its own. Name each by what he is, 1-4 words without commas, every name different ('Monster', "
+                  "'Man with a phone', 'Guard at the gate'). Keep the reasoning short. Reply with JSON only: "
+                  '{"people": '
+                  '[{"name": "...", "gender": "man|woman|boy|girl", "phrases": "1-2 12-13"}]} - every number once.')
+
+        def good(d):
+            got = [p for p in (d or {}).get("people") or [] if isinstance(p, dict)]
+            return got if sum(len(numbers(p.get("phrases") or "", set(bits))) for p in got) >= 0.8 * len(bits) else None
+
+        saved["people"] = ask(system, head + f"Main cast:\n{people}\n\nStory: {saved['cast']['story']}\n\nSort these "
+                              "phrases by person:\n" + "\n".join(line(i) for i in bits), good, "bit parts", 8000) or []
+        save()
+    stop.set()
+    who, cast = split_others(who, ph, cast, saved.get("people") or [])
     labels = labels_of(who, ph)
     roles = describe(cast, labels)
     for i, u in enumerate(ph, 1):
@@ -370,12 +565,14 @@ def main():
     (D / "line_cast.json").write_text(json.dumps(dict(  # last: its presence means the words are relabelled
         characters=[dict(c, label=labels.get(c["id"]), phrases=n.get(c["id"], 0)) for c in cast],
         story=saved["cast"]["story"], missing=missing, split=split, by_voice=sorted(changed),
+        by_ear=sorted(heard),
         phrases=[dict(n=i, start=u[0]["start"], end=u[-1]["end"], diar=u[0]["speaker_diar"], label=labels[who[i]],
-                      pitch=saved["pitch"][i - 1], text=join.join(w["word"].strip() for w in u))
+                      pitch=saved["pitch"][i - 1], look=seen.get(str(i)), text=join.join(w["word"].strip() for w in u))
                  for i, u in enumerate(ph, 1)]), ensure_ascii=False, indent=1))
     part.unlink()
     print(f"{len(ph)} phrases, {len(labels)} characters, {len(missing)} without an answer, "
-          f"{len(split)} with different answers ({len(changed)} of them decided by the voice)")
+          f"{len(split)} with different answers ({len(changed)} of them decided by the voice), {len(heard)} given "
+          "to the main character they sound like")
     for k in sorted(roles):
         c = next(x for x, v in labels.items() if v == k)
         print(f"{k}: {roles[k]}   [{n[c]} phrases]")
