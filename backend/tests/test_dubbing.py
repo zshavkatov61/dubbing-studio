@@ -1481,3 +1481,70 @@ def test_bit_parts_sorted_by_person(line_cast):
     assert who == {1: "P@1", 2: "A", 3: "P@2", 4: "P@1", 5: "XM@SPK_00", 6: "B@SPK_00"}
     names = [r.split(",")[0] for r in line_cast.describe(cast, line_cast.labels_of(who, ph)).values()]
     assert sorted(names) == ["Another man", "Man in the crowd", "Man with a phone", "Monster", "Owen"]
+
+
+# --- voice / background in constant memory (gpu/scripts/dub_separate.py) ----------------------------------------
+
+
+@pytest.fixture
+def separate(monkeypatch):
+    import importlib
+
+    pytest.importorskip("numpy")  # not a backend dependency: uv run --with numpy pytest -k separate
+    scripts = Path(__file__).resolve().parents[2] / "gpu/scripts"
+    if not (scripts / "dub_separate.py").exists():
+        pytest.skip("gpu/scripts is not in this checkout (backend-only image)")
+    monkeypatch.syspath_prepend(str(scripts))
+    return importlib.import_module("dub_separate")
+
+
+@pytest.mark.parametrize("n", [500, 4000, 9000, 100_003])  # shorter than a segment, one segment, uneven tails
+def test_separate_streams_the_same_stems_as_the_whole_track(separate, n):
+    """stream_bag, piece by piece, equals the overlap-add done over the whole track at once (demucs.apply_model)."""
+    import numpy as np
+
+    seg, stride, shifts = 4000, 3000, [0, 700, separate.MAX_SHIFT]
+    weights = [[1, 0], [0, 1], [2, 1]]
+    x = np.random.default_rng(n).normal(size=(2, n)).astype(np.float32)
+    ramp = np.linspace(0.5, 1.5, seg, dtype=np.float32)  # the fake models depend on the place in the window
+    runs = [lambda c, k=k: np.stack([np.tanh(c * ramp * k), c * ramp + k]) for k in (1, 2, 3)]
+
+    def read(start, m):
+        out = np.zeros((2, m), np.float32)
+        a, b = max(0, start), min(n, start + m)
+        if b > a:
+            out[:, a - start : b - start] = x[:, a:b]
+        return out
+
+    weight = np.minimum(np.arange(1, seg + 1), np.arange(seg, 0, -1)).astype(np.float32) / (seg // 2)
+    expected = np.zeros((2, 2, n), np.float32)
+    for run, w, shift in zip(runs, weights, shifts, strict=True):
+        skip = separate.MAX_SHIFT - shift
+        total = n + skip
+        acc, acc_w = np.zeros((2, 2, total + seg), np.float32), np.zeros(total + seg, np.float32)
+        for off in range(0, total, stride):
+            size = min(seg, total - off)
+            left = (seg - size) // 2
+            acc[..., off : off + size] += weight[:size] * run(read(off - left - skip, seg))[..., left : left + size]
+            acc_w[off : off + size] += weight[:size]
+        expected += (acc[..., :total] / acc_w[:total])[..., skip:] * np.float32(w)[:, None, None]
+    expected /= np.float32([3, 2])[:, None, None]
+
+    pieces = list(separate.stream_bag(runs, weights, read, n, seg, shifts))
+    assert max(p.shape[-1] for p in pieces) <= stride
+    np.testing.assert_allclose(np.concatenate(pieces, -1), expected, atol=1e-6)
+
+
+def test_separate_pads_the_normalized_track_with_zeros(separate, tmp_path):
+    import numpy as np
+
+    x = np.random.default_rng(1).normal(0.3, 2, size=(1000, 2)).astype(np.float32)
+    (tmp_path / "mix").write_bytes(x.tobytes())
+    track = separate.RawTrack(tmp_path / "mix")
+    track.mean, track.std = separate.level(track)
+    mono = x.mean(1)
+    assert track.n == 1000
+    assert np.isclose(track.mean, mono.mean(), atol=1e-6) and np.isclose(track.std, mono.std(ddof=1), atol=1e-6)
+    got = track.read(-10, 1020)
+    assert not got[:, :10].any() and not got[:, 1010:].any()  # silence outside, not (0 - mean) / std
+    np.testing.assert_allclose(got[:, 10:1010], (x.T - track.mean) / track.std, atol=1e-6)
