@@ -823,6 +823,14 @@ class Runner:
         if res.get("failed"):
             raise LLMUnavailable(f"{res['failed']} lines not translated (LLM errors)")
 
+    def mark_stress(self, step, logfile):
+        """Russian word stress for the voice (stress_ru.json); before the GPU is taken, it only asks the LLM."""
+        text, out = self.DUB / "translate_glm_ru_log.json", self.DUB / "stress_ru.json"
+        if out.exists() and out.stat().st_mtime >= text.stat().st_mtime:
+            return
+        cmd = [self.py("dub"), self.S / "dub_stress.py", self.DUB, "--translations", text, "--approved"]
+        self.sh(cmd if llm_up() else [*cmd, "--no-llm"], step, logfile)  # without it: the dictionary only
+
     def st_tts(self, step, logfile, lang):
         info = self.DUB / "tts" / lang / "runs.json"
         if info.exists():
@@ -834,6 +842,8 @@ class Runner:
                 and "max_cer" in data
             ):
                 return
+        if lang == "ru":
+            self.mark_stress(step, logfile)
         self.need_gpu(10, step)
         self.sh(
             [
@@ -843,8 +853,8 @@ class Runner:
                 lang,
                 "--translations",
                 self.DUB / f"translate_glm_{lang}_log.json",
-                "--check-python",  # Uzbek lines are checked by Ovoz (its own env), the rest by Whisper
-                self.py("hf5"),
+                "--check-python",  # Uzbek is checked by Ovoz, Kyrgyz / Tajik / Turkmen by GigaAM, the rest by Whisper
+                self.py("hf4" if lang in ("ky", "tg", "tk") else "hf5"),
                 "--voiceprint-python",  # one voice per character: CAM++ fingerprints of the takes (envs/nemotron)
                 self.py("nemotron"),
             ],

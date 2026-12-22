@@ -6,7 +6,8 @@ from pathlib import Path
 
 LANG = {"ru": "Russian", "en": "English", "tr": "Turkish", "kk": "Kazakh (Cyrillic script)", "ar": "Arabic (Modern Standard, Arabic script)",
         "zh": "Mandarin Chinese (simplified)", "es": "Spanish", "de": "German", "fr": "French", "hi": "Hindi (Devanagari script, not romanized)",
-        "uz": "Uzbek (Latin script)"}
+        "uz": "Uzbek (Latin script)", "tg": "Tajik (Cyrillic script)", "tk": "Turkmen (Latin script)",
+        "ky": "Kyrgyz (Cyrillic script)"}
 # source languages of the episode (speech recognition: uz -> Ovoz pipeline, the 6 UN languages -> multilingual STT)
 SRC_LANG = {"uz": "Uzbek", "ru": "Russian", "en": "English", "zh": "Chinese", "ar": "Arabic", "fr": "French",
             "es": "Spanish"}
@@ -15,10 +16,13 @@ ADDRESS = {"uz": "Uzbek siz/sen", "ru": "Russian вы/ты", "fr": "French vous/
            "ar": "Arabic forms of address", "zh": "Chinese 您/你", "en": "English forms of address and titles"}
 # OmniVoice's own speaking rate, measured on round 1 (syllables per second; zh: characters per second)
 # OmniVoice's own speaking rate, units (syllables; zh characters) per second. uz measured 2026-12-08 on 40 lines
-# of three episodes with no duration given (median 6.6, p25-p75 6.2-7.1).
-RATE = {"ru": 5.9, "en": 4.8, "tr": 5.8, "kk": 5.6, "zh": 5.3, "es": 7.4, "de": 6.1, "fr": 6.9, "uz": 6.6}
+# of three episodes with no duration given (median 6.6, p25-p75 6.2-7.1). tg / tk / ky measured 2026-12-22 on 11 lines
+# of one slow speaker (4.7 / 4.9 / 4.9) and scaled by kk, which gave 4.9 there against its 5.6.
+RATE = {"ru": 5.9, "en": 4.8, "tr": 5.8, "kk": 5.6, "zh": 5.3, "es": 7.4, "de": 6.1, "fr": 6.9, "uz": 6.6,
+        "tg": 5.4, "tk": 5.6, "ky": 5.6}
 VOWELS = {"ru": "аеёиоуыэюя", "kk": "аәеёиоөуұүыіэюя", "tr": "aeıioöuü", "es": "aeiouáéíóúü",
-          "de": "aeiouäöüy", "fr": "aeiouyéèêàâîïôûù"}
+          "de": "aeiouäöüy", "tg": "аеёиоуэюяӣӯ", "tk": "aäeioöuüy", "ky": "аеёиоөуүыэюя",
+          "fr": "aeiouyéèêàâîïôûù"}
 ROLE_EN = {"SPK_00": "TV programme host (voice-over)", "SPK_02": "Shahlo, the main heroine, a woman",
            "SPK_03": "Shahlo's ex-husband, father of Sarvar and Sitora, a man",
            "SPK_04": "Azamat, a man, Shahlo's admirer", "SPK_05": "Sitora, Shahlo's teenage daughter",

@@ -138,6 +138,8 @@ if want models && [ "$SKIP_MODELS" != yes ]; then
   HF='from huggingface_hub import snapshot_download as download'
   MS='from modelscope import snapshot_download as download'
   fetch hf5 "Ovoz (STT Uzbek)" "$HF; download('ali10x/ovoz-stt-v1-600m')"
+  fetch hf4 "GigaAM-Multilingual v2 (check by ear: Kyrgyz, Tajik, Turkmen)" \
+    "$HF; download('ai-sage/GigaAM-Multilingual-v2', revision='rnnt')"
   fetch cohere "Cohere Transcribe 2.0 (STT English)" "$HF; download('CohereLabs/cohere-transcribe-2.0')"
   fetch qwenasr "Qwen3-ASR + forced aligner (STT ru/zh/fr/es)" \
     "$HF; download('Qwen/Qwen3-ASR-1.7B'); download('Qwen/Qwen3-ForcedAligner-0.6B')"

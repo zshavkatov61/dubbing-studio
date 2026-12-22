@@ -63,6 +63,18 @@ msgstr "Казахский"
 msgid "Turkish"
 msgstr "Турецкий"
 
+#: languages.py:25
+msgid "Kyrgyz"
+msgstr "Киргизский"
+
+#: languages.py:26
+msgid "Tajik"
+msgstr "Таджикский"
+
+#: languages.py:27
+msgid "Turkmen"
+msgstr "Туркменский"
+
 #: languages.py:29
 msgid "German"
 msgstr "Немецкий"

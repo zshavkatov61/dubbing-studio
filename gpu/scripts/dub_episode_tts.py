@@ -46,6 +46,7 @@ import soundfile as sf
 import torch
 
 sys.path.insert(0, str(Path(__file__).parent))
+from dub_stress import mark  # noqa: E402
 from dub_text import RATE, same_name, units  # noqa: E402
 
 ap = argparse.ArgumentParser()
@@ -56,7 +57,7 @@ ap.add_argument("--min-ref", type=float, default=2.0, help="shorter lines are vo
 ap.add_argument("--max-cer", type=float, default=0.15, help="a take less clear than this is generated again")
 ap.add_argument("--attempts", type=int, default=4, help="takes per line at most (+2 for lines under 1.5 s)")
 ap.add_argument("--limit", type=int, default=0)
-ap.add_argument("--check-python", default="", help="Python of envs/hf5: Uzbek lines are checked by Ovoz (asr_check_server.py)")
+ap.add_argument("--check-python", default="", help="Uzbek (envs/hf5, Ovoz), Kyrgyz, Tajik, Turkmen (envs/hf4, GigaAM): checked by asr_check_server.py")
 ap.add_argument("--voiceprint-python", default="",
                 help="Python of envs/nemotron: one voice per character (voiceprint_server.py, the consistency pass)")
 args = ap.parse_args()
@@ -73,6 +74,12 @@ if not mix_path.exists():
 mix = sf.read(str(mix_path), dtype="float32")[0] if mix_path.exists() else None
 src_key = "text_src" if "text_src" in m["lines"][0] else "text_uz"
 lines = sorted(m["lines"], key=lambda x: x["start"])
+# what the model is given to say: Russian with stress marks (dub_stress.py, which has chosen homographs by meaning; a
+# line it has not seen - edited since - gets the dictionary's marks here). The checks compare with the bare text.
+SAY = dict(tr)
+if args.lang == "ru":
+    marked = json.loads((D / "stress_ru.json").read_text()) if (D / "stress_ru.json").exists() else {}
+    SAY = {i: marked[i]["say"] if marked.get(i, {}).get("text") == t else mark(t) for i, t in tr.items()}
 
 
 def span(x, pad=(0.05, 0.1)):
@@ -261,7 +268,7 @@ for i, x in enumerate(lines[: args.limit or None]):
     refs += [(f"speaker{n}", pool[n][:2]) for n in order]
     if not refs:
         continue
-    jobs.append(dict(id=x["id"], text=tr[x["id"]], refs=refs, base=base, roomy=roomy, window=round(window, 2),
+    jobs.append(dict(id=x["id"], text=tr[x["id"]], say=SAY[x["id"]], refs=refs, base=base, roomy=roomy, window=round(window, 2),
                      short=roomy < 1.5))
 
 old = {}
@@ -277,15 +284,15 @@ tts = OmniVoice.from_pretrained("k2-fsa/OmniVoice", device_map="cuda:0", dtype=t
 SR = tts.sampling_rate
 LANG = {"ar": "arb"}.get(args.lang, args.lang)
 OVOZ = None
-if args.lang == "uz" and args.check_python:
+if args.lang in ("uz", "ky", "tg", "tk") and args.check_python:     # languages Whisper does not know (well)
     bench_bin = str(Path.home() / "stt_bench/bin")                  # Ovoz decodes audio with ffmpeg
-    OVOZ = subprocess.Popen([args.check_python, str(Path(__file__).parent / "asr_check_server.py")],
+    OVOZ = subprocess.Popen([args.check_python, str(Path(__file__).parent / "asr_check_server.py"), args.lang],
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
                             env={**os.environ, "PATH": bench_bin + os.pathsep + os.environ.get("PATH", "")})
     while (line := OVOZ.stdout.readline()) and not line.startswith("@@ready"):
         pass
     if not line:
-        raise SystemExit("the Ovoz check (asr_check_server.py) did not start")
+        raise SystemExit("the hearing check (asr_check_server.py) did not start")
     TMP = Path(tempfile.mkdtemp())
     asr = None
 else:
@@ -293,7 +300,7 @@ else:
                    device="cuda:0")
 WL = {"ru": "russian", "en": "english", "uz": "uzbek", "kk": "kazakh", "tr": "turkish", "zh": "chinese",
       "ar": "arabic", "es": "spanish", "fr": "french", "de": "german", "hi": "hindi"}
-print(f"OmniVoice + {'Ovoz' if OVOZ else 'Whisper'} loaded in {time.perf_counter() - t0:.1f} s", flush=True)
+print(f"OmniVoice + {('Ovoz' if args.lang == 'uz' else 'GigaAM') if OVOZ else 'Whisper'} loaded in {time.perf_counter() - t0:.1f} s", flush=True)
 HALLUCINATION = re.compile(r"(?i)субтитр|редактор субтитров|dimatorzok|amara\.org|subtitles by|thanks for watching"
                            r"|продолжение следует")
 
@@ -405,7 +412,7 @@ def voice(j, tries, best=None):
     takes = []
     for name, ref, dur, seed in tries:
         try:
-            y = synth(j["text"], ref, dur, seed)
+            y = synth(j["say"], ref, dur, seed)
         except Exception as e:                                        # OOM / model error: next take
             takes.append(dict(ref=name, dur=round(dur, 2), error=f"{type(e).__name__}: {e}"[:200]))
             torch.cuda.empty_cache()
@@ -430,7 +437,7 @@ def record(j, best, takes, t):
     if best is not None:
         sf.write(OUT / f"{j['id']}.wav", best[1], SR)
     runs[j["id"]] = dict(
-        id=j["id"], ref=best[2] if best else None, dur=round(best[3], 2) if best else None,
+        id=j["id"], say=j["say"], ref=best[2] if best else None, dur=round(best[3], 2) if best else None,
         audio_s=round(len(best[1]) / SR, 2) if best else 0, slot_s=j["base"], window_s=j["window"],
         cer=round(best[0], 3) if best else None, edge_misses=best[6] if best else None,
         foreign=best[7] if best else None,
@@ -464,7 +471,8 @@ for k, j in enumerate(jobs):
     p = OUT / f"{j['id']}.wav"
     prev = old.get(j["id"])
     same_check = prev and ("foreign" in prev or SRC_I is None)     # voiced with the accent check (or none applies)
-    if p.exists() and same_check and prev.get("error") is None and prev.get("edge_misses") is not None:
+    same_text = prev and prev.get("say", j["text"]) == j["say"]    # not voiced yet with these stress marks: again
+    if p.exists() and same_check and same_text and prev.get("error") is None and prev.get("edge_misses") is not None:
         if prev.get("cer") is not None and prev["cer"] <= args.max_cer and not prev["edge_misses"]:
             runs[j["id"]] = prev                                      # voiced and checked before
             continue
@@ -499,7 +507,7 @@ for j in again:
     if BEST[j["id"]] is None:                                         # nothing came out (2026-12-08: "Ох, ох, вот это
         plain = re.sub(r"(\.\.\.|…)+", ".", j["text"]).strip()       # да..." empty in every take): plain text too
         tries += [(name, ref, j["roomy"], 2) for name, ref in (refs[:1] + j["refs"][:2])]
-        j = {**j, "text": plain}
+        j = {**j, "text": plain, "say": plain}
     best, takes = voice(j, tries, BEST[j["id"]])
     if best is None:
         continue

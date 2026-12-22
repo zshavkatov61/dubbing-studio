@@ -1,6 +1,7 @@
 """Dubbing app: API rules, step planning, the runner's step loop (scripts stubbed), the worker restart handler.
 No external services: storage, Celery and the GPU scripts are replaced with fakes."""
 
+import json
 import os
 import time
 from pathlib import Path
@@ -809,6 +810,57 @@ def test_job_message_delivered_twice_runs_once(user):
     assert run.call_count == 1
 
 
+def test_glm_runs_spread_over_the_keys(tmp_path):
+    """3 languages, 3 keys: a key each, 8 requests on every key; a blocked key hands its run to another one and gets a
+    run back later; more keys than languages: the rest idle; an older run's own ledger entries stay on its key."""
+    import sys
+
+    scripts = Path(__file__).resolve().parents[2] / "gpu/scripts"
+    if not (scripts / "glm_client.py").exists():  # the Docker test image holds backend/ only
+        pytest.skip("gpu/scripts is not in this checkout (backend-only image)")
+    sys.path.insert(0, str(scripts))
+    import glm_client
+
+    ledger = tmp_path / "glm_slots.json"
+    runs = [glm_client.Slots(tmp_path) for _ in range(3)]
+
+    def keys(slots, n=3):
+        got = []
+        for s in slots:
+            got.append(s.acquire("probe", 1.0, poll=0.01, n_keys=n)[1])
+            s.release("probe")
+        return got
+
+    assert sorted(keys(runs)) == [0, 1, 2]
+    for s in runs:  # every key has its own 8 slots: 24 requests start without waiting
+        for i in range(8):
+            assert s.acquire(f"{s.run}-{i}", 1.0, poll=0.01, n_keys=3)[0] < 1
+    assert runs[0].snapshot() == (24, 0)
+    for s in runs:
+        for i in range(8):
+            s.release(f"{s.run}-{i}")
+
+    lost = keys(runs)[0]
+    assert runs[0].block(lost, 3, 60) != lost
+    after = keys(runs)
+    assert lost not in after and sorted(after.count(k) for k in set(after)) == [1, 2]
+    state = json.loads(ledger.read_text())
+    state["blocked"] = {}  # the time is up
+    ledger.write_text(json.dumps(state))
+    keys(runs)
+    assert sorted(keys(runs)) == [0, 1, 2]
+
+    for k in range(3):  # every key failed: still one to try, nobody hangs
+        runs[0].block(k, 3, 60 + k)
+    assert set(keys(runs)) == {0}
+
+    ledger.unlink()
+    assert keys([glm_client.Slots(tmp_path)], n=5) == [0]
+    old = [{"pid": os.getpid(), "id": f"old{i}", "since": 0} for i in range(8)]  # written by the code before
+    ledger.write_text(json.dumps({"inflight": old, "waiting": [], "last_start": 0, "key": 0}))
+    assert keys([glm_client.Slots(tmp_path)]) == [1]
+
+
 def test_glm_slots_shared_limit_and_older_first(tmp_path):
     """glm_client: never more than 8 requests in flight per key; a waiting request of the older run goes first."""
     import sys
@@ -1604,3 +1656,35 @@ def test_the_pitch_tells_the_gender_only_when_the_cast_does_not(monkeypatch):
     assert text.heard_gender("Fan", {**her, "speech_s": 1.2}) is None
     assert text.heard_gender("Fan", {"gender_guess": None, "median_f0_hz": None, "speech_s": 9}) is None
     assert text.heard_gender("Fan", None) is None
+
+
+def test_every_russian_word_the_dictionary_knows_gets_its_stress(monkeypatch):
+    stress = _gpu_script("dub_stress", monkeypatch)
+    say = stress.mark("Но в этом коротком мире человек живёт. Кто-нибудь!")  # noqa: RUF001
+    assert stress.mark("потеряв, точнее") == "потеря\u0301в, точне\u0301е"  # noqa: RUF001 - forms derived from the tables
+    assert say == "Но в э\u0301том коро\u0301тком ми\u0301ре челове\u0301к живёт. Кто\u0301-нибудь!"  # noqa: RUF001
+    assert stress.mark(say) == say  # marked by hand: left as it is
+    assert stress.mark("В 2024 году мы шли в лесу.") == "В 2024 году\u0301 мы шли в лесу\u0301."  # noqa: RUF001
+    assert stress.mark("в связи с этим").startswith("в связи\u0301 с")  # noqa: RUF001
+
+
+def test_a_homograph_is_marked_only_when_both_answers_agree(monkeypatch):
+    stress = _gpu_script("dub_stress", monkeypatch)
+    text = "Безопасность страны."
+    (start, _, readings), *_ = [s for s in stress.spots(text) if len(s[2]) > 1]
+    right = next(k for k, r in enumerate(readings) if r[0] == 5)
+    assert stress.mark(text) == "Безопа\u0301сность страны."  # noqa: RUF001 - nobody chose: as before
+
+    class Client:
+        def __init__(self, letters):
+            self.letters = iter(letters)
+
+        def chat(self, *_, **__):
+            return {"choices": [{"message": {"content": f'{{"1": "{next(self.letters)}"}}'}}]}
+
+    letters = "ABCDEFGH"
+    both = Client([letters[right], letters[len(readings) - 1 - right]])  # the second time the options are reversed
+    chosen, asked = stress.choose({"L1": text}, both, workers=1)
+    assert asked == 1 and chosen == {"L1": {start: right}}
+    assert stress.mark(text, chosen["L1"]) == "Безопа\u0301сность страны\u0301."  # noqa: RUF001
+    assert stress.choose({"L1": text}, Client("AA"), workers=1)[0] == {}

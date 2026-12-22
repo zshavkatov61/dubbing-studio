@@ -57,6 +57,7 @@ ENVS = {
 # (cache, repo id, what for)
 MODELS = [
     ("hf", "ali10x/ovoz-stt-v1-600m", "STT Uzbek"),
+    ("hf", "ai-sage/GigaAM-Multilingual-v2", "voicing check ky/tg/tk"),
     ("hf", "CohereLabs/cohere-transcribe-2.0", "STT English"),
     ("hf", "Qwen/Qwen3-ASR-1.7B", "STT ru/zh/fr/es"),
     ("hf", "Qwen/Qwen3-ForcedAligner-0.6B", "word timestamps"),

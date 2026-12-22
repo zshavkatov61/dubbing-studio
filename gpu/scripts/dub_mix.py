@@ -38,7 +38,7 @@ args = ap.parse_args()
 D = Path(args.set_dir)
 FF = str(Path.home() / "stt_bench/bin/ffmpeg")
 ISO3 = {"ru": "rus", "en": "eng", "uz": "uzb", "tr": "tur", "kk": "kaz", "zh": "zho", "ar": "ara", "es": "spa",
-        "de": "deu", "fr": "fra", "hi": "hin"}
+        "de": "deu", "fr": "fra", "hi": "hin", "tg": "tgk", "tk": "tuk", "ky": "kir"}
 m = json.loads((D / "manifest.json").read_text())
 TTS = D / "tts" / args.lang
 tts_info = json.loads((TTS / "runs.json").read_text())
