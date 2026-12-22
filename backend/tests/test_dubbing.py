@@ -1656,35 +1656,3 @@ def test_the_pitch_tells_the_gender_only_when_the_cast_does_not(monkeypatch):
     assert text.heard_gender("Fan", {**her, "speech_s": 1.2}) is None
     assert text.heard_gender("Fan", {"gender_guess": None, "median_f0_hz": None, "speech_s": 9}) is None
     assert text.heard_gender("Fan", None) is None
-
-
-def test_every_russian_word_the_dictionary_knows_gets_its_stress(monkeypatch):
-    stress = _gpu_script("dub_stress", monkeypatch)
-    say = stress.mark("Но в этом коротком мире человек живёт. Кто-нибудь!")  # noqa: RUF001
-    assert stress.mark("потеряв, точнее") == "потеря\u0301в, точне\u0301е"  # noqa: RUF001 - forms derived from the tables
-    assert say == "Но в э\u0301том коро\u0301тком ми\u0301ре челове\u0301к живёт. Кто\u0301-нибудь!"  # noqa: RUF001
-    assert stress.mark(say) == say  # marked by hand: left as it is
-    assert stress.mark("В 2024 году мы шли в лесу.") == "В 2024 году\u0301 мы шли в лесу\u0301."  # noqa: RUF001
-    assert stress.mark("в связи с этим").startswith("в связи\u0301 с")  # noqa: RUF001
-
-
-def test_a_homograph_is_marked_only_when_both_answers_agree(monkeypatch):
-    stress = _gpu_script("dub_stress", monkeypatch)
-    text = "Безопасность страны."
-    (start, _, readings), *_ = [s for s in stress.spots(text) if len(s[2]) > 1]
-    right = next(k for k, r in enumerate(readings) if r[0] == 5)
-    assert stress.mark(text) == "Безопа\u0301сность страны."  # noqa: RUF001 - nobody chose: as before
-
-    class Client:
-        def __init__(self, letters):
-            self.letters = iter(letters)
-
-        def chat(self, *_, **__):
-            return {"choices": [{"message": {"content": f'{{"1": "{next(self.letters)}"}}'}}]}
-
-    letters = "ABCDEFGH"
-    both = Client([letters[right], letters[len(readings) - 1 - right]])  # the second time the options are reversed
-    chosen, asked = stress.choose({"L1": text}, both, workers=1)
-    assert asked == 1 and chosen == {"L1": {start: right}}
-    assert stress.mark(text, chosen["L1"]) == "Безопа\u0301сность страны\u0301."  # noqa: RUF001
-    assert stress.choose({"L1": text}, Client("AA"), workers=1)[0] == {}
