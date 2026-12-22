@@ -1594,3 +1594,13 @@ def test_a_name_in_the_other_alphabet_is_not_a_translation(monkeypatch):
     assert not text.same_name("Stop!", "Стоп!")  # too short to tell a name from a word
     assert not text.same_name("Hayot chiroyli", "Жизнь прекрасна")
     assert not text.same_name("Sinimedia.", "电影媒体")
+
+
+def test_the_pitch_tells_the_gender_only_when_the_cast_does_not(monkeypatch):
+    text = _gpu_script("dub_text", monkeypatch)
+    her = {"gender_guess": "female", "median_f0_hz": 197.2, "speech_s": 66.9}
+    assert text.heard_gender("Narrator (voice-over), unnamed reflective speaker", her) == "woman"
+    assert text.heard_gender("Captain Owen, a man", her) is None  # a shouting man measures high: the cast is right
+    assert text.heard_gender("Fan", {**her, "speech_s": 1.2}) is None
+    assert text.heard_gender("Fan", {"gender_guess": None, "median_f0_hz": None, "speech_s": 9}) is None
+    assert text.heard_gender("Fan", None) is None

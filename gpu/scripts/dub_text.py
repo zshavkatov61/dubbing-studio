@@ -42,6 +42,19 @@ def units(text, lang):
     return None
 
 
+GENDER = re.compile(r"\ba (man|woman|boy|girl)\b")
+
+
+def heard_gender(desc, speaker):
+    """"man" / "woman" by the pitch of the voice when the cast names no gender, else None. speaker = the manifest's
+    entry (median_f0_hz, gender_guess, speech_s). Only a hint: shouting men measure as women, so what the cast says is
+    never overruled, and under 3 s of speech nothing is said."""
+    guess = {"male": "man", "female": "woman"}.get((speaker or {}).get("gender_guess"))
+    if GENDER.search(desc) or not guess or (speaker.get("speech_s") or 0) < 3:
+        return None
+    return guess
+
+
 CYR_LAT = dict(zip("абвгдезийклмнопрстуфхцыэёўқғҳіңөүұә", "abvgdeziyklmnoprstufhsieeoqghinouua", strict=True)) | {
     "ж": "j", "ч": "ch", "ш": "sh", "щ": "sh", "ю": "yu", "я": "ya", "ь": "", "ъ": ""}
 

@@ -29,7 +29,8 @@ import threading
 import time
 from pathlib import Path
 
-from dub_text import (ADDRESS, LANG, ROLE_EN, SRC_LANG, as_question, ctx_lines, episode_script, is_question, mmss,  # noqa: E501
+from dub_text import (ADDRESS, GENDER, LANG, ROLE_EN, SRC_LANG, as_question, ctx_lines, episode_script,  # noqa: E501
+                      heard_gender, is_question, mmss,
                       src_text, target_range, units)
 from glm_client import make_client
 
@@ -81,10 +82,17 @@ if args.roles:                                           # this episode's cast (
     ROLE_EN.clear()                                      # in a cast block, short "Name [gender]" labels everywhere else
     ROLE_EN.update(json.loads(Path(args.roles).read_text()))
     LABEL = {}
-    for k, desc in ROLE_EN.items():
-        g = re.search(r"\ba (man|woman|boy|girl)\b", desc)
+    voices = json.loads((Path(args.set_dir) / "manifest.json").read_text()).get("speakers", {})
+    for k, desc in list(ROLE_EN.items()):
+        g = GENDER.search(desc)
+        # 2026-12-22: "Narrator, unnamed" of an Uzbek monologue (no grammatical gender) was a woman of 197 Hz and spoke
+        # as a man in Russian: the pitch was measured, but the translator never saw it
+        heard = heard_gender(desc, voices.get(k))
+        if heard:
+            ROLE_EN[k] = (f"{desc}; gender not named, by the voice probably a {heard} "
+                          f"(median pitch {voices[k]['median_f0_hz']:.0f} Hz)")
         short = " ".join(re.split(r"[(:;/]", desc.split(",")[0])[0].split()[:4]) or k
-        LABEL[k] = f"{short} [{g.group(1) if g else '?'}]"
+        LABEL[k] = f"{short} [{g.group(1) if g else heard + ', by the voice' if heard else '?'}]"
     seen = {}
     for k, v in LABEL.items():                           # two labels with the same short name -> add the label
         seen.setdefault(v, []).append(k)
@@ -105,6 +113,9 @@ SYSTEM = ("You are a professional dubbing adapter for a TV docu-drama. You turn 
           "each comes with its own scene context, speaker, emotion and length range.\n"
           "Rules:\n- Keep the meaning, intent, emotion and register; keep names; keep polite vs familiar address "
           "(" + ADDRESS[args.src] + ") in the way {lang} speakers would express it.\n"
+          "- Grammatical gender: what a speaker says about himself or herself (verbs, adjectives) agrees with the "
+          "gender given for that speaker, in every line, even when the " + SRC + " words do not show it. When it is "
+          "given 'by the voice', follow it unless the script clearly says otherwise.\n"
           "- Sound like real people talking, not like a written translation; adapt idioms.\n"
           "- The " + SRC + " text is speech-recognition output and may contain recognition errors: infer the intended "
           "words from context. Its punctuation is unreliable too: end a question with '?' and an exclamation with '!' "
