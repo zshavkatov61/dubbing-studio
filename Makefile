@@ -235,5 +235,11 @@ gpu-setup:  ## GPU host: model environments, tools, diarization files and model 
 gpu-check:  ## GPU host: is everything the pipeline steps need in place? (ARGS=--quick skips the import tests)
 	@python3 scripts/gpu_check.py $(ARGS)
 
+# The first signal makes the worker take no new jobs, but by itself it would wait for the running ones (hours). The
+# second one goes to the processes that run them (setproctitle: "[celeryd: gpu@host:ForkPoolWorker-1]"): their steps
+# stop and the new worker continues the jobs from what is saved.
 gpu-restart:
-	@pkill -TERM -u "$$(id -u)" -f '[c]elery -A config worker -Q' && echo "Stopping the GPU worker; cron starts it again within a minute (make gpu-status)." || echo "No GPU worker was running; cron starts one within a minute."
+	@if pkill -TERM -u "$$(id -u)" -f '[c]elery -A config worker -Q'; then \
+	  sleep 3; pkill -TERM -u "$$(id -u)" -f '[c]eleryd: gpu@.*ForkPoolWorker' || true; \
+	  echo "Stopping the GPU worker; cron starts it again within a minute, running jobs continue by themselves (make gpu-status)."; \
+	else echo "No GPU worker was running; cron starts one within a minute."; fi
