@@ -42,6 +42,23 @@ def units(text, lang):
     return None
 
 
+CYR_LAT = dict(zip("абвгдезийклмнопрстуфхцыэёўқғҳіңөүұә", "abvgdeziyklmnoprstufhsieeoqghinouua", strict=True)) | {
+    "ж": "j", "ч": "ch", "ш": "sh", "щ": "sh", "ю": "yu", "я": "ya", "ь": "", "ъ": ""}
+
+
+def same_name(src, tgt):
+    """The translation is only the original written in the other alphabet ("Sinimedia." - "Синимедиа"): one or two
+    words, 6 letters or more (a shorter match can be a word: "Stop!" - "Стоп!")."""
+    from difflib import SequenceMatcher
+
+    def latin(s):
+        return re.sub(r"[^a-z]", "", "".join(CYR_LAT.get(c, c) for c in s.lower()))
+
+    a, b = latin(src), latin(tgt)
+    return (len(src.split()) <= 2 and min(len(a), len(b)) >= 6
+            and SequenceMatcher(None, a, b, autojunk=False).ratio() >= 0.85)
+
+
 def target_range(lang, dur):
     if lang not in RATE:
         return None

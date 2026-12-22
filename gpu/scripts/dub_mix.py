@@ -6,6 +6,9 @@ x1.15, pitch kept), may run 0.3 s into the next line rather than lose its last w
 Non-speech sound: Demucs puts laughter, applause, crowd reactions and shouts in the VOICE stem, so the original voice
 stem is kept everywhere except where words are spoken (ASR word times +-0.12 s, 40 ms fades) - the original speech
 goes, the laughter between and inside the lines stays (2026-12-04: ~110 s of laughter were lost in a comedy show).
+The ASR's word times are not exact: the mute runs on while the voice goes on without a dip (dub_gaps.py), and a gap
+shorter than 0.6 s is not opened at all (2026-12-22: scraps of the original words, up to -16 dBFS, clicked through the
+dub of a calm monologue at every short pause).
 Non-verbal lines ("о-о-о", "э-э" - dub_episode_tts.py kept_original) are not voiced: the original sound stays there.
 The whole mix is kept under -1 dBFS.
 Outputs: dub_<lang>.wav (44.1 kHz stereo), dub_<lang>.m4a, <name>.<lang>.mp4 (dubbed audio = track 1, original =
@@ -15,13 +18,12 @@ Usage: dub_mix.py <set dir> <lang> <input media> [--name episode] [--translation
 import argparse
 import json
 import subprocess
-from math import gcd
 from pathlib import Path
 
-import librosa
 import numpy as np
 import soundfile as sf
-from scipy.signal import resample_poly
+import soxr
+from dub_gaps import mute_spans
 
 ap = argparse.ArgumentParser()
 ap.add_argument("set_dir")
@@ -51,22 +53,22 @@ N = len(bg)
 voice = np.zeros(N, np.float32)
 
 
-def speech_gain():
-    """1 where the original voice stem may stay (no words), 0 under spoken words; 40 ms ramps at the edges."""
+def speech_gain(kept_lines):
+    """1 where the original voice stem may stay (no words), 0 under spoken words; 40 ms ramps at the edges. The words
+    of kept_lines (not voiced) are not muted: their original sound runs through without a cut."""
     g = np.ones(N, np.float32)
     words_path = Path(m["source"].get("transcript", ""))
     words_path = words_path if words_path.is_absolute() else Path.home() / "stt_bench" / words_path
     if not words_path.exists():
         for x in m["lines"]:                              # no word file: mute the whole lines
+            if x["id"] in kept_lines:
+                continue
             g[int(max(0, x["start"] - 0.12) * SR):int((x["end"] + 0.12) * SR)] = 0
         return g, "lines"
-    spans = sorted((max(0.0, w["start"] - 0.12), w["end"] + 0.12) for w in json.loads(words_path.read_text()))
-    merged = []
-    for a, b in spans:
-        if merged and a <= merged[-1][1] + 0.15:          # tiny gaps between words stay muted
-            merged[-1][1] = max(merged[-1][1], b)
-        else:
-            merged.append([a, b])
+    stay = [(x["start"], x["end"]) for x in m["lines"] if x["id"] in kept_lines]
+    words = [(w["start"], w["end"]) for w in json.loads(words_path.read_text())
+             if not any(a <= (w["start"] + w["end"]) / 2 <= b for a, b in stay)]
+    merged = mute_spans(words, vo, SR, stay)
     ramp = int(0.04 * SR)
     for a, b in merged:
         i, j = int(a * SR), min(N, int(b * SR))
@@ -80,6 +82,15 @@ def speech_gain():
     return g, "words"
 
 
+def speed_up(y, rate):
+    """Faster at the same pitch, by ffmpeg's atempo (it overlaps whole pieces of the waveform). librosa's
+    time_stretch is a phase vocoder: it smears a voice into a metallic echo even at x1.05 (2026-12-22)."""
+    raw = subprocess.run([FF, "-loglevel", "error", "-f", "f32le", "-ar", str(SR), "-ac", "1", "-i", "-",
+                          "-af", f"atempo={rate:.5f}", "-f", "f32le", "-"],
+                         input=y.astype(np.float32).tobytes(), check=True, capture_output=True).stdout
+    return np.frombuffer(raw, np.float32).copy()
+
+
 def trim_edges(y, thr=10 ** (-50 / 20), keep=0.02):
     """Drop silence at both ends (below -50 dBFS, 20 ms kept): the dub starts when the line starts and does not
     spend its window on padding. Soft onsets are far above -50 dB, so no sound is cut."""
@@ -90,11 +101,11 @@ def trim_edges(y, thr=10 ** (-50 / 20), keep=0.02):
     return y[max(0, loud[0] - k):min(len(y), loud[-1] + 1 + k)]
 
 
-keep_gain, keep_by = speech_gain() if args.keep_nonspeech else (np.zeros(N, np.float32), "off")
 kept = set(tts_info.get("kept_original", []))
 kept |= set(tts_info.get("failed", []))                     # not voiced at all: the original line, not silence
+keep_gain, keep_by = speech_gain(kept) if args.keep_nonspeech else (np.zeros(N, np.float32), "off")
 for x in m["lines"]:                                      # non-verbal lines: the original voice, not a dub
-    if x["id"] in kept:
+    if x["id"] in kept and keep_by == "off":              # else speech_gain has left them open
         a, b = int(max(0.0, x["start"] - 0.05) * SR), min(N, int((x["end"] + 0.12) * SR))
         keep_gain[a:b] = 1.0
 lines = sorted(m["lines"], key=lambda x: x["start"])
@@ -110,15 +121,15 @@ for i, x in enumerate(lines):
         continue
     y, sr_y = sf.read(str(p), dtype="float32", always_2d=True)
     y = y.mean(1)
-    g = gcd(SR, sr_y)
-    y = resample_poly(y, SR // g, sr_y // g).astype(np.float32)
+    y = soxr.resample(y, sr_y, SR, quality="VHQ").astype(np.float32)  # resample_poly's short filter left a mirror image
+                                                          # of the voice's top at 12.5-14 kHz (2026-12-22)
     y = trim_edges(y)                                     # OmniVoice pads 0.1 s of silence on each side
     nxt = next((s for s in starts[i + 1:] if s > x["start"] + 0.05), x["end"] + 10)
     win_end = max(x["end"], nxt - 0.05)                  # dub_episode_tts.py sized the line to end before this
     win = int((win_end - x["start"]) * SR)
     if len(y) > win * 1.02:
         rate = min(args.max_speed, len(y) / win)
-        y = librosa.effects.time_stretch(y, rate=rate).astype(np.float32)
+        y = speed_up(y, rate)
         stats["stretched"] += 1
     limit = win + int(args.overrun * SR)                 # rather run a little into the next line than lose a word
     if len(y) > limit:

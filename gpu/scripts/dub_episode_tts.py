@@ -46,7 +46,7 @@ import soundfile as sf
 import torch
 
 sys.path.insert(0, str(Path(__file__).parent))
-from dub_text import RATE, units  # noqa: E402
+from dub_text import RATE, same_name, units  # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument("set_dir")
@@ -79,15 +79,23 @@ def span(x, pad=(0.05, 0.1)):
     return int(max(0.0, x["start"] - pad[0]) * SR_IN), int((x["end"] + pad[1]) * SR_IN)
 
 
-def clip(x, lead=0.15, tail=0.3, fade=0.01):
+# References are cut from the 44.1 kHz stem, line by line (hours of it do not go into RAM). 2026-12-22, the same lines
+# and seeds: cloned from the 16 kHz stem the voice had nothing above 8-10 kHz (10-12 kHz at -59 dB of the whole, the
+# original -21) and sounded muffled next to other dubs; from the full stem -23 dB, as clear to Whisper.
+REF_WAV = D / "stems/vocals_44k.wav"
+REF_WAV = REF_WAV if REF_WAV.exists() else D / "stems/vocals_16k.wav"
+SR_REF = sf.info(str(REF_WAV)).samplerate
+
+
+def clip(x, lead=0.15, tail=0.3, fade=0.01, pad=(0.05, 0.1)):
     """The line's voice as a reference: silence before and after, 10 ms fades at the cut points."""
-    a, b = span(x)
-    y = voc[a:b].copy()
-    f = min(len(y) // 2, int(fade * SR_IN))
+    a, b = int(max(0.0, x["start"] - pad[0]) * SR_REF), int((x["end"] + pad[1]) * SR_REF)
+    y = sf.read(str(REF_WAV), start=a, frames=b - a, dtype="float32", always_2d=True)[0].mean(1)
+    f = min(len(y) // 2, int(fade * SR_REF))
     if f:
         y[:f] *= np.linspace(0, 1, f, dtype=np.float32)
         y[-f:] *= np.linspace(1, 0, f, dtype=np.float32)
-    return np.concatenate([np.zeros(int(lead * SR_IN), np.float32), y, np.zeros(int(tail * SR_IN), np.float32)])
+    return np.concatenate([np.zeros(int(lead * SR_REF), np.float32), y, np.zeros(int(tail * SR_REF), np.float32)])
 
 
 # Non-verbal: the line is only held sounds ("о-о-о", "ну-у-у", "ха-ха") and interjections ("э", "хм", "ах", "ой") -
@@ -175,7 +183,7 @@ for c in sorted(set(CHAR.values())):
     for n, x in enumerate(ranked):
         p = OUT.parent / "refs" / f"{slug}_{n}.wav"
         p.parent.mkdir(parents=True, exist_ok=True)
-        sf.write(p, clip(x), SR_IN)
+        sf.write(p, clip(x), SR_REF)
         REFS[c].append((str(p), x[src_key], x["id"]))
 
 
@@ -225,6 +233,9 @@ for i, x in enumerate(lines[: args.limit or None]):
     if non_verbal(tr[x["id"]]) or non_verbal_src(x[src_key]):
         kept.append(x["id"])
         continue
+    if not typical(x) and same_name(x[src_key], tr[x["id"]]):  # a studio's jingle: only its name, in no one's voice
+        kept.append(x["id"])
+        continue
     if stem_peak_db(x) < SILENT_DB:  # words the recognition heard in silence: the original sound stays
         kept.append(x["id"])
         silent.append(x["id"])
@@ -244,7 +255,7 @@ for i, x in enumerate(lines[: args.limit or None]):
     if x["dur"] >= own_min and snr_db(x) > own_snr and typical(x):
         p = OUT.parent / "linerefs" / f"{x['id']}.wav"
         p.parent.mkdir(parents=True, exist_ok=True)
-        sf.write(p, clip(x), SR_IN)                                  # always: older runs cut it without silence
+        sf.write(p, clip(x), SR_REF)                                 # always: older runs cut it without silence
         refs.append(("line", (str(p), x[src_key])))                # 2026-12-08, user listening: the own clip alone
                                                                      # beat it joined after a long clean line
     refs += [(f"speaker{n}", pool[n][:2]) for n in order]

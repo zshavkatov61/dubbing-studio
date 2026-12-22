@@ -1548,3 +1548,49 @@ def test_separate_pads_the_normalized_track_with_zeros(separate, tmp_path):
     got = track.read(-10, 1020)
     assert not got[:, :10].any() and not got[:, 1010:].any()  # silence outside, not (0 - mean) / std
     np.testing.assert_allclose(got[:, 10:1010], (x.T - track.mean) / track.std, atol=1e-6)
+
+
+# --- the mix and the voice (gpu/scripts/dub_gaps.py, dub_text.py) -----------------------------------------------
+
+
+def _gpu_script(name, monkeypatch):
+    import importlib
+
+    pytest.importorskip("numpy")
+    scripts = Path(__file__).resolve().parents[2] / "gpu/scripts"
+    if not scripts.is_dir():
+        pytest.skip("gpu/scripts is not in this checkout (backend-only image)")
+    monkeypatch.syspath_prepend(str(scripts))
+    return importlib.import_module(name)
+
+
+def test_mute_covers_the_word_tail_and_short_gaps_but_leaves_laughter(monkeypatch):
+    gaps = _gpu_script("dub_gaps", monkeypatch)
+    import numpy as np
+
+    sr = 1000
+    voice = np.zeros(10 * sr, np.float32)
+    voice[1000:2300] = 0.1  # the word is timed 1.0-2.0, the voice goes on to 2.3
+    voice[2700:3000] = 0.1
+    voice[4500:6500] = 0.1  # laughter, no words
+    spans = gaps.mute_spans([(1.0, 2.0), (2.7, 3.0), (8.0, 8.5)], voice, sr)
+    assert len(spans) == 2  # the 0.3 s between the first two words stays muted
+    assert spans[0][0] <= 0.9 and 3.1 <= spans[0][1] < 4.0
+    assert spans[1][0] >= 7.8  # nothing between 4.0 and 7.8 is muted: the laughter stays
+
+
+def test_mute_never_grows_into_a_line_that_keeps_its_original_sound(monkeypatch):
+    gaps = _gpu_script("dub_gaps", monkeypatch)
+    import numpy as np
+
+    spans = gaps.mute_spans([(1.0, 2.0), (2.7, 3.5)], np.full(5000, 0.1, np.float32), 1000, stay=[(2.25, 2.45)])
+    assert len(spans) == 2
+    assert spans[0][1] <= 2.2 and spans[1][0] >= 2.5
+
+
+def test_a_name_in_the_other_alphabet_is_not_a_translation(monkeypatch):
+    text = _gpu_script("dub_text", monkeypatch)
+    assert text.same_name("Sinimedia.", "Синимедиа.")
+    assert not text.same_name("Stop!", "Стоп!")  # too short to tell a name from a word
+    assert not text.same_name("Hayot chiroyli", "Жизнь прекрасна")
+    assert not text.same_name("Sinimedia.", "电影媒体")

@@ -53,7 +53,10 @@ for w in ow:
         p = cur[-1]
         dur = p["end"] - cur[0]["start"]
         end_sent = p["word"].rstrip()[-1:] in ".?!。？！؟…"
-        if (w["speaker"] != p["speaker"] or w["start"] - p["end"] >= 0.8
+        # a scrap of a sentence ("Sizga ... rangli hayot tilayman") waits for the rest of it: voiced alone it was
+        # translated twice ("Вам. Желаю вам яркой жизни.", 2026-12-22)
+        pause = 1.2 if dur < 0.8 and p["word"].rstrip()[-1:] not in ",.?!。？！؟…" else 0.8
+        if (w["speaker"] != p["speaker"] or w["start"] - p["end"] >= pause
                 or (end_sent and dur >= 4.0 and w["start"] - p["end"] >= 0.3) or (end_sent and dur >= 15.0)):
             utts.append(cur)
             cur = []
