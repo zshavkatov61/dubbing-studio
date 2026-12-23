@@ -1,4 +1,6 @@
 """Where the original voice stem is muted under the dub (dub_mix.py). numpy only."""
+import re
+
 import numpy as np
 
 PAD = 0.12          # s around every word
@@ -6,6 +8,15 @@ TAIL = 0.35         # s at most the mute follows a voice that goes on past the w
 DIP_DB = -45.0      # the voice stem below this: the voice has stopped
 MIN_OPEN = 0.6      # s: a shorter gap between words stays muted (a scrap of a word or a breath, not laughter)
 HOP = 0.01
+
+
+def plausible_end(w):
+    """A word end the ASR stretched over the music or silence after it is cut to a length the word can be said in:
+    0.2 s a letter + 0.5 s, at least 1.5 s. 2026-12-11, an Uzbek show: "oʻp...." 43.5 s and "xohlaysan?." 32 s long
+    made one-word lines of that length (voicing failed: the hearing check takes 30 s at most), "Ketdik.." 6.4 s.
+    The mix must cut it too: 2026-12-23, "oʻrningdan..." 15.8 s long muted 14 s of a woman's sobs."""
+    letters = len(re.sub(r"\W", "", w["word"]))
+    return min(float(w["end"]), float(w["start"]) + max(1.5, 0.2 * letters + 0.5))
 
 
 def mute_spans(words, voice, sr, stay=()):

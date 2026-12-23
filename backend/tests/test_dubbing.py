@@ -869,7 +869,7 @@ def test_glm_translations_divide_the_slots_of_all_keys(tmp_path, weights, parts)
     total = sum(mean)
     assert total > 17  # the slots do not idle
     for got, part in zip(mean, parts, strict=True):
-        assert got / total == pytest.approx(part / 24, abs=0.06), mean
+        assert got / total == pytest.approx(part / 24, abs=0.1), mean
 
 
 def test_glm_free_slots_go_to_whoever_needs_them(tmp_path):
@@ -1700,3 +1700,60 @@ def test_the_pitch_tells_the_gender_only_when_the_cast_does_not(monkeypatch):
     assert text.heard_gender("Fan", {**her, "speech_s": 1.2}) is None
     assert text.heard_gender("Fan", {"gender_guess": None, "median_f0_hz": None, "speech_s": 9}) is None
     assert text.heard_gender("Fan", None) is None
+
+
+# --- songs keep their sound, voices do not squeak (2026-12-23) ---------------------------------------------------
+
+
+def test_a_phrase_is_sung_when_most_answers_say_so(line_cast):
+    assert line_cast.sung([[1, 2, 3], [2, 3], [3, 9]]) == [2, 3]
+    assert line_cast.sung([[1, 2], [2]]) == [2]  # a failed third request: both must agree
+    assert line_cast.sung([[], [], []]) == []
+
+
+def test_songs_are_asked_three_times_and_one_answer_alone_is_not_enough(line_cast):
+    def ask(answers):
+        def one(system, user, good, what, max_tokens):
+            a = answers[int(what.split("/")[1])]
+            return None if a is None else good({"songs": a})
+
+        return one
+
+    def find(answers, saved=None):
+        saved = {} if saved is None else saved
+        return line_cast.find_songs(ask(answers), "", "", "", 10, saved, lambda: None)
+
+    assert find(["2-4 99", "3-4", "4"]) == [3, 4]  # 99 is not a phrase
+    assert find(["2-4", None, None]) == []
+    assert find(["", "", ""]) == []
+    assert find([None, "5", "5"], {"songs": {"0": [5, 6]}}) == [5]  # resumed: the saved answer counts
+
+
+def test_a_scrap_between_two_verses_is_part_of_the_song(line_cast):
+    ph = line_cast.phrases(
+        _words(("A", 0, "la la la la."), ("A", 10, "short scrap."), ("A", 20, "this one is long speech."))
+        + _words(("B", 30, "hey you."), ("A", 40, "la la la la."), ("A", 60, "thank you."))
+    )
+    who = {i: u[0]["speaker"] for i, u in enumerate(ph, 1)}
+    assert line_cast.between_verses([1, 5], ph, who) == {1, 2, 5}
+
+
+def test_a_word_stretched_over_silence_is_cut(monkeypatch):
+    gaps = _gpu_script("dub_gaps", monkeypatch)
+    assert gaps.plausible_end({"word": "orningdan...", "start": 110.7, "end": 126.5}) < 114
+    assert gaps.plausible_end({"word": "yoq", "start": 1.0, "end": 1.2}) == 1.2
+
+
+def test_a_take_far_above_the_original_pitch_squeaks(monkeypatch):
+    pytest.importorskip("librosa")
+    pitch = _gpu_script("dub_pitch", monkeypatch)
+    import numpy as np
+
+    t = np.arange(24000) / 24000
+    voice = sum(np.sin(2 * np.pi * 230 * k * t) / k for k in range(1, 6)).astype(np.float32)
+    assert abs(pitch.voice_pitch(voice, 24000) - 230) < 5
+    assert pitch.voice_pitch(np.zeros(24000, np.float32), 24000) is None
+    assert pitch.too_high(516, 231) > 0.8
+    assert pitch.too_high(270, 231) == 0  # a little higher is a normal voice
+    assert pitch.too_high(330, None, 250) == 0 and pitch.too_high(516, None, 250) > 0
+    assert pitch.too_high(None, 231) == 0

@@ -9,7 +9,8 @@ goes, the laughter between and inside the lines stays (2026-12-04: ~110 s of lau
 The ASR's word times are not exact: the mute runs on while the voice goes on without a dip (dub_gaps.py), and a gap
 shorter than 0.6 s is not opened at all (2026-12-22: scraps of the original words, up to -16 dBFS, clicked through the
 dub of a calm monologue at every short pause).
-Non-verbal lines ("о-о-о", "э-э" - dub_episode_tts.py kept_original) are not voiced: the original sound stays there.
+Non-verbal lines ("о-о-о", "э-э") and songs (dub_episode_tts.py kept_original) are not voiced: the original sound stays
+there, a song with all its words.
 The whole mix is kept under -1 dBFS.
 Outputs: dub_<lang>.wav (44.1 kHz stereo), dub_<lang>.m4a, <name>.<lang>.mp4 (dubbed audio = track 1, original =
 track 2; only when the input has a video stream), <name>.<lang>.srt, mix_<lang>.json (what was stretched / cut / missing).
@@ -23,7 +24,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 import soxr
-from dub_gaps import mute_spans
+from dub_gaps import mute_spans, plausible_end
 
 ap = argparse.ArgumentParser()
 ap.add_argument("set_dir")
@@ -66,8 +67,8 @@ def speech_gain(kept_lines):
             g[int(max(0, x["start"] - 0.12) * SR):int((x["end"] + 0.12) * SR)] = 0
         return g, "lines"
     stay = [(x["start"], x["end"]) for x in m["lines"] if x["id"] in kept_lines]
-    words = [(w["start"], w["end"]) for w in json.loads(words_path.read_text())
-             if not any(a <= (w["start"] + w["end"]) / 2 <= b for a, b in stay)]
+    words = [(w["start"], plausible_end(w)) for w in json.loads(words_path.read_text())
+             if not w.get("song") and not any(a <= (w["start"] + w["end"]) / 2 <= b for a, b in stay)]
     merged = mute_spans(words, vo, SR, stay)
     ramp = int(0.04 * SR)
     for a, b in merged:

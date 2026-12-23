@@ -22,6 +22,10 @@ Accent: cloning from the original (another language) can carry its accent. Each 
 probability of the SOURCE language is kept; above ACCENT_LOG10 the take is "foreign-sounding" and another reference /
 seed is tried (2026-12-08, an English anime episode: 10 of 38 OmniVoice lines above -2.0, mostly short shouts,
 vs 5 of 38 for a native-pronunciation TTS; the user heard the accent in those and in one line at -1.6).
+Pitch (2026-12-23, user listening: "the voice of heroes chirps"): a take more than 1.2x above the original line's own
+pitch squeaks (dub_pitch.py) - like an unclear one it is voiced again. The line is a cry then, and the first calm take would lose it ("Нет, не
+согласна!" at 199 Hz for her 420): all the takes are made, and of those heard well the closest in pitch wins.
+Songs (the cast step marks sung phrases): not voiced, the mix keeps the original.
 Non-verbal lines (only "о-о-о", "э-э", "ах", ... in the translation): not voiced - the mix keeps the original sound
 there (TTS reads them as letters and Whisper hallucinates on them).
 2026-12-04, comedy episode: short lines from one noisy speaker reference had CER 0.55 (44 of 65 unclear).
@@ -46,6 +50,7 @@ import soundfile as sf
 import torch
 
 sys.path.insert(0, str(Path(__file__).parent))
+from dub_pitch import too_high, voice_pitch  # noqa: E402
 from dub_text import RATE, same_name, units  # noqa: E402
 
 ap = argparse.ArgumentParser()
@@ -159,7 +164,7 @@ VP = {k: np.array(v) for k, v in json.loads((D / "voiceprints.json").read_text()
     if (D / "voiceprints.json").exists() else {}
 CENTRE = {}
 for c in set(CHAR.values()):
-    es = [VP[x["id"]] for x in lines if CHAR[x["id"]] == c and x["id"] in VP]
+    es = [VP[x["id"]] for x in lines if CHAR[x["id"]] == c and x["id"] in VP and not x.get("song")]
     if len(es) >= 2:
         v = np.mean(es, 0)
         CENTRE[c] = v / np.linalg.norm(v)
@@ -173,7 +178,9 @@ def typical(x):
 
 REFS = {}
 for c in sorted(set(CHAR.values())):
-    mine = [x for x in lines if CHAR[x["id"]] == c]
+    mine = [x for x in lines if CHAR[x["id"]] == c and not x.get("song")]
+    if not mine:
+        continue
     xs = [x for x in mine if 2.5 <= x["dur"] <= 10.0 and typical(x)] or [x for x in mine if 2.5 <= x["dur"] <= 10.0]
     if not xs:
         xs = sorted(mine, key=lambda x: (not typical(x), -x["dur"]))[:1]
@@ -224,8 +231,28 @@ def stem_peak_db(x):
     return max(10 * np.log10(np.mean(seg[i * n:(i + 1) * n] ** 2) + 1e-12) for i in range(k))
 
 
+def line_pitch(x):
+    a, b = span(x)
+    return voice_pitch(voc[a:b], SR_IN)
+
+
+PITCH = {x["id"]: line_pitch(x) for x in lines if x["id"] in tr}
+USUAL = {c: float(np.median(hz)) for c in set(CHAR.values())
+         if (hz := [PITCH[x["id"]] for x in lines if CHAR[x["id"]] == c and PITCH.get(x["id"]) and not x.get("song")])}
+
+
+def squeak(i, y):
+    """(how far the take is above the original line's pitch, 0 = fine; octaves between the two)"""
+    hz = voice_pitch(y, SR)
+    return (round(too_high(hz, PITCH.get(i), USUAL.get(CHAR[i])), 3),
+            abs(float(np.log2(hz / PITCH[i]))) if hz and PITCH.get(i) else 0.0)
+
+
 jobs, kept, silent = [], [], []
 for i, x in enumerate(lines[: args.limit or None]):
+    if x.get("song"):                                                # also in a job translated before it was marked
+        kept.append(x["id"])
+        continue
     if x["id"] not in tr:
         continue
     nxt = next((y["start"] for y in lines[i + 1:] if y["start"] > x["start"] + 0.05), x["end"] + 3.0)
@@ -401,8 +428,9 @@ def plan(j):
 
 def voice(j, tries, best=None):
     """Takes in order until one is clear, whole and not foreign-sounding; the best take so far wins.
-    best = (cer, audio, ref name, duration, heard, score, edge misses, foreign) or None."""
+    best = (cer, audio, ref name, duration, heard, score, edge misses, foreign, squeak) or None."""
     takes = []
+    cry = bool(best and best[8])
     for name, ref, dur, seed in tries:
         try:
             y = synth(j["text"], ref, dur, seed)
@@ -417,11 +445,15 @@ def voice(j, tries, best=None):
         c, e = cer(j["text"], hyp), edge_misses(j["text"], hyp)
         fg = foreign(y)
         accent = fg is not None and fg > ACCENT_LOG10
-        takes.append(dict(ref=name, dur=round(dur, 2), cer=round(c, 3), edge_misses=e, heard=hyp[:200], foreign=fg))
+        sq, octaves = squeak(j["id"], y)
+        cry = cry or sq > 0
+        takes.append(dict(ref=name, dur=round(dur, 2), cer=round(c, 3), edge_misses=e, heard=hyp[:200], foreign=fg,
+                          squeak=sq))
         score = c + 0.1 * e + (0.1 + 0.05 * (fg - ACCENT_LOG10) if accent else 0)  # lost edge word 10 %, accent 10 %+
+        score += (0.05 + 0.5 * sq if sq else 0) + 0.2 * octaves         # 1.5x the original's pitch: like 29 % unclear
         if best is None or score < best[5]:
-            best = (c, y, name, dur, hyp, score, e, fg)
-        if c <= args.max_cer and not e and not accent:
+            best = (c, y, name, dur, hyp, score, e, fg, sq)
+        if c <= args.max_cer and not e and not accent and not cry:
             break
     return best, takes
 
@@ -433,7 +465,7 @@ def record(j, best, takes, t):
         id=j["id"], ref=best[2] if best else None, dur=round(best[3], 2) if best else None,
         audio_s=round(len(best[1]) / SR, 2) if best else 0, slot_s=j["base"], window_s=j["window"],
         cer=round(best[0], 3) if best else None, edge_misses=best[6] if best else None,
-        foreign=best[7] if best else None,
+        foreign=best[7] if best else None, squeak=best[8] if best else None,
         heard=best[4][:200] if best else None, takes=takes,
         gen_s=round(time.perf_counter() - t, 2), error=None if best else (takes[-1]["error"] if takes else "no take"),
     )
@@ -444,7 +476,8 @@ def native_refs(j, n=2):
     references: (name, (wav with 0.15 / 0.3 s of silence around, its text))."""
     ok = [r for r in runs.values() if r["id"] != j["id"] and CHAR[r["id"]] == CHAR[j["id"]] and typical(BYID[r["id"]])
           and r.get("cer") is not None and r["cer"] <= 0.05 and not r.get("edge_misses")
-          and (r.get("foreign") is None or r["foreign"] < ACCENT_LOG10 - 1.0) and 1.5 <= (r.get("audio_s") or 0) <= 8]
+          and not r.get("squeak") and (r.get("foreign") is None or r["foreign"] < ACCENT_LOG10 - 1.0)
+          and 1.5 <= (r.get("audio_s") or 0) <= 8]
     out = []
     for r in sorted(ok, key=lambda r: (r.get("foreign") or -99, -r["audio_s"]))[:n]:
         y, _ = librosa.load(str(OUT / f"{r['id']}.wav"), sr=SR, mono=True)
@@ -466,7 +499,10 @@ for k, j in enumerate(jobs):
     same_check = prev and ("foreign" in prev or SRC_I is None)     # voiced with the accent check (or none applies)
     marked = prev and "\u0301" in prev.get("say", "")             # voiced with stress marks (only on 2026-12-22): again
     if p.exists() and same_check and not marked and prev.get("error") is None and prev.get("edge_misses") is not None:
-        if prev.get("cer") is not None and prev["cer"] <= args.max_cer and not prev["edge_misses"]:
+        if prev.get("squeak") is None and prev.get("cer") is not None:  # voiced before the pitch was checked
+            prev["squeak"] = squeak(j["id"], librosa.load(str(p), sr=SR, mono=True)[0])[0]
+        if (prev.get("cer") is not None and prev["cer"] <= args.max_cer and not prev["edge_misses"]
+                and not prev["squeak"]):
             runs[j["id"]] = prev                                      # voiced and checked before
             continue
         if prev.get("cer") is None:                                   # voiced by an older version: check it first
@@ -489,7 +525,7 @@ for k, j in enumerate(jobs):
 # language) try this speaker's lines voiced above as the reference - the voice in the target language, no accent.
 again = [j for j in jobs if j["id"] in BEST and (BEST[j["id"]] is None or
                                                 BEST[j["id"]][0] > args.max_cer or BEST[j["id"]][6]
-                                                or (BEST[j["id"]][7] or -99) > ACCENT_LOG10)]
+                                                or (BEST[j["id"]][7] or -99) > ACCENT_LOG10 or BEST[j["id"]][8])]
 for j in again:
     refs = native_refs(j)
     if not refs and BEST[j["id"]] is not None:
@@ -557,6 +593,7 @@ if args.voiceprint_python:
             j, t = JOB[i], time.perf_counter()
             best, takes = voice(j, [(n, r, j["roomy"], 0) for n, r in refs] + [(refs[0][0], refs[0][1], j["roomy"], 1)])
             ok = (best is not None and best[0] <= args.max_cer and not best[6]
+                  and best[8] <= (runs[i].get("squeak") or 0)
                   and not (best[7] is not None and best[7] > ACCENT_LOG10))
             new_sim = None
             if ok:
@@ -583,6 +620,7 @@ info = dict(
     unclear=[r["id"] for r in runs.values() if r.get("cer") is not None and (r["cer"] > args.max_cer
                                                                              or r.get("edge_misses"))],
     foreign_sounding=[r["id"] for r in runs.values() if (r.get("foreign") or -99) > ACCENT_LOG10],
+    too_high=[r["id"] for r in runs.values() if r.get("squeak")],
     voice_outliers_fixed=outliers_fixed, voice_outliers_left=outliers_left,
     kept_original=kept,
     silent=silent,

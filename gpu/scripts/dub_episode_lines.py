@@ -21,6 +21,8 @@ import soundfile as sf
 
 import argparse  # noqa: E402
 
+from dub_gaps import plausible_end  # noqa: E402
+
 B = Path.home() / "stt_bench"
 ap = argparse.ArgumentParser()
 ap.add_argument("run")
@@ -36,14 +38,6 @@ JOIN = "" if args.lang == "zh" else " "
 ow = sorted((w for w in json.loads(WORDS.read_text()) if w.get("word", "").strip()), key=lambda w: w["start"])
 
 
-def plausible_end(w):
-    """A word end the ASR stretched over the music or silence after it is cut to a length the word can be said in:
-    0.2 s a letter + 0.5 s, at least 1.5 s. 2026-12-11, an Uzbek show: "oʻp...." 43.5 s and "xohlaysan?." 32 s long
-    made one-word lines of that length (voicing failed: the hearing check takes 30 s at most), "Ketdik.." 6.4 s."""
-    letters = len(re.sub(r"\W", "", w["word"]))
-    return min(float(w["end"]), float(w["start"]) + max(1.5, 0.2 * letters + 0.5))
-
-
 for w in ow:
     w["end"] = plausible_end(w)
 
@@ -56,7 +50,8 @@ for w in ow:
         # a scrap of a sentence ("Sizga ... rangli hayot tilayman") waits for the rest of it: voiced alone it was
         # translated twice ("Вам. Желаю вам яркой жизни.", 2026-12-22)
         pause = 1.2 if dur < 0.8 and p["word"].rstrip()[-1:] not in ",.?!。？！؟…" else 0.8
-        if (w["speaker"] != p["speaker"] or w["start"] - p["end"] >= pause
+        if (w["speaker"] != p["speaker"] or bool(w.get("song")) != bool(p.get("song"))
+                or w["start"] - p["end"] >= pause
                 or (end_sent and dur >= 4.0 and w["start"] - p["end"] >= 0.3) or (end_sent and dur >= 15.0)):
             utts.append(cur)
             cur = []
@@ -73,7 +68,20 @@ def cut_long(u, limit=20.0):
 
 
 utts = [v for u in utts if u for v in cut_long(u)]
-utts = [u for u in utts if u and u[-1]["end"] - u[0]["start"] >= 0.2]
+
+
+def whole_word(u):
+    """A short cry that is a sentence of its own ("Yoʻq," "Nima?"), not a scrap ("A.", "on"). 2026-12-23: 0.16 s long
+    by the ASR's word times, three "No!" of a kidnapped woman got no line - muted, and nobody dubbed them."""
+    text = JOIN.join(w["word"].strip() for w in u)
+    return len(re.sub(r"\W", "", text)) >= 2 and text[-1:] in ",.?!。，？！؟…"
+
+
+for n, u in enumerate(utts):                              # its word times are too short to say it in: up to 0.3 s
+    if u[-1]["end"] - u[0]["start"] < 0.2 and whole_word(u):
+        nxt = utts[n + 1][0]["start"] if n + 1 < len(utts) else float("inf")
+        u[-1]["end"] = max(u[-1]["end"], min(u[0]["start"] + 0.3, nxt - 0.02))
+utts = [u for u in utts if u[-1]["end"] - u[0]["start"] >= 0.2 or whole_word(u)]
 
 
 def ctx(us):
@@ -100,7 +108,7 @@ for n, u in enumerate(utts):
     text = JOIN.join(w["word"] for w in u)
     lines.append(dict(id=f"L{n + 1:03d}", speaker=u[0]["speaker"], start=round(s, 3), end=round(e, 3),
                       dur=round(e - s, 2), text_src=text, **({"text_uz": text} if args.lang == "uz" else {}),
-                      n_words=len(u),
+                      n_words=len(u), **({"song": True} if u[0].get("song") else {}),
                       emotion=top, emotion_score=probs[top], emotion_probs=probs,
                       context_before=ctx(utts[max(0, n - 3):n]), context_after=ctx(utts[n + 1:n + 2])))
 print(f"{len(lines)} lines, emotions in {time.perf_counter() - t0:.0f} s:",
@@ -110,6 +118,8 @@ print(f"{len(lines)} lines, emotions in {time.perf_counter() - t0:.0f} s:",
 by = defaultdict(list)
 for x in lines:
     by[x["speaker"]].append(x)
+for spk, xs in by.items():                                # how a character speaks, not how he sings
+    by[spk] = [x for x in xs if not x.get("song")] or xs
 speakers = {}
 for spk, xs in sorted(by.items(), key=lambda kv: -sum(x["dur"] for x in kv[1])):
     f0s, took = [], 0.0

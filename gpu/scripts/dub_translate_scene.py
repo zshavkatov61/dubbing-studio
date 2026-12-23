@@ -107,7 +107,8 @@ if args.quick_count:
     args.count = "quick"
 D = Path(args.set_dir)
 m = json.loads((D / "manifest.json").read_text())
-LINES = sorted(m["lines"][: args.limit or None], key=lambda x: x["start"])
+LINES = sorted((x for x in m["lines"][: args.limit or None] if not x.get("song")),  # a song stays as it is
+               key=lambda x: x["start"])
 
 SRC = SRC_LANG[args.src]
 SYSTEM = ("You are a professional dubbing adapter for a TV docu-drama. You turn " + SRC + " dialogue into natural spoken "

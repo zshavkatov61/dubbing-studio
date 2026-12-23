@@ -276,7 +276,7 @@ class Runner:
         man = self.DUB / "manifest.json"
         if name not in ("translate", "tts") or not man.exists():
             return None
-        total = len(json.loads(man.read_text())["lines"])
+        total = sum(not x.get("song") for x in json.loads(man.read_text())["lines"])  # songs are not dubbed
         if name == "translate":
             part = self.DUB / f"translate_glm_{lang}_partial.jsonl"
             done_ids = set()  # a resumed run appends redone groups: count each translated line once

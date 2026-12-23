@@ -18,6 +18,10 @@ Here the words are cut into phrases (voice group change, sentence end, pause) an
   5. a frame often shows the listener, and every answer then names him: a phrase that sounds like a main character and
      not like the one it was given to goes to the main character (by_ear);
   6. one request sorts the phrases of bit parts and of "a man in the crowd" by person: every one has his own voice.
+  7. SONG_VOTES answers say which phrases are sung - a song playing over a scene, a theme, somebody singing: "song" on
+     the words. A song is not dubbed (2026-12-23: a restaurant singer's 63 phrases were translated and spoken over the
+     music; the hand-made dub of that episode leaves every one of them alone). It is asked of the phrases, not of the
+     characters: one cast of that episode had the singer and a woman collecting money as one person.
 Checked by hand, the labels corrected from the frames (227 phrases): 202-208 right from the script alone, 215-226 with
 the frames (seven runs, five of them 225-226; 2026-12-17). (The voice alone found the right one of the four main
 characters in 96 of 163.) On three other series the frames gave 9 long phrases to the listener ("I am thinking of
@@ -55,6 +59,8 @@ EAR_GAP = 0.3        # ... closer than the phrase's own character's by this much
 EAR_PITCH = 1.2      # ... and the phrase's pitch is within this factor of his usual one
 WORKERS = 8          # the key's limit (glm_client keeps it across all runs)
 PAUSE = 0.8          # s: a longer pause starts a new phrase
+SONG_VOTES = 3       # answers about the sung phrases; most of them must agree - a spoken line taken for a song stays foreign
+VERSE_S = 45         # s: verses this close are one song
 COMMA = 0.2          # s: after a comma a shorter one does ("...and I'll kill her, | Mom." - two people)
 LOOK = 15            # video frames per request
 LOOK_PASSES = 3      # times a phrase without a description is asked for
@@ -221,6 +227,55 @@ def by_ear(who, votes, prints, ph, pitch, crowd=()):
                     and max(hz / usual[c], usual[c] / hz) <= EAR_PITCH):
                 out[i] = c
     return out
+
+
+def sung(answers):
+    """[[phrase numbers]] -> the numbers more than half of the answers give."""
+    n = Counter(i for a in answers for i in set(a))
+    return sorted(i for i, k in n.items() if 2 * k > len(answers))
+
+
+def between_verses(songs, ph, who):
+    """A scrap of a verse the answers passed over ("oʻmin bedalo.", a Turkish song in an Uzbek script): up to 3 words of
+    the character who sings within VERSE_S before and after it. Longer phrases there can be speech."""
+    out = set(songs)
+    for i, u in enumerate(ph, 1):
+        if i not in out and len(u) <= 3:
+            mine = [ph[j - 1] for j in songs if who.get(j) == who.get(i)]
+            if (any(0 <= u[0]["start"] - v[-1]["end"] <= VERSE_S for v in mine)
+                    and any(0 <= v[0]["start"] - u[-1]["end"] <= VERSE_S for v in mine)):
+                out.add(i)
+    return out
+
+
+def find_songs(ask, head, people, story, n, saved, save):
+    """The phrases that are sung, by the majority of SONG_VOTES answers (saved["songs"]: a resumed run asks only for the
+    missing ones). No majority can form without two answers: then nothing is a song."""
+    system = ("You prepare a TV programme for dubbing. Speech is dubbed, songs are not: they keep their original sound. "
+              "Find the phrases that are SUNG: the lyrics of a song playing over a scene, of an opening or ending "
+              "theme, of somebody singing on screen.\nHow lyrics look in this script: short verse lines at regular "
+              "times one after another, verses that come again, words that answer nobody and fit no conversation, a "
+              "love or grief poem in the middle of a scene without dialogue; the recognition often writes a song in "
+              "another language as garbled words.\nNOT sung: talk about a song, a voice-over that tells the story or "
+              "gives thoughts (a poetic one too), prayers, curses, crying, shouts, a repeated 'no, no'. A character "
+              "who sings also speaks: only the sung phrases count. A spoken phrase between two verses is not sung. In "
+              "doubt it is speech. Keep the reasoning short. Reply with JSON only: "
+              '{"songs": "119-142 148-152"} - numbers and ranges of all sung phrases, "" when nobody sings.')
+
+    def good(d):
+        return numbers(d["songs"], range(1, n + 1)) if isinstance((d or {}).get("songs"), (str, list)) else None
+
+    def one(vote):
+        got = ask(system, head + f"Cast:\n{people}\n\nStory: {story}\n\nWhich phrases are sung?", good,
+                  f"songs/{vote}", 6000)
+        if got is not None:
+            saved["songs"][str(vote)] = got
+            save()
+
+    saved.setdefault("songs", {})
+    with ThreadPoolExecutor(SONG_VOTES) as ex:
+        list(ex.map(one, [v for v in range(SONG_VOTES) if str(v) not in saved["songs"]]))
+    return sung(saved["songs"].values()) if len(saved["songs"]) > 1 else []
 
 
 def fill(who, ph):
@@ -405,7 +460,7 @@ def main():
 
     save()
     join = "" if args.lang == "zh" else " "
-    glm = GLM(MODEL, workers=WORKERS, n_jobs=3 + VOTES * (len(ph) // BLOCK + 1) + len(ph) // LOOK, approved=True)
+    glm = GLM(MODEL, workers=WORKERS, n_jobs=3 + SONG_VOTES + VOTES * (len(ph) // BLOCK + 1) + len(ph) // LOOK, approved=True)
     stop = threading.Event()
 
     def live():
@@ -548,6 +603,7 @@ def main():
         saved["people"] = ask(system, head + f"Main cast:\n{people}\n\nStory: {saved['cast']['story']}\n\nSort these "
                               "phrases by person:\n" + "\n".join(line(i) for i in bits), good, "bit parts", 8000) or []
         save()
+    songs = between_verses(find_songs(ask, head, people, saved["cast"]["story"], len(ph), saved, save), ph, who)
     stop.set()
     who, cast = split_others(who, ph, cast, saved.get("people") or [])
     labels = labels_of(who, ph)
@@ -555,6 +611,9 @@ def main():
     for i, u in enumerate(ph, 1):
         for w in u:
             w["speaker_diar"], w["speaker"] = w["speaker"], labels[who[i]]
+            w.pop("song", None)
+            if i in songs:
+                w["song"] = True
     (D / "roles_log.json").write_text(json.dumps(dict(tries=saved["tries"], cast=saved["cast"]), ensure_ascii=False,
                                                  indent=1))
     (D / "roles.json").write_text(json.dumps(roles, ensure_ascii=False, indent=1))
@@ -565,14 +624,14 @@ def main():
     (D / "line_cast.json").write_text(json.dumps(dict(  # last: its presence means the words are relabelled
         characters=[dict(c, label=labels.get(c["id"]), phrases=n.get(c["id"], 0)) for c in cast],
         story=saved["cast"]["story"], missing=missing, split=split, by_voice=sorted(changed),
-        by_ear=sorted(heard),
+        by_ear=sorted(heard), songs=sorted(songs),
         phrases=[dict(n=i, start=u[0]["start"], end=u[-1]["end"], diar=u[0]["speaker_diar"], label=labels[who[i]],
                       pitch=saved["pitch"][i - 1], look=seen.get(str(i)), text=join.join(w["word"].strip() for w in u))
                  for i, u in enumerate(ph, 1)]), ensure_ascii=False, indent=1))
     part.unlink()
     print(f"{len(ph)} phrases, {len(labels)} characters, {len(missing)} without an answer, "
           f"{len(split)} with different answers ({len(changed)} of them decided by the voice), {len(heard)} given "
-          "to the main character they sound like")
+          f"to the main character they sound like, {len(songs)} sung (they keep their original sound)")
     for k in sorted(roles):
         c = next(x for x, v in labels.items() if v == k)
         print(f"{k}: {roles[k]}   [{n[c]} phrases]")
