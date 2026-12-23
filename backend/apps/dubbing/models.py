@@ -48,6 +48,12 @@ class Job(UIDMixin, TimestampMixin):
     source_file = models.FileField(_("Uploaded file"), upload_to=job_input_path, max_length=500, blank=True)
     src_lang = models.CharField(_("Source language"), max_length=5, choices=SOURCE_LANGUAGES)
     target_langs = models.JSONField(_("Target languages"), default=list)
+    lang_shares = models.JSONField(
+        _("Translation load by language, %"),
+        default=dict,
+        blank=True,
+        help_text=_("Each target language's part of the LLM requests, 100 in all; empty: equal parts"),
+    )
     state = models.CharField(_("State"), max_length=12, choices=State.choices, default=State.QUEUED, db_index=True)
     error = models.TextField(_("Error"), blank=True)
     cancel_requested = models.BooleanField(_("Cancel requested"), default=False)
@@ -91,6 +97,10 @@ class Job(UIDMixin, TimestampMixin):
 
     def __str__(self):
         return self.title or self.source_url or str(self.uid)
+
+    def lang_share(self, lang: str) -> float:
+        """The language's part of the job's LLM requests, %."""
+        return self.lang_shares.get(lang) or 100 / max(1, len(self.target_langs))
 
     @property
     def is_active(self) -> bool:

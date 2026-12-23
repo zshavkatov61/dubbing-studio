@@ -51,12 +51,14 @@ fetch ─┬─ separate (Demucs) ─────────────┬─ 
   `runner.py`): GPU memory `DUBBING_GPU_BUDGET_GB` (40 of 48; voicing 10, speech recognition 8, diarization 6,
   Demucs 4, emotions 4) and `DUBBING_CPU_SLOTS` (2 mixes / reports at once). A step waiting for its turn shows
   "waiting for 22 GB of GPU memory - in use by <job>: <step>". A holder that died frees its share by itself.
-- LLM requests: **8 slots per key** (the shared rule), and the runs are spread over the keys of `GLM_KEYS`
-  (`gpu/scripts/glm_client.py`, a ledger under flock): 3 languages and 3 keys — a key each; more keys than languages —
-  the rest stay idle; more languages than keys — they share evenly, and on a shared key a free slot goes to the oldest
-  job first, then to its earlier step (the log shows "N waiting for a free slot of the key" meanwhile). A key that
-  fails (no answer: 2 min, 401/403: 10 min, 429: 1 min) is set aside and its languages move to the keys left; when it
-  is back they spread out again. The log says "GLM key 2/3 for this run".
+- LLM requests: **8 slots per key** (the shared rule); the slots of all keys of `GLM_KEYS` are one pool that the
+  translations running now divide (`gpu/scripts/glm_client.py`, a ledger under flock). With 3 keys: one translation —
+  24 requests at once, two — 12 each, three — 8, four — 6, of one job or several. The **load sliders** of the form
+  (`Job.lang_shares`, % per language, 100 in all) shift the parts inside a job: 75 / 25 of two languages — 18 and 6.
+  A slot a translation does not need goes to the others; one that starts later gets its part as requests in flight
+  end (the log shows "N waiting for their turn"). A key that fails (no answer: 2 min, 401/403: 10 min, 429: 1 min) is
+  set aside and the slots left are divided. More requests at once make a short video's batches smaller (4 lines at
+  least), so its prompt tokens grow.
 - `DUBBING_PARALLEL_STEPS=0` runs the steps one after another (debugging).
 
 ## Self-healing (nobody has to watch a job)
@@ -141,7 +143,7 @@ only for that install step.
 3. LLM keys: the server URL is in `~/stt_bench/.secrets/llm_url` (chmod 600). Keys: `GLM_KEYS` in the repo's `.env`
    on the GPU host, comma-separated, any number (`.env` chmod 600; the worker passes it to the scripts) — a key that
    gets no answer (timeout, no connection) or is refused (401/403/429) is set aside
-   for a while and its runs move to the others; the step log says "GLM key 1/3: no answer -> key 2/3" (never the key). Without `GLM_KEYS`
+   for a while; the step log says "GLM key 1/3: no answer -> set aside for 120 s" (never the key). Without `GLM_KEYS`
    the scripts read `~/stt_bench/.secrets/llm_key`. Never put keys in code or logs. A new key in `.env` takes effect
    after `make gpu-restart`. The shared GLM rules (≤ 8 parallel requests per key, counted over all runs on the host,
    backoff) are enforced in `gpu/scripts/glm_client.py`. Request timeout: `DUBBING_GLM_TIMEOUT_S` (3600 — the administrator allowed this key
@@ -165,7 +167,7 @@ folder on the host. `make gpu-cleanup` lists leftover folders of deleted jobs (e
 |---|---|
 | translate step fails with "N lines not translated" | the LLM server was unreachable (HTTP 000 / timeouts). Resume when it is back: only those lines are redone. |
 | a step fails with "GPU busy" | another process holds GPU memory (e.g. a vLLM server). Free it and resume. |
-| translation log: "N waiting for a free slot of the key" | an older job (or the previous language) uses the key's 8 request slots; this run gets every slot they leave idle. |
+| translation log: "N waiting for their turn" | normal: the request slots of all keys are divided between the translations running now. |
 | a step says "waiting for … GB of GPU memory" | other jobs' steps use the GPU budget; it starts when they finish. Raise `DUBBING_GPU_BUDGET_GB` only if the GPU has room. |
 | upload fails in the browser | the browser cannot reach `DJANGO_MINIO_CUSTOM_URL`, or CORS on the bucket blocks `PUT`. |
 | video does not play in Safari | the source was AV1; links are fetched as H.264 first, uploaded files are used as they are. |

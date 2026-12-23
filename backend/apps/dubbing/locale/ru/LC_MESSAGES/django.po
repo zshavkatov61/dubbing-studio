@@ -748,3 +748,27 @@ msgstr "Перейти к версии с нашим распознавание�
 
 msgid "Pick at least one: our speech recognition or the YouTube captions."
 msgstr "Выберите хотя бы один вариант: наше распознавание или субтитры YouTube."
+
+msgid "Translation load"
+msgstr "Нагрузка на перевод"
+
+msgid "A bigger part is translated faster. One language up, the others down; together 100 %%."
+msgstr "Чем больше доля, тем быстрее перевод. Один язык вверх, остальные вниз, вместе 100 %%."
+
+msgid "Equal parts"
+msgstr "Поровну"
+
+msgid "load"
+msgstr "нагрузка"
+
+msgid "requests at once"
+msgstr "запросов"
+
+msgid "Translation load by language, %"
+msgstr "Нагрузка на перевод по языкам, %"
+
+msgid "Each target language's part of the LLM requests, 100 in all; empty: equal parts"
+msgstr "Доля каждого языка в запросах к ИИ, всего 100; пусто — поровну"
+
+msgid "Give every target language its part of the load, 100 % in all."
+msgstr "Укажите долю нагрузки для каждого языка, вместе 100 %."

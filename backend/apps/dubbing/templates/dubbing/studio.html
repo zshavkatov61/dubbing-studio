@@ -43,6 +43,11 @@
       <div class="field" id="pFile" hidden><label for="file" id="fileLabel"></label><input class="input" id="file" name="file" type="file" accept="video/*,audio/*"></div>
       <div class="field"><label for="src">{% translate "Original language" %}</label><select class="input" id="src" name="src"></select><div class="hint" id="srcNote"></div></div>
       <fieldset class="group"><legend>{% translate "Translate into" %}</legend><div class="langs" id="tg"></div></fieldset>
+      <fieldset class="group" id="loadBox" hidden><legend>{% translate "Translation load" %}</legend>
+        <div class="loads" id="loads"></div>
+        <div class="hint">{% translate "A bigger part is translated faster. One language up, the others down; together 100 %." %}</div>
+        <button class="btn btn--small" id="loadEven" type="button">{% translate "Equal parts" %}</button>
+      </fieldset>
       <button class="btn btn--primary" id="go" type="button">{% translate "Start the full cycle" %}</button>
       <div class="err" id="formErr" aria-live="polite"></div>
     </section>
@@ -86,7 +91,7 @@ const T = {
   toOurs: "{% translate 'Go to the version with our speech recognition' %}",
   pickText: "{% translate 'Pick at least one: our speech recognition or the YouTube captions.' %}",
   capsPending: "{% translate 'A version by the YouTube captions will be made when this job is done' %}",
-  source: "{% translate 'original' %}",
+  source: "{% translate 'original' %}", load: "{% translate 'load' %}", atOnce: "{% translate 'requests at once' %}",
   kb: "{% translate 'KB' %}", mb: "{% translate 'MB' %}", tb: "{% translate 'TB' %}",
   studioData: "{% translate 'dubbing jobs' %}", orphans: "{% translate 'left by deleted jobs' %}", other: "{% translate 'other' %}",
 };
@@ -154,7 +159,57 @@ function drawTargets(){
   if(!was.size) was.add(src === "ru" ? "en" : "ru");
   $("#tg").innerHTML = CFG.targets.filter(l => l.code !== src)
     .map(l => `<label><input type="checkbox" value="${l.code}" ${was.has(l.code) ? "checked" : ""}> ${esc(l.name)}</label>`).join("");
+  drawLoads();
 }
+// ---- translation load: every picked language's part of the LLM requests, %, 100 together
+const LOAD_MIN = 5;
+let loads = {}, loadBase = null;  // loadBase: the parts when a drag began, so dragging back restores the others
+const picked = () => [...document.querySelectorAll("#tg input:checked")].map(i => i.value);
+function moveLoad(base, lang, value){  // `lang` gets value; what it takes (gives) comes off (goes to) the others equally
+  const rest = Object.keys(base).filter(l => l !== lang), out = {...base, [lang]: value};
+  let left = base[lang] - value, open = rest;
+  while(open.length && Math.abs(left) > 1e-9){
+    const d = left / open.length;
+    left = 0;
+    open.forEach(l => { const v = out[l] + d; out[l] = Math.max(LOAD_MIN, v); left += v - out[l]; });
+    open = open.filter(l => out[l] > LOAD_MIN);  // one at the minimum gives no more: the others do
+  }
+  return out;
+}
+function wholeLoads(){  // whole percents that make exactly 100: the largest remainders are rounded up
+  const ls = Object.keys(loads), out = Object.fromEntries(ls.map(l => [l, Math.floor(loads[l] + 1e-6)]));
+  const by = [...ls].sort((a, b) => (loads[b] - out[b]) - (loads[a] - out[a]));
+  for(let i = 0, n = 100 - ls.reduce((s, l) => s + out[l], 0); i < n; i++) out[by[i % by.length]]++;
+  return out;
+}
+function drawLoads(){  // after a language is ticked or unticked: the newcomer gets an equal part, the rest keep their ratio
+  const ls = picked(), had = ls.filter(l => l in loads), fresh = ls.length - had.length;
+  const sum = had.reduce((s, l) => s + loads[l], 0), keep = 100 * had.length / Math.max(1, ls.length);
+  let next = Object.fromEntries(ls.map(l => [l, l in loads ? loads[l] / sum * keep : 100 / ls.length]));
+  for(const l of ls) if(next[l] < LOAD_MIN) next = moveLoad(next, l, LOAD_MIN);
+  loads = next; loadBase = null;
+  $("#loadBox").hidden = ls.length < 2;
+  $("#loads").innerHTML = ls.length < 2 ? "" : ls.map(l => {
+    const name = esc(CFG.targets.find(t => t.code === l).name);
+    return `<div class="load"><label for="load-${l}">${name}</label><output class="num" id="loadv-${l}" for="load-${l}"></output>
+      <input type="range" id="load-${l}" data-lang="${l}" min="${LOAD_MIN}" max="${100 - LOAD_MIN * (ls.length - 1)}" step="1"></div>`; }).join("");
+  document.querySelectorAll("#loads input").forEach(el => {
+    el.oninput = () => { loadBase = loadBase || {...loads}; loads = moveLoad(loadBase, el.dataset.lang, +el.value); showLoads(el); };
+    el.onchange = () => { loadBase = null; };
+  });
+  showLoads();
+}
+function showLoads(held){
+  const w = wholeLoads();
+  document.querySelectorAll("#loads input").forEach(el => {
+    const l = el.dataset.lang, n = CFG.llm_slots ? Math.max(1, Math.round(CFG.llm_slots * loads[l] / 100)) : 0;
+    if(el !== held) el.value = w[l];
+    const text = `${w[l]}\u00a0%${n ? ` · ${T.atOnce}: ${n}` : ""}`;
+    $(`#loadv-${l}`).textContent = text; el.setAttribute("aria-valuetext", text);
+  });
+}
+$("#loadEven").onclick = () => { loads = {}; drawLoads(); };
+$("#tg").addEventListener("change", drawLoads);
 $("#src").onchange = drawTargets; drawTargets();
 function pick(m){
   mode = m;
@@ -186,6 +241,7 @@ function putFile(up, file){
 $("#go").onclick = async () => {
   $("#formErr").textContent = "";
   const body = {src_lang: $("#src").value, target_langs: [...document.querySelectorAll("#tg input:checked")].map(i => i.value)};
+  if(body.target_langs.length > 1) body.lang_shares = wholeLoads();
   $("#go").disabled = true;
   try {
     if(mode === "url"){
@@ -290,8 +346,10 @@ function drawDetail(j){
   const work = j.started_at ? (ts(j.finished_at) || now) - ts(j.started_at) : null;
   const outBytes = j.outputs.reduce((s, o) => s + (o.size || 0), 0);
   const kind = j.use_captions ? `<p class="kind kind--caps">${T.kindCaps}</p>` : isYouTube(j.source_url || "") ? `<p class="kind">${T.kindOurs}</p>` : "";
+  const sh = Object.values(j.lang_shares || {}), shares = sh.length && Math.max(...sh) - Math.min(...sh) > 1  // equal: not worth a word
+    ? j.target_langs.map(l => `${l} ${j.lang_shares[l]}\u00a0%`).join(", ") : "";
   $("#dHead").innerHTML = `${kind}<h2 class="sheet__title">${esc(j.title || j.source_url || j.uid)}</h2>
-    <ul class="facts"><li>${esc(j.src_lang)} → ${esc(j.target_langs.join(", "))}</li><li><span class="st s-${esc(j.state)}">${T[j.state] || esc(j.state)}</span></li>
+    <ul class="facts"><li>${esc(j.src_lang)} → ${esc(j.target_langs.join(", "))}</li>${shares ? `<li class="num">${T.load}: ${esc(shares)}</li>` : ""}<li><span class="st s-${esc(j.state)}">${T[j.state] || esc(j.state)}</span></li>
     <li>${T.created} ${new Date(j.created_at).toLocaleString(LOCALE)}</li>${work ? `<li class="num">${T.work} ${fmtDur(work)}</li>` : ""}
     ${!j.captions_child && j.captions_version && j.state !== "done" ? `<li>${T.capsPending}</li>` : ""}
     ${j.source_url ? `<li><a href="${esc(j.source_url)}" target="_blank" rel="noopener noreferrer" title="${esc(j.source_url)}">${T.source}: ${esc(host(j.source_url))}</a></li>` : ""}</ul>

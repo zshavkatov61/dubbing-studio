@@ -145,6 +145,7 @@ class JobDetailSerializer(JobListSerializer):
             "work_bytes",
             "source_bytes",
             "source_file_url",
+            "lang_shares",
             "steps",
             "outputs",
             "llm_usage",
@@ -172,6 +173,9 @@ class JobDetailSerializer(JobListSerializer):
 class JobCreateSerializer(serializers.Serializer):
     src_lang = serializers.ChoiceField(choices=SOURCE_LANGUAGES)
     target_langs = serializers.ListField(child=serializers.ChoiceField(choices=TARGET_LANGUAGES), min_length=1)
+    lang_shares = serializers.DictField(
+        child=serializers.IntegerField(min_value=1, max_value=100), required=False, default=dict
+    )
     source_url = serializers.URLField(required=False, allow_blank=True, max_length=1000)
     upload_key = serializers.CharField(required=False, allow_blank=True, max_length=500)
     use_captions = serializers.BooleanField(required=False, default=False)
@@ -192,6 +196,11 @@ class JobCreateSerializer(serializers.Serializer):
         if attrs["src_lang"] in targets:
             raise serializers.ValidationError({"target_langs": _("A target language must differ from the source.")})
         attrs["target_langs"] = targets
+        shares = attrs["lang_shares"]
+        if shares and (set(shares) != set(targets) or sum(shares.values()) != 100):
+            raise serializers.ValidationError(
+                {"lang_shares": _("Give every target language its part of the load, 100 % in all.")}
+            )
         return attrs
 
 

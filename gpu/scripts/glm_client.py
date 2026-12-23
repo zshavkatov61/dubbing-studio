@@ -1,8 +1,7 @@
 """Client for the shared GLM server (OpenAI-compatible) that enforces the server's rules:
   - at most 8 parallel requests per key - across ALL runs on this host: every request takes one of the key's 8 slots
-    (a ledger file under flock; holders that died are dropped by pid). Runs (languages, jobs) are spread over the
-    keys, see Keys below; runs that share a key share its slots: a waiting request with the lowest GLM_PRIORITY goes
-    first (the studio: oldest job, earlier step), a later run fills the slots the first one leaves idle;
+    (a ledger file under flock; holders that died are dropped by pid). The slots of all keys are one pool that the
+    runs (languages, jobs) divide, see Shares below;
   - runs above 100 requests need prior agreement with the administrator -> refuse without approved=True;
     large runs in the evening / at night;
   - on 429/502/503/504 or a network timeout: pause 5, 10 s, at most 3 attempts; other errors are not retried;
@@ -10,12 +9,14 @@
     answers of any length for the current key -> the studio sets GLM_TIMEOUT=3600 (a safety net against dead
     connections, not a limit on the answer);
   - request starts spaced by min_interval on each key (non-reasoning replies come in ~1 s and otherwise hit 429).
-Keys: GLM_KEYS (comma-separated, the GPU worker takes it from the repo's .env) - any number; else the key file. Every
-run keeps to one key, the one with the fewest runs: 3 languages and 3 keys - a key each; more keys than runs - the rest
-stay idle; more runs than keys - they share evenly (2026-12-22, the user's rule; before, one key and one limit served
-everyone and the 2nd language waited for the 1st). A key that gets no answer (timeout / no connection) or is refused
-(401/403/429) is set aside for BLOCK_S seconds and its runs move to the keys left; when it is back, or a key falls idle,
-runs that share a key spread out again. Keys are never printed - only their number ("key 2/3").
+Shares (2026-12-23, the user's rule): 3 keys = 24 requests at once; one translation uses all 24, two 12 each, three 8,
+four 6. GLM_WEIGHT (default 1) is a run's part against the others: the studio's sliders, 1.5 and 0.5 = 18 and 6. A free
+slot goes to the waiting run that is furthest below its part; what a run does not need the others use, so nothing idles.
+A run that starts later gets its part as the requests in flight end.
+Keys: GLM_KEYS (comma-separated, the GPU worker takes it from the repo's .env) - any number; else the key file. A
+request goes on the key with the fewest in flight. A key that gets no answer (timeout / no connection) or is refused
+(401/403/429) is set aside for BLOCK_S seconds; the runs divide the slots of the keys left. Keys are never printed -
+only their number ("key 2/3").
 Streaming (GLM_STREAM=1, default): the answer arrives as server-sent events, so
   - a stalled server is noticed after GLM_IDLE_TIMEOUT s without a chunk (default 120) and the request is retried,
     instead of waiting out the whole timeout;
@@ -25,6 +26,7 @@ The result has the same shape as a non-streamed reply (choices[0].message.conten
 Server notes: `enable_thinking: false` is ignored; `reasoning_effort: "low"` switches the reasoning off.
 URL is read from ~/stt_bench/.secrets/llm_url; the key from GLM_KEYS or ~/stt_bench/.secrets/llm_key (chmod 600) -
 never from code or the command line."""
+import collections
 import fcntl
 import json
 import os
@@ -54,12 +56,14 @@ def _alive(pid):
 
 
 class Slots:
-    """The keys' request slots, shared by every process on this host (file ledger under flock). One instance = one run
-    (a language of a job); it is given a key and keeps it while the key works and no other key has fewer runs."""
+    """The request slots of all keys, shared by every process on this host (file ledger under flock). One instance =
+    one run (a language of a job) with its weight."""
 
-    def __init__(self, folder=SEC, size=MAX_PARALLEL):
-        self.lock_path, self.path, self.size = folder / "glm_slots.lock", folder / "glm_slots.json", size
+    def __init__(self, folder=SEC, size=MAX_PARALLEL, weight=None):
+        self.lock_path, self.path, self.size = folder / "glm_slots.lock", folder / "glm_shares.json", size
         self.run = f"{os.getpid()}-{uuid.uuid4().hex[:8]}"
+        self.weight = max(0.01, float(weight or os.environ.get("GLM_WEIGHT") or 1))
+        self._turn = threading.Lock()                    # one thread of the run queues in the ledger, the rest here
 
     def _edit(self, fn):
         with open(self.lock_path, "a") as lk:
@@ -68,78 +72,64 @@ class Slots:
                 st = json.loads(self.path.read_text()) if self.path.exists() else {}
             except ValueError:
                 st = {}
-            st = {**{k: [h for h in st.get(k, []) if _alive(h["pid"])] for k in ("inflight", "waiting", "runs")},
-                  "starts": st.get("starts", {}), "blocked": st.get("blocked", {}),
-                  # a run started by the code before 2026-12-22 writes only these two and keeps to the key "key"
-                  "last_start": st.get("last_start", 0.0), "key": st.get("key", 0)}
+            st = {**{k: [h for h in st.get(k, []) if _alive(h["pid"])] for k in ("inflight", "waiting")},
+                  "starts": st.get("starts", {}), "blocked": st.get("blocked", {})}
             out = fn(st)
             tmp = self.path.with_suffix(".tmp")
             tmp.write_text(json.dumps(st))
             os.replace(tmp, self.path)
             return out
 
-    def _assign(self, st, n):
-        """This run's key (0 .. n-1): the working key with the fewest other runs; the present one if it is as good."""
-        now, old = time.time(), st["key"] % n
-        until = [st["blocked"].get(str(k), 0) for k in range(n)]
-        # all set aside: the one that comes back first
-        usable = [k for k in range(n) if until[k] <= now] or [min(range(n), key=lambda k: until[k])]
-        others = [0] * n
-        for x in st["runs"]:
-            if x["run"] != self.run:
-                others[x["key"] % n] += 1
-        others[old] += len({h["pid"] for h in st["inflight"] + st["waiting"] if "key" not in h})
-        mine = next((x for x in st["runs"] if x["run"] == self.run), None)
-        best = min(usable, key=lambda k: others[k])
-        if mine is None:
-            mine = {"pid": os.getpid(), "run": self.run, "key": best}
-            st["runs"].append(mine)
-        elif mine["key"] not in usable or others[best] < others[mine["key"]]:
-            mine["key"] = best
-        return mine["key"]
-
     def acquire(self, rid, priority, min_interval=0.0, poll=0.5, n_keys=1):
         """Blocks until this request may start; returns (the seconds it waited, the key to use)."""
-        me = {"pid": os.getpid(), "id": rid, "prio": priority, "ts": time.time()}
+        me = {"pid": os.getpid(), "run": self.run, "id": rid, "weight": self.weight, "prio": priority,
+              "ts": time.time()}
         t0 = time.monotonic()
 
-        def mine(h):
-            return h["id"] == rid and h["pid"] == me["pid"]
+        def others(st):
+            return [h for h in st["waiting"] if h["run"] != self.run]
 
         def take(st):
-            key, old = self._assign(st, n_keys), st["key"] % n_keys
-            st["waiting"] = [h for h in st["waiting"] if not mine(h)] + [{**me, "key": key}]
-            first = min((h for h in st["waiting"] if h.get("key", old) == key), key=lambda h: (h["prio"], h["ts"]))
-            if not mine(first) or sum(h.get("key", old) == key for h in st["inflight"]) >= self.size:
+            st["waiting"], now = [*others(st), me], time.time()
+            held = collections.Counter(h["run"] for h in st["inflight"])
+            # a run with nothing in flight first (a small part still moves), then the one furthest below its part
+            first = min(st["waiting"], key=lambda h: (held[h["run"]] > 0, (held[h["run"]] + 1) / h["weight"],
+                                                      h["prio"], h["ts"]))
+            if first["run"] != self.run:
                 return None
-            if time.time() - st["starts"].get(str(key), 0.0) < min_interval:
+            until = [st["blocked"].get(str(k), 0) for k in range(n_keys)]
+            # all set aside: the one that comes back first
+            usable = [k for k in range(n_keys) if until[k] <= now] or [min(range(n_keys), key=lambda k: until[k])]
+            load = collections.Counter(h["key"] for h in st["inflight"])
+            free = [k for k in usable if load[k] < self.size and now - st["starts"].get(str(k), 0.0) >= min_interval]
+            if not free:
                 return None
-            st["waiting"] = [h for h in st["waiting"] if not mine(h)]
-            st["inflight"].append({"pid": me["pid"], "id": rid, "since": time.time(), "key": key})
-            st["starts"][str(key)] = st["last_start"] = time.time()
+            key = min(free, key=lambda k: load[k])
+            st["waiting"] = others(st)
+            st["inflight"].append({"pid": me["pid"], "run": self.run, "id": rid, "since": now, "key": key})
+            st["starts"][str(key)] = now
             return key
 
-        try:
-            while (key := self._edit(take)) is None:
-                time.sleep(poll)
-        except BaseException:
-            self._edit(lambda st: st.update(waiting=[h for h in st["waiting"] if not mine(h)]))
-            raise
+        with self._turn:
+            try:
+                while (key := self._edit(take)) is None:
+                    time.sleep(poll)
+            except BaseException:
+                self._edit(lambda st: st.update(waiting=others(st)))
+                raise
         return time.monotonic() - t0, key
 
     def release(self, rid):
-        pid = os.getpid()
-        self._edit(lambda st: st.update(inflight=[h for h in st["inflight"] if not (h["id"] == rid and h["pid"] == pid)]))
+        self._edit(lambda st: st.update(
+            inflight=[h for h in st["inflight"] if not (h["id"] == rid and h["run"] == self.run)]))
 
     def snapshot(self):
         return self._edit(lambda st: (len(st["inflight"]), len(st["waiting"])))
 
-    def block(self, failed, n, seconds):
-        """Key `failed` did not work: set it aside for every run; returns the key this run uses now."""
-        def move(st):
-            st["blocked"][str(failed)] = max(st["blocked"].get(str(failed), 0), time.time() + seconds)
-            return self._assign(st, n)
-        return self._edit(move)
+    def block(self, failed, seconds):
+        """Key `failed` did not work: set it aside for every run."""
+        self._edit(lambda st: st["blocked"].update(
+            {str(failed): max(st["blocked"].get(str(failed), 0), time.time() + seconds)}))
 
 
 def load_keys():
@@ -203,8 +193,9 @@ def read_stream(resp, on_chunk=None, total_limit=None):
 class GLM:
     def __init__(self, model, workers, n_jobs, approved=False, min_interval=2.0, extra=None, temperature=0.4,
                  max_tokens=12000):
-        if not 1 <= workers <= 8:
-            raise SystemExit("GLM rules: at most 8 parallel requests per key")
+        self._keys = load_keys()
+        if not 1 <= workers <= MAX_PARALLEL * len(self._keys):
+            raise SystemExit(f"GLM rules: at most {MAX_PARALLEL} parallel requests per key ({len(self._keys)} keys)")
         if n_jobs > 100 and not approved:
             raise SystemExit(f"GLM rules: this run needs {n_jobs}-{3 * n_jobs} requests (> 100). Agree volume, start "
                              f"time and duration with the administrator first (large runs in the evening / at night), "
@@ -215,8 +206,6 @@ class GLM:
         self._tls = threading.local()                    # per worker thread: seconds the last chat() queued
         self._waits = {}                                 # request slot id -> when it started waiting
         self.url = (SEC / "llm_url").read_text().strip().rstrip("/") + "/chat/completions"
-        self._keys = load_keys()
-        self._key = None                                 # the key this run was given last (for the log)
         self.model, self.min_interval, self.extra = model, min_interval, dict(extra or {})
         self.params = dict(temperature=temperature, max_tokens=max_tokens, **self.extra)
         self.requests = 0
@@ -248,7 +237,7 @@ class GLM:
             parts.append(f"{len(silent)} request(s) sent, no reply from the GLM server yet "
                          f"(longest {max(now - x['since'] for x in silent):.0f} s)")
         if waiting:
-            parts.append(f"{waiting} waiting for a free slot of the key (all 8 in use by other runs)")
+            parts.append(f"{waiting} waiting for their turn (the slots are shared with the other translations)")
         return "; ".join(parts)
 
     def queued_s(self):
@@ -264,11 +253,8 @@ class GLM:
             with self._live_lock:
                 self._waits.pop(rid, None)
         self._tls.queued = getattr(self._tls, "queued", 0.0) + waited
-        self.requests += 1
         with self._live_lock:
-            moved, self._key = key != self._key, key
-        if moved and len(self._keys) > 1:
-            print(f"  GLM key {key + 1}/{len(self._keys)} for this run", flush=True)
+            self.requests += 1
         return key
 
     def chat(self, messages, retry_timeout=True, **override):
@@ -320,10 +306,8 @@ class GLM:
 
     def _next_key(self, failed, n, why, seconds=BLOCK_NO_ANSWER_S):
         if n > 1:
-            now = self.slots.block(failed, n, seconds)
-            with self._live_lock:
-                self._key = now
-            print(f"  GLM key {failed + 1}/{n}: {why} -> key {now + 1}/{n}", flush=True)
+            self.slots.block(failed, seconds)
+            print(f"  GLM key {failed + 1}/{n}: {why} -> set aside for {seconds} s, the other keys go on", flush=True)
 
 
 class LocalLLM:

@@ -27,6 +27,7 @@ def make_captions_version(job: Job, owner=None) -> Job:
             source_url=job.source_url,
             src_lang=job.src_lang,
             target_langs=job.target_langs,
+            lang_shares=job.lang_shares,
             use_captions=True,
             parent=job,
         )

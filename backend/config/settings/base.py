@@ -281,6 +281,8 @@ DUBBING_GPU_QUEUE = config("DUBBING_GPU_QUEUE", default="gpu")
 # key answers of any length, so it is only a safety net against a dead connection (an answer this long would be
 # ~140k tokens). Set 300 for a key under the shared rule.
 DUBBING_GLM_TIMEOUT_S = config("DUBBING_GLM_TIMEOUT_S", default=3600, cast=int)
+# LLM requests at once over all keys, 8 per key (the shared rule; glm_client.py); 0: GLM_KEYS is not set here.
+DUBBING_LLM_SLOTS = 8 * len([k for k in config("GLM_KEYS", default="").split(",") if k.strip()])
 DUBBING_MAX_HOURS = config("DUBBING_MAX_HOURS", default=3.0, cast=float)
 DUBBING_MIN_FREE_GB = config("DUBBING_MIN_FREE_GB", default=15, cast=int)
 # Uploads go straight from the browser to the bucket (presigned PUT, single request: S3 limit 5 GB).

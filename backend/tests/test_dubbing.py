@@ -416,9 +416,9 @@ def test_glm_progress_tells_silent_requests_from_streaming(tmp_path):
     assert "1 request(s) sent, no reply" in g.live_summary()
 
 
-def test_glm_moves_to_the_next_key_round_robin(tmp_path, monkeypatch, capsys):
-    """GLM_KEYS="k1,k2,k3": a key that gets no answer or is refused hands over to the next one, for every later
-    request too (the current key is in the shared slot ledger); keys never appear in the output."""
+def test_glm_failed_key_is_set_aside(tmp_path, monkeypatch, capsys):
+    """GLM_KEYS="k1,k2,k3": a key that gets no answer or is refused is not used for a while, by later requests too (it
+    is in the shared slot ledger); keys never appear in the output."""
     import io
     import sys
     import urllib.error
@@ -453,13 +453,13 @@ def test_glm_moves_to_the_next_key_round_robin(tmp_path, monkeypatch, capsys):
         msgs = [{"role": "user", "content": "hi"}]
         assert g.chat(msgs)["choices"][0]["message"]["content"] == "ok"
         assert seen == ["Bearer k1", "Bearer k2"]
-        g.chat(msgs)  # the next request starts on the key that worked
+        g.chat(msgs)  # the next request does not try k1 again
         assert seen[-1] == "Bearer k2"
         refuse.add("Bearer k2")  # k2 blocked: 401 -> k3
         g.chat(msgs)
         assert seen[-2:] == ["Bearer k2", "Bearer k3"]
     out = capsys.readouterr().out
-    assert "GLM key 1/3: no answer -> key 2/3" in out and "GLM key 2/3: HTTP 401 -> key 3/3" in out
+    assert "GLM key 1/3: no answer -> set aside for 120 s" in out and "GLM key 2/3: HTTP 401 -> set aside" in out
     assert "k1" not in out and "Bearer" not in out
 
 
@@ -810,9 +810,7 @@ def test_job_message_delivered_twice_runs_once(user):
     assert run.call_count == 1
 
 
-def test_glm_runs_spread_over_the_keys(tmp_path):
-    """3 languages, 3 keys: a key each, 8 requests on every key; a blocked key hands its run to another one and gets a
-    run back later; more keys than languages: the rest idle; an older run's own ledger entries stay on its key."""
+def _slots(tmp_path, *weights):
     import sys
 
     scripts = Path(__file__).resolve().parents[2] / "gpu/scripts"
@@ -821,88 +819,134 @@ def test_glm_runs_spread_over_the_keys(tmp_path):
     sys.path.insert(0, str(scripts))
     import glm_client
 
-    ledger = tmp_path / "glm_slots.json"
-    runs = [glm_client.Slots(tmp_path) for _ in range(3)]
-
-    def keys(slots, n=3):
-        got = []
-        for s in slots:
-            got.append(s.acquire("probe", 1.0, poll=0.01, n_keys=n)[1])
-            s.release("probe")
-        return got
-
-    assert sorted(keys(runs)) == [0, 1, 2]
-    for s in runs:  # every key has its own 8 slots: 24 requests start without waiting
-        for i in range(8):
-            assert s.acquire(f"{s.run}-{i}", 1.0, poll=0.01, n_keys=3)[0] < 1
-    assert runs[0].snapshot() == (24, 0)
-    for s in runs:
-        for i in range(8):
-            s.release(f"{s.run}-{i}")
-
-    lost = keys(runs)[0]
-    assert runs[0].block(lost, 3, 60) != lost
-    after = keys(runs)
-    assert lost not in after and sorted(after.count(k) for k in set(after)) == [1, 2]
-    state = json.loads(ledger.read_text())
-    state["blocked"] = {}  # the time is up
-    ledger.write_text(json.dumps(state))
-    keys(runs)
-    assert sorted(keys(runs)) == [0, 1, 2]
-
-    for k in range(3):  # every key failed: still one to try, nobody hangs
-        runs[0].block(k, 3, 60 + k)
-    assert set(keys(runs)) == {0}
-
-    ledger.unlink()
-    assert keys([glm_client.Slots(tmp_path)], n=5) == [0]
-    old = [{"pid": os.getpid(), "id": f"old{i}", "since": 0} for i in range(8)]  # written by the code before
-    ledger.write_text(json.dumps({"inflight": old, "waiting": [], "last_start": 0, "key": 0}))
-    assert keys([glm_client.Slots(tmp_path)]) == [1]
+    return [glm_client.Slots(tmp_path, weight=w) for w in weights]
 
 
-def test_glm_slots_shared_limit_and_older_first(tmp_path):
-    """glm_client: never more than 8 requests in flight per key; a waiting request of the older run goes first."""
-    import sys
+def _busy(tmp_path):
+    """Requests in flight now: by run and by key."""
+    from collections import Counter
+
+    held = json.loads((tmp_path / "glm_shares.json").read_text())["inflight"]
+    return Counter(h["run"] for h in held), Counter(h["key"] for h in held)
+
+
+def _load(tmp_path, runs, seconds=1.2, n_keys=3):
+    """Every run always has more requests than slots; returns the last state seen while they all run."""
     import threading
 
-    scripts = Path(__file__).resolve().parents[2] / "gpu/scripts"
-    if not (scripts / "glm_client.py").exists():  # the Docker test image holds backend/ only
-        pytest.skip("gpu/scripts is not in this checkout (backend-only image)")
-    sys.path.insert(0, str(scripts))
-    import glm_client
+    stop, peak = threading.Event(), [0]
 
-    slots = glm_client.Slots(tmp_path)
-    inflight, peak, order, lock = [0], [0], [], threading.Lock()
-    release = threading.Event()
+    def work(slots, i):
+        while not stop.is_set():
+            slots.acquire(f"r{i}", 1.0, poll=0.002, n_keys=n_keys)
+            time.sleep(0.05)
+            slots.release(f"r{i}")
 
-    def one(rid, prio):
-        slots.acquire(rid, prio, poll=0.01)
-        with lock:
-            inflight[0] += 1
-            peak[0] = max(peak[0], inflight[0])
-            order.append(rid)
-        release.wait(5) if rid.startswith("new-first") else time.sleep(0.05)
-        with lock:
-            inflight[0] -= 1
-        slots.release(rid)
-
-    first = [threading.Thread(target=one, args=(f"new-first{i}", 2.0)) for i in range(8)]
-    for t in first:
+    threads = [threading.Thread(target=work, args=(s, i)) for s in runs for i in range(8 * n_keys)]
+    for t in threads:
         t.start()
-    while len(order) < 8:
-        time.sleep(0.01)
-    later = [threading.Thread(target=one, args=(f"new-{i}", 2.0)) for i in range(4)]
-    later += [threading.Thread(target=one, args=(f"old-{i}", 1.0)) for i in range(4)]
-    for t in later:
-        t.start()
-    time.sleep(0.3)  # all are waiting now
-    release.set()
-    for t in first + later:
+    seen, end = [], time.monotonic() + seconds
+    while time.monotonic() < end:
+        time.sleep(0.02)
+        by_run, by_key = _busy(tmp_path)
+        peak[0] = max(peak[0], *by_key.values()) if by_key else peak[0]
+        seen.append([by_run[s.run] for s in runs])
+    stop.set()
+    for t in threads:
         t.join()
-    assert peak[0] <= 8
-    rest = order[8:]
-    assert all(r.startswith("old") for r in rest[:4]), rest  # the older job's requests went first
+    seen = seen[len(seen) // 3 :]
+    return [sum(x[i] for x in seen) / len(seen) for i in range(len(runs))], peak[0]
+
+
+@pytest.mark.parametrize(
+    ("weights", "parts"),
+    [((1,), (24,)), ((1, 1), (12, 12)), ((1, 1, 1), (8, 8, 8)), ((1, 1, 1, 1), (6, 6, 6, 6)), ((1.5, 0.5), (18, 6))],
+)
+def test_glm_translations_divide_the_slots_of_all_keys(tmp_path, weights, parts):
+    """3 keys = 24 requests at once: one translation takes all, two 12 each, ... or as the sliders say."""
+    mean, peak = _load(tmp_path, _slots(tmp_path, *weights))
+    assert peak <= 8  # never more on one key
+    total = sum(mean)
+    assert total > 17  # the slots do not idle
+    for got, part in zip(mean, parts, strict=True):
+        assert got / total == pytest.approx(part / 24, abs=0.06), mean
+
+
+def test_glm_free_slots_go_to_whoever_needs_them(tmp_path):
+    """A translation that needs little leaves its slots to the other; one that starts later gets the next free slot;
+    even the smallest part moves; a key set aside is not used, all set aside: the one back first."""
+    import threading
+
+    big, late, tiny = _slots(tmp_path, 1, 1, 0.01)
+    for i in range(24):  # alone: everything, 8 a key
+        assert big.acquire(f"b{i}", 1.0, poll=0.01, n_keys=3)[0] < 1
+    assert set(_busy(tmp_path)[1].values()) == {8}
+    got = []
+
+    def ask(slots, name):
+        slots.acquire(name, 9.0, poll=0.01, n_keys=3)
+        got.append(name)
+
+    waiting = [threading.Thread(target=ask, args=a) for a in ((big, "b24"), (late, "late"), (tiny, "tiny"))]
+    for t in waiting:
+        t.start()
+    time.sleep(0.1)
+    assert got == []  # 24 are out: nobody goes over the limit
+    for i in range(3):
+        big.release(f"b{i}")
+        time.sleep(0.1)
+    for t in waiting:
+        t.join(5)
+    assert sorted(got[:2]) == ["late", "tiny"] and got[2] == "b24"
+
+    (tmp_path / "glm_shares.json").unlink()
+    big.block(0, 60)
+    keys = [big.acquire(f"k{i}", 1.0, poll=0.01, n_keys=3)[1] for i in range(16)]
+    assert sorted(keys) == [1] * 8 + [2] * 8
+    for i in range(16):
+        big.release(f"k{i}")
+    big.block(1, 30)
+    big.block(2, 90)
+    assert big.acquire("last", 1.0, poll=0.01, n_keys=3)[1] == 1
+
+
+@pytest.mark.django_db
+def test_language_shares_of_a_job(api, user, no_queue, tmp_path):
+    body = {"src_lang": "uz", "target_langs": ["ru", "en"], "source_url": "https://youtu.be/x"}
+    for bad in ({"ru": 100}, {"ru": 60, "en": 30}, {"ru": 50, "kk": 50}, {"ru": 100, "en": 0}):
+        r = api.post("/api/v1/dubbing/jobs/", {**body, "lang_shares": bad}, format="json")
+        assert r.status_code == 400 and "lang_shares" in r.data, bad
+    r = api.post("/api/v1/dubbing/jobs/", {**body, "lang_shares": {"ru": 75, "en": 25}}, format="json")
+    assert r.status_code == 201 and r.data["lang_shares"] == {"ru": 75, "en": 25}
+    job = Job.objects.get(uid=r.data["uid"])
+    assert job.lang_share("ru") == 75
+    even = make_job(user, targets=["ru", "en", "kk", "tr"])
+    assert even.lang_share("kk") == 25
+
+    def command(job, lang):
+        with override_settings(DUBBING_BENCH_DIR=str(tmp_path), DUBBING_LLM_SLOTS=24):
+            run = runner_mod.Runner(job)
+            run.DUB = tmp_path
+            run.spk_words = tmp_path / "words.json"
+            (tmp_path / f"translate_glm_{lang}_log.json").unlink(missing_ok=True)
+
+            def sh(cmd, step, logfile, env=None):
+                (tmp_path / f"translate_glm_{lang}_log.json").write_text('{"failed": 0}')
+                calls.append(([str(c) for c in cmd], env))
+
+            calls = []
+            with (
+                mock.patch.object(run, "sh", sh),
+                mock.patch.object(run, "record_translation_usage"),
+                mock.patch.object(runner_mod, "llm_up", return_value=True),
+            ):
+                run.st_translate(None, None, lang)
+        cmd, env = calls[0]
+        return cmd[cmd.index("--workers") + 1], cmd[cmd.index("--slots") + 1], env["GLM_WEIGHT"]
+
+    assert command(job, "ru") == ("24", "18", "1.500")
+    assert command(job, "en") == ("24", "6", "0.500")
+    assert command(even, "kk") == ("24", "6", "1.000")
 
 
 @pytest.mark.django_db

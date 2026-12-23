@@ -37,6 +37,7 @@ def studio(request):
     langs = {
         "src": [{"code": c, "name": str(n), "asr": asr_for(c)[1]} for c, n in SOURCE_LANGUAGES],
         "targets": [{"code": c, "name": str(n)} for c, n in TARGET_LANGUAGES],
+        "llm_slots": settings.DUBBING_LLM_SLOTS,
         "max_upload_gb": settings.DUBBING_MAX_UPLOAD_GB,
         "extensions": settings.DUBBING_UPLOAD_EXTENSIONS,
     }
@@ -70,6 +71,7 @@ class JobViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Destro
                 owner=request.user,
                 src_lang=data["src_lang"],
                 target_langs=data["target_langs"],
+                lang_shares=data["lang_shares"],
                 source_url=data.get("source_url") or "",
                 use_captions=data.get("use_captions", False),
                 # our recognition first; the captions version is made next to it when this job is done

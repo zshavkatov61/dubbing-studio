@@ -161,7 +161,7 @@ def deps(key: str, keys: list[str]) -> list[str]:
 
 
 # What a step holds on the host while it runs (resources.py), shared with the other jobs: GPU memory in GB, or a
-# CPU slot. LLM steps hold nothing here - glm_client.py shares the key's 8 request slots between all runs.
+# CPU slot. LLM steps hold nothing here - glm_client.py divides the keys' request slots between all runs.
 NEEDS = {
     "fetch": None,
     "separate": ("gpu", 4),  # the track stays in RAM: models + one segment (1.6 GB peak, any length)
@@ -311,8 +311,7 @@ class Runner:
             "HF_HOME": str(self.B / "models/hf"),
             "PYTHONUNBUFFERED": "1",
             "TOKENIZERS_PARALLELISM": "false",
-            # the key's 8 request slots go to the oldest job first, and within a job to the earlier step: a later
-            # language (or the next job) only fills slots the first one leaves idle
+            # who goes first when two runs are equally far from their part of the request slots (GLM_WEIGHT)
             "GLM_PRIORITY": f"{self.job.created_at.timestamp() + step.order / 1000:.3f}",
             "GLM_TIMEOUT": str(settings.DUBBING_GLM_TIMEOUT_S),
             "PATH": f"{self.B / 'bin'}:{os.environ.get('PATH', '')}",
@@ -778,6 +777,7 @@ class Runner:
         if not (out.exists() and json.loads(out.read_text()).get("failed") == 0):
             if not llm_up():  # do not start a run that can only fail: wait for the server first
                 raise LLMUnavailable("the LLM server does not answer")
+            slots = settings.DUBBING_LLM_SLOTS or 8  # 0: the keys are in the key file (one key)
             self.sh(
                 [
                     self.py("dub"),
@@ -809,7 +809,9 @@ class Runner:
                     "--tok-s",
                     "37",
                     "--workers",
-                    "8",
+                    str(slots),  # every key's slots: glm_client.py divides them between the translations running now
+                    "--slots",
+                    str(max(1, round(slots * self.job.lang_share(lang) / 100))),
                     "--tag",
                     f"glm_{lang}",
                     "--resume",
@@ -817,6 +819,8 @@ class Runner:
                 ],
                 step,
                 logfile,
+                # 1 = an equal part with every other translation, of this job or another; the sliders shift it
+                env={"GLM_WEIGHT": f"{self.job.lang_share(lang) * len(self.job.target_langs) / 100:.3f}"},
             )
         res = json.loads(out.read_text())
         self.record_translation_usage(lang)

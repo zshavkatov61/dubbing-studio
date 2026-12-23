@@ -41,6 +41,8 @@ ap.add_argument("--batch", default="8", help="lines per request; 0 = all; auto =
 ap.add_argument("--langs", default="ru,en")
 ap.add_argument("--src", default="uz", choices=sorted(SRC_LANG), help="language of the episode")
 ap.add_argument("--workers", type=int, default=4)
+ap.add_argument("--slots", type=int, default=0, help="requests this run can count on when others translate too (the "
+                "batch size of a short video); 0 = --workers. It still uses up to --workers when slots are free")
 ap.add_argument("--min-interval", type=float, default=2.0)
 ap.add_argument("--approved", action="store_true")
 ap.add_argument("--tag", default="glm_scene")
@@ -227,11 +229,11 @@ class Planner:
 
     def spread(self):
         """A short video (or the rest of a resumed one): smaller batches, so every parallel slot works - 60 lines with
-        8 workers go 8 per request instead of 12 in 5 requests while 3 slots idle. Never below fallback_at + 1."""
+        8 slots go 8 per request instead of 12 in 5 requests while 3 slots idle. Never below fallback_at + 1."""
         if self.auto or args.batch == "0":
             return
         total = sum(len(q) for q in self.todo.values())
-        per = -(-total // max(1, args.workers))
+        per = -(-total // max(1, args.slots or args.workers))
         self.fixed = self.start = max(min(self.fixed, args.fallback_at + 1), min(self.fixed, per))
 
     def max_tokens(self):
