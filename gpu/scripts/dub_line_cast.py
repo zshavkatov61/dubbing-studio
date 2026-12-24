@@ -32,6 +32,10 @@ The words get the character's label (CHR_01 = the one who speaks most; the diari
 everything after - lines, script, translation, voicing - works with characters.
 Usage: dub_line_cast.py <set dir> <speaker words json> --lang en [--title T] [--voiceprint-python envs/nemotron python]
        [--video source.mp4]   (env: envs/dub; needs stems/)
+  8. a "man" whose phrases all sound like a woman's (high_men) is one of two things, and three answers with his frames
+     say which: a woman heard on the phone while the man on screen listens - she becomes a woman, for the grammar of
+     the translation too - or a man the original itself voices with a woman, who gets a man's voice in the dub
+     (line_cast.json "male_voice" -> dub_episode_tts.py). 2026-12-23, "Rangsiz gullar": both kinds in one episode.
 -> the words file relabelled, <set>/roles.json {label: "Name, role, a man"}, <set>/line_cast.json, roles_log.json"""
 import argparse
 import base64
@@ -61,6 +65,8 @@ WORKERS = 8          # the key's limit (glm_client keeps it across all runs)
 PAUSE = 0.8          # s: a longer pause starts a new phrase
 SONG_VOTES = 3       # answers about the sung phrases; most of them must agree - a spoken line taken for a song stays foreign
 VERSE_S = 45         # s: verses this close are one song
+HIGH_P20, HIGH_MED, HIGH_N = 190, 200, 4  # Hz, phrases: a man who is never lower; a shouting one has calm phrases too
+AGES = ("young adult", "middle-aged", "elderly")
 COMMA = 0.2          # s: after a comma a shorter one does ("...and I'll kill her, | Mom." - two people)
 LOOK = 15            # video frames per request
 LOOK_PASSES = 3      # times a phrase without a description is asked for
@@ -276,6 +282,65 @@ def find_songs(ask, head, people, story, n, saved, save):
     with ThreadPoolExecutor(SONG_VOTES) as ex:
         list(ex.map(one, [v for v in range(SONG_VOTES) if str(v) not in saved["songs"]]))
     return sung(saved["songs"].values()) if len(saved["songs"]) > 1 else []
+
+
+def high_men(who, cast, pitch, skip=()):
+    """Characters called men whose voice is a woman's in every phrase, also the lowest ones. In 8 programmes with 101 men
+    only such cases and one "man in the crowd" were found; heroes who shout a lot have low phrases. -> [id]"""
+    out = []
+    for c in cast:
+        hz = sorted(pitch[i - 1] for i, k in who.items() if k == c["id"] and i not in skip and pitch[i - 1])
+        if (c["gender"] == "man" and "@SPK" not in c["id"] and len(hz) >= HIGH_N
+                and hz[len(hz) // 5] >= HIGH_P20 and hz[len(hz) // 2] >= HIGH_MED):
+            out.append(c["id"])
+    return out
+
+
+def whose_voice(answers):
+    """[{"speaker": "man" | "woman" | "unsure", ...}] -> the first answer of the majority; None: no majority, unsure."""
+    n = Counter(a["speaker"] for a in answers)
+    best = max(n, key=n.get, default=None)
+    if best in ("man", "woman") and n[best] >= 2 and 2 * n[best] > len(answers):
+        return next(a for a in answers if a["speaker"] == best)
+    return None
+
+
+def ask_voice(request, head, c, mine, pics, saved, save):
+    """A man with a woman's voice: who is it? mine: his phrases as script lines, pics: [(number, data URL)]."""
+    text = (head + f"In the cast there is a man: {c['name']}: {c['role']}. All his phrases sound like a WOMAN'S voice. "
+            "Find out why. Either\n"
+            "- the cast is wrong: a woman speaks - on the phone, off screen, behind the door - and the man in the frames "
+            "only listens (one man on screen in both sides of a phone call is the one who listens to the other side; he "
+            'has his own phrases under another name): "woman"; or\n'
+            "- he is right there and says these phrases himself, a man by his looks and by how he is spoken to, and the "
+            'programme gave him a woman\'s voice (one woman reads several parts): "man".\n'
+            'Not clear: "unsure".\n\nHis phrases:\n' + "\n".join(mine)
+            + ("\n\nFrames from the middle of his phrases follow." if pics else "")
+            + "\n\nKeep the reasoning short. Reply with JSON only: "
+            '{"speaker": "man|woman|unsure", "name": "who speaks, 1-4 words, no commas", "role": "short role and '
+            'relation to the others, in English", "age": "young adult|middle-aged|elderly"}')
+    parts = [dict(type="text", text=text)]
+    for n, url in pics:
+        parts += [dict(type="text", text=f"Phrase {n}:"), dict(type="image_url", image_url=dict(url=url))]
+
+    def good(d):
+        a = {k: str((d or {}).get(k) or "").strip() for k in ("speaker", "name", "role", "age")}
+        a["speaker"] = a["speaker"].lower()
+        return a if a["speaker"] in ("man", "woman", "unsure") else None
+
+    def one(vote):
+        try:
+            got = request([dict(role="user", content=parts if pics else text)], f"voice {c['id']}/{vote}", 5000, good)
+        except urllib.error.HTTPError as e:  # the check is an extra: the cast stands without it
+            print(f"voice of {c['name']}: HTTP {e.code}", flush=True)
+            return
+        if got:
+            saved[f"{c['id']}/{vote}"] = got
+            save()
+
+    with ThreadPoolExecutor(3) as ex:
+        list(ex.map(one, [v for v in range(3) if f"{c['id']}/{v}" not in saved]))
+    return whose_voice([saved[k] for k in (f"{c['id']}/{v}" for v in range(3)) if k in saved])
 
 
 def fill(who, ph):
@@ -604,8 +669,23 @@ def main():
                               "phrases by person:\n" + "\n".join(line(i) for i in bits), good, "bit parts", 8000) or []
         save()
     songs = between_verses(find_songs(ask, head, people, saved["cast"]["story"], len(ph), saved, save), ph, who)
-    stop.set()
     who, cast = split_others(who, ph, cast, saved.get("people") or [])
+    men = {}  # id -> age: men the original voices with a woman
+    for k in high_men(who, cast, saved["pitch"], songs):
+        c = next(x for x in cast if x["id"] == k)
+        ns = [i for i in sorted(who) if who[i] == k and i not in songs]
+        longest = sorted(sorted(ns, key=lambda i: ph[i - 1][0]["start"] - ph[i - 1][-1]["end"])[:8])
+        pics = [(i, f) for i in longest if (f := frame(args.video, ph[i - 1]))] if seen else []
+        a = ask_voice(request, head, c, [line(i) for i in ns[:60]], pics, saved.setdefault("voices", {}), save)
+        if a and a["speaker"] == "woman":
+            cast = [dict(x, name=a["name"] or x["name"], role=a["role"] or x["role"], gender="woman") if x is c else x
+                    for x in cast]
+        elif a:
+            men[k] = a["age"] if a["age"] in AGES else "middle-aged"
+        print(f"{c['name']}: a man with a woman's voice - "
+              + (f"it is a woman: {a['name']}" if a and a["speaker"] == "woman" else
+                 "a man, he gets a man's voice" if a else "not clear, left as it is"), flush=True)
+    stop.set()
     labels = labels_of(who, ph)
     roles = describe(cast, labels)
     for i, u in enumerate(ph, 1):
@@ -624,7 +704,7 @@ def main():
     (D / "line_cast.json").write_text(json.dumps(dict(  # last: its presence means the words are relabelled
         characters=[dict(c, label=labels.get(c["id"]), phrases=n.get(c["id"], 0)) for c in cast],
         story=saved["cast"]["story"], missing=missing, split=split, by_voice=sorted(changed),
-        by_ear=sorted(heard), songs=sorted(songs),
+        by_ear=sorted(heard), songs=sorted(songs), male_voice={labels[k]: age for k, age in men.items()},
         phrases=[dict(n=i, start=u[0]["start"], end=u[-1]["end"], diar=u[0]["speaker_diar"], label=labels[who[i]],
                       pitch=saved["pitch"][i - 1], look=seen.get(str(i)), text=join.join(w["word"].strip() for w in u))
                  for i, u in enumerate(ph, 1)]), ensure_ascii=False, indent=1))

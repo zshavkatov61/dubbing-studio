@@ -1757,3 +1757,52 @@ def test_a_take_far_above_the_original_pitch_squeaks(monkeypatch):
     assert pitch.too_high(270, 231) == 0  # a little higher is a normal voice
     assert pitch.too_high(330, None, 250) == 0 and pitch.too_high(516, None, 250) > 0
     assert pitch.too_high(None, 231) == 0
+
+
+# --- a man the original voices with a woman (2026-12-23) ---------------------------------------------------------
+
+
+def test_only_men_who_never_sound_low_are_asked_about(line_cast):
+    cast = [{"id": i, "name": i, "gender": g} for i, g in (("A", "man"), ("B", "man"), ("C", "woman"), ("D", "man"))]
+    cast.append({"id": "XM@SPK_01", "name": "Another man", "gender": "man"})
+    who, pitch = {}, []
+    for c, hz in (
+        ("A", (233, 220, 243, 239, 225)),  # a woman's voice in every phrase
+        ("B", (320, 300, 119, 260, 123)),  # shouts a lot, but a man
+        ("C", (233, 220, 243, 239, 225)),
+        ("D", (300, None, 280, 290)),  # too few phrases to tell
+        ("XM@SPK_01", (300, 280, 290, 310)),  # not one person
+    ):
+        for h in hz:
+            pitch.append(h)
+            who[len(pitch)] = c
+    assert line_cast.high_men(who, cast, pitch) == ["A"]
+    assert line_cast.high_men(who, cast, pitch, skip={1, 2}) == []  # sung phrases do not count
+
+
+def test_the_voice_is_settled_only_by_a_majority(line_cast):
+    a = [{"speaker": s, "name": n} for s, n in (("man", "1"), ("woman", "2"), ("man", "3"))]
+    assert line_cast.whose_voice(a)["name"] == "1"
+    assert line_cast.whose_voice(a[:2]) is None
+    assert line_cast.whose_voice(a[:1]) is None  # one answer alone changes nothing
+    assert line_cast.whose_voice([{"speaker": "unsure"}] * 3) is None
+    assert line_cast.whose_voice([]) is None
+
+
+def test_the_question_about_a_voice_survives_bad_answers_and_a_resume(line_cast):
+    man = {"id": "A", "name": "Captor", "role": "threatens her"}
+    good = {"speaker": "Man", "name": "Captor", "age": "middle-aged"}
+
+    def ask(answers, saved):
+        asked = []
+
+        def request(messages, what, max_tokens, ok):
+            asked.append(what)
+            return ok(answers[int(what[-1])])
+
+        return line_cast.ask_voice(request, "", man, ["1: Get up."], [], saved, lambda: None), sorted(asked)
+
+    assert ask([good, None, {"speaker": "maybe"}], {}) == (None, ["voice A/0", "voice A/1", "voice A/2"])
+    saved = {"A/0": {"speaker": "man", "name": "x", "role": "", "age": ""}}
+    got, asked = ask([None, good, good], saved)
+    assert got["speaker"] == "man" and asked == ["voice A/1", "voice A/2"]

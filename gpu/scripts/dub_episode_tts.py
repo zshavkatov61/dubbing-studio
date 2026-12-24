@@ -194,6 +194,13 @@ for c in sorted(set(CHAR.values())):
         REFS[c].append((str(p), x[src_key], x["id"]))
 
 
+# Men the original voices with a woman (the cast step's "male_voice": {label: age}): a clone would be a woman again.
+# Each gets a voice OmniVoice makes from a description, one for all his lines (2026-12-23: a bearded man at 233 Hz, in
+# the hand-made dub 133).
+_cast = json.loads((D / "line_cast.json").read_text()) if (D / "line_cast.json").exists() else {}
+MALE = {character(k): age for k, age in sorted((_cast.get("male_voice") or {}).items())}
+MALE_HZ = (125, 110, 140)  # what the first, second, third such man should sound like
+
 OVERRUN = 0.3            # s a line may run into the next one (dub_mix.py --overrun)
 ACCENT_LOG10 = -2.0      # Whisper LID log10 p(source language) above this: the take sounds foreign
 
@@ -236,16 +243,16 @@ def line_pitch(x):
     return voice_pitch(voc[a:b], SR_IN)
 
 
-PITCH = {x["id"]: line_pitch(x) for x in lines if x["id"] in tr}
+PITCH = {x["id"]: None if CHAR[x["id"]] in MALE else line_pitch(x) for x in lines if x["id"] in tr}
 USUAL = {c: float(np.median(hz)) for c in set(CHAR.values())
          if (hz := [PITCH[x["id"]] for x in lines if CHAR[x["id"]] == c and PITCH.get(x["id"]) and not x.get("song")])}
 
 
 def squeak(i, y):
     """(how far the take is above the original line's pitch, 0 = fine; octaves between the two)"""
-    hz = voice_pitch(y, SR)
-    return (round(too_high(hz, PITCH.get(i), USUAL.get(CHAR[i])), 3),
-            abs(float(np.log2(hz / PITCH[i]))) if hz and PITCH.get(i) else 0.0)
+    hz, usual = voice_pitch(y, SR), USUAL.get(CHAR[i])
+    near = usual if CHAR[i] in MALE else PITCH.get(i)
+    return round(too_high(hz, PITCH.get(i), usual), 3), abs(float(np.log2(hz / near))) if hz and near else 0.0
 
 
 jobs, kept, silent = [], [], []
@@ -279,7 +286,9 @@ for i, x in enumerate(lines[: args.limit or None]):
     # original words fails the hearing check and the next reference is tried
     matched = order and emotion_sim(x, LINE_BY_ID[pool[order[0]][2]]) >= EMOTION_MATCH
     own_min, own_snr = (args.min_ref, 3.0) if matched else (SHORT_REF, -3.0)  # the clip is cut from the voice stem
-    if x["dur"] >= own_min and snr_db(x) > own_snr and typical(x):
+    if CHAR[x["id"]] in MALE:
+        refs, order = [("made", None)], []                           # the voice is made when the model is loaded
+    elif x["dur"] >= own_min and snr_db(x) > own_snr and typical(x):
         p = OUT.parent / "linerefs" / f"{x['id']}.wav"
         p.parent.mkdir(parents=True, exist_ok=True)
         sf.write(p, clip(x), SR_REF)                                 # always: older runs cut it without silence
@@ -413,9 +422,42 @@ def synth(text, ref, dur, seed):
                                    fade_duration=0.01)[0], dtype=np.float32).reshape(-1)
 
 
+def make_voice(c, n):
+    """A man's voice for a character, from a description: of 6 seeds the clear one closest to MALE_HZ. It speaks his own
+    longest lines, so the clone hears the target language. Kept for the next runs. -> (wav, its text)"""
+    slug = re.sub(r"[^a-z0-9]+", "_", c)[:40].strip("_") or "spk"
+    p = OUT.parent / "madevoices" / args.lang / f"{slug}.wav"
+    if p.exists() and p.with_suffix(".txt").exists():
+        return str(p), p.with_suffix(".txt").read_text()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    own = sorted((j["text"] for j in jobs if CHAR[j["id"]] == c), key=len, reverse=True)
+    more = sorted((j["text"] for j in jobs if 40 <= len(j["text"]) <= 90), key=len, reverse=True)
+    text = ""
+    for t in own + more:                                               # 4-8 s of speech
+        if len(text) >= 60:
+            break
+        if len(text) + len(t) <= 160 or not text:
+            text = f"{text} {t}".strip()
+    want, best = MALE_HZ[n % len(MALE_HZ)], None
+    for seed in range(100 * n, 100 * n + 6):
+        torch.manual_seed(seed)
+        y = np.asarray(tts.generate(text=text, language=LANG, instruct=f"male, {MALE[c]}, very low pitch",
+                                    fade_duration=0.01)[0], dtype=np.float32).reshape(-1)
+        hz = voice_pitch(y, SR)
+        score = cer(text, heard(y)) + (abs(float(np.log2(hz / want))) if hz else 9.0)
+        if best is None or score < best[0]:
+            best = (score, y, hz)
+    sf.write(p, np.concatenate([np.zeros(int(0.15 * SR), np.float32), best[1], np.zeros(int(0.3 * SR), np.float32)]), SR)
+    p.with_suffix(".txt").write_text(text)
+    print(f"  a man's voice for {c}: {MALE[c]}, {best[2] or 0:.0f} Hz", flush=True)
+    return str(p), text
+
+
 def plan(j):
     """Takes to try, in order: (reference name, reference, duration, seed)."""
     refs = j["refs"]
+    if refs[0][0] == "made":                                          # one reference: only the seed changes
+        return [("made", refs[0][1], j["roomy"], seed) for seed in range(args.attempts)]
     first = refs[0]
     tries = [(first[0], first[1], j["roomy"], 0)]
     for name, ref in refs[1:]:                                        # other (clean) references
@@ -462,7 +504,7 @@ def record(j, best, takes, t):
     if best is not None:
         sf.write(OUT / f"{j['id']}.wav", best[1], SR)
     runs[j["id"]] = dict(
-        id=j["id"], ref=best[2] if best else None, dur=round(best[3], 2) if best else None,
+        id=j["id"], made=CHAR[j["id"]] in MALE, ref=best[2] if best else None, dur=round(best[3], 2) if best else None,
         audio_s=round(len(best[1]) / SR, 2) if best else 0, slot_s=j["base"], window_s=j["window"],
         cer=round(best[0], 3) if best else None, edge_misses=best[6] if best else None,
         foreign=best[7] if best else None, squeak=best[8] if best else None,
@@ -492,11 +534,21 @@ BYID = {x["id"]: x for x in lines}
 BEST = {}
 runs = {}
 t1 = time.perf_counter()
+for n, c in enumerate(MALE):
+    mine = [j for j in jobs if CHAR[j["id"]] == c]
+    if mine:
+        ref = make_voice(c, n)
+        USUAL[c] = voice_pitch(librosa.load(ref[0], sr=SR, mono=True)[0], SR) or MALE_HZ[n % len(MALE_HZ)]
+        for j in mine:
+            j["refs"] = [("made", ref)]
 redone = 0
 for k, j in enumerate(jobs):
     p = OUT / f"{j['id']}.wav"
     prev = old.get(j["id"])
     same_check = prev and ("foreign" in prev or SRC_I is None)     # voiced with the accent check (or none applies)
+    if prev and bool(prev.get("made")) != (CHAR[j["id"]] in MALE):  # voiced as a woman before (or the other way round)
+        prev = None
+        same_check = False
     marked = prev and "\u0301" in prev.get("say", "")             # voiced with stress marks (only on 2026-12-22): again
     if p.exists() and same_check and not marked and prev.get("error") is None and prev.get("edge_misses") is not None:
         if prev.get("squeak") is None and prev.get("cer") is not None:  # voiced before the pitch was checked
@@ -621,7 +673,7 @@ info = dict(
                                                                              or r.get("edge_misses"))],
     foreign_sounding=[r["id"] for r in runs.values() if (r.get("foreign") or -99) > ACCENT_LOG10],
     too_high=[r["id"] for r in runs.values() if r.get("squeak")],
-    voice_outliers_fixed=outliers_fixed, voice_outliers_left=outliers_left,
+    made_voices=MALE, voice_outliers_fixed=outliers_fixed, voice_outliers_left=outliers_left,
     kept_original=kept,
     silent=silent,
     gen_s=round(time.perf_counter() - t1, 1), speaker_refs={k: [r[2] for r in v] for k, v in REFS.items()},
