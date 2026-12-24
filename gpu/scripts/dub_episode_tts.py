@@ -22,9 +22,16 @@ Accent: cloning from the original (another language) can carry its accent. Each 
 probability of the SOURCE language is kept; above ACCENT_LOG10 the take is "foreign-sounding" and another reference /
 seed is tried (2026-12-08, an English anime episode: 10 of 38 OmniVoice lines above -2.0, mostly short shouts,
 vs 5 of 38 for a native-pronunciation TTS; the user heard the accent in those and in one line at -1.6).
-Pitch (2026-12-23, user listening: "the voice of heroes chirps"): a take more than 1.2x above the original line's own
-pitch squeaks (dub_pitch.py) - like an unclear one it is voiced again. The line is a cry then, and the first calm take would lose it ("Нет, не
-согласна!" at 199 Hz for her 420): all the takes are made, and of those heard well the closest in pitch wins.
+Pitch (2026-12-23, user listening: "the voice of heroes chirps"; 2026-12-24: "the tone changed sharply", "thin at
+first, as if not her voice, then clear"): the clone does not keep the pitch of its reference - every third take was
+15 % and more below the original line, a cry came out at 500-590 Hz, and many takes begin high and go on at the right
+pitch. Each line has a pitch to be at (dub_pitch.wanted: the original line's, within 0.75-1.35 of the character's
+speaking pitch); a take further than 12 % from it is moved there (PSOLA, the timbre kept, 1.3x at most), a stretch of
+it outside the line's band is brought back, and a take out of reach is voiced again from the other references - the
+closest clear take wins.
+Voices that are not the character's (2026-12-24): a line the voice-over reader says ("read", the cast step) is voiced
+from the character's other lines or in a voice made from a description; a line on the phone (the original has no
+lows there) from the character's full lines, and the take is cut to the phone's band.
 Songs (the cast step marks sung phrases): not voiced, the mix keeps the original.
 Non-verbal lines (only "о-о-о", "э-э", "ах", ... in the translation): not voiced - the mix keeps the original sound
 there (TTS reads them as letters and Whisper hallucinates on them).
@@ -50,7 +57,8 @@ import soundfile as sf
 import torch
 
 sys.path.insert(0, str(Path(__file__).parent))
-from dub_pitch import too_high, voice_pitch  # noqa: E402
+from dub_pitch import (OFF, SHIFT, THIN_DB, halves, jump, lows_db, on_phone, quarters, repitch,  # noqa: E402
+                       thin_lines, voice_pitch, wanted)
 from dub_text import RATE, same_name, units  # noqa: E402
 
 ap = argparse.ArgumentParser()
@@ -160,11 +168,46 @@ def character(spk):
 
 
 CHAR = {x["id"]: character(x["speaker"]) for x in lines}
+GENDER = {character(k): g for k, v in ROLES.items() for g in ("man", "woman") if v.strip().endswith(f", a {g}")}
+# A voice-over reader (the cast step marks her phrases, "read"): one woman says the translation of everybody whose own
+# language is another - the men too, and the heroine when she speaks that language. Her voice is nobody's: a line she
+# reads is voiced in its character's own voice from his other lines, never from itself; a character she reads all of
+# gets a voice made from a description ("male_voice" / "female_voice" of the cast step), except one woman, who keeps
+# the reader's (2026-12-24, "Rangsiz gullar": the Istanbul scenes, 61 phrases of 8 characters in one voice).
+_cast = json.loads((D / "line_cast.json").read_text()) if (D / "line_cast.json").exists() else {}
+MADE = {character(k): (g, age) for g, key in (("man", "male_voice"), ("woman", "female_voice"))
+        for k, age in sorted((_cast.get(key) or {}).items())}
+READ = {x["id"] for x in lines if x.get("read")}
+READ -= {i for i in READ if CHAR[i] not in MADE                    # she has no other voice: the reader's is hers
+         and not any(CHAR[x["id"]] == CHAR[i] and x["id"] not in READ and not x.get("song") for x in lines)}
+
+
+def line_pitch(x):
+    a, b = span(x)
+    return voice_pitch(voc[a:b], SR_IN)
+
+
+PITCH = {x["id"]: line_pitch(x) for x in lines if x["id"] in tr}
+# A voice on the phone (dub_pitch.thin_lines): the programme cuts its lows and highs. Such a line is voiced from the
+# character's full lines when he has them - a clone of the cut voice is thin in one take and full in the next - and
+# the take is cut the same way.
+PHONE = thin_lines([(x["id"], CHAR[x["id"]], x["start"], lows_db(voc[slice(*span(x))], SR_IN), PITCH.get(x["id"]))
+                    for x in lines if x["id"] in tr and not x.get("song")])
+FULL = {CHAR[x["id"]] for x in lines if x["id"] not in PHONE and x["id"] not in READ and not x.get("song")
+        and 2.5 <= x["dur"] <= 10.0}                                 # they have a full voice to be cloned from
+
+
+def thin(x):
+    """A line on the phone of a character who has full lines: never a reference."""
+    return x["id"] in PHONE and CHAR[x["id"]] in FULL
+
+
 VP = {k: np.array(v) for k, v in json.loads((D / "voiceprints.json").read_text()).items()} \
     if (D / "voiceprints.json").exists() else {}
 CENTRE = {}
 for c in set(CHAR.values()):
-    es = [VP[x["id"]] for x in lines if CHAR[x["id"]] == c and x["id"] in VP and not x.get("song")]
+    es = [VP[x["id"]] for x in lines if CHAR[x["id"]] == c and x["id"] in VP and not x.get("song")
+          and x["id"] not in READ and not thin(x)]
     if len(es) >= 2:
         v = np.mean(es, 0)
         CENTRE[c] = v / np.linalg.norm(v)
@@ -172,6 +215,13 @@ for c in set(CHAR.values()):
 
 def typical(x):
     """The line's own voice is its character's (True when it cannot be measured)."""
+    if x["id"] in READ or thin(x):
+        return False
+    return own_voice(x)
+
+
+def own_voice(x):
+    """The line's fingerprint is its character's (True when it cannot be measured)."""
     c = CENTRE.get(CHAR[x["id"]])
     return c is None or x["id"] not in VP or float(VP[x["id"]] @ c) >= VOICE_TYPICAL
 
@@ -179,6 +229,8 @@ def typical(x):
 REFS = {}
 for c in sorted(set(CHAR.values())):
     mine = [x for x in lines if CHAR[x["id"]] == c and not x.get("song")]
+    mine = [x for x in mine if x["id"] not in READ] or mine
+    mine = [x for x in mine if not thin(x)] or mine
     if not mine:
         continue
     xs = [x for x in mine if 2.5 <= x["dur"] <= 10.0 and typical(x)] or [x for x in mine if 2.5 <= x["dur"] <= 10.0]
@@ -194,12 +246,9 @@ for c in sorted(set(CHAR.values())):
         REFS[c].append((str(p), x[src_key], x["id"]))
 
 
-# Men the original voices with a woman (the cast step's "male_voice": {label: age}): a clone would be a woman again.
-# Each gets a voice OmniVoice makes from a description, one for all his lines (2026-12-23: a bearded man at 233 Hz, in
-# the hand-made dub 133).
-_cast = json.loads((D / "line_cast.json").read_text()) if (D / "line_cast.json").exists() else {}
-MALE = {character(k): age for k, age in sorted((_cast.get("male_voice") or {}).items())}
-MALE_HZ = (125, 110, 140)  # what the first, second, third such man should sound like
+# Voices made from a description, one for all the character's lines: a clone would be the woman who reads him again
+# (2026-12-23: a bearded man at 233 Hz, in the hand-made dub 133).
+MADE_HZ = {"man": (125, 110, 140), "woman": (215, 235, 195)}  # the first, second, third such voice
 
 OVERRUN = 0.3            # s a line may run into the next one (dub_mix.py --overrun)
 ACCENT_LOG10 = -2.0      # Whisper LID log10 p(source language) above this: the take sounds foreign
@@ -238,21 +287,71 @@ def stem_peak_db(x):
     return max(10 * np.log10(np.mean(seg[i * n:(i + 1) * n] ** 2) + 1e-12) for i in range(k))
 
 
-def line_pitch(x):
-    a, b = span(x)
-    return voice_pitch(voc[a:b], SR_IN)
+def median_hz(ids):
+    hz = [PITCH[i] for i in ids if PITCH.get(i)]
+    return float(np.median(hz)) if hz else None
 
 
-PITCH = {x["id"]: None if CHAR[x["id"]] in MALE else line_pitch(x) for x in lines if x["id"] in tr}
-USUAL = {c: float(np.median(hz)) for c in set(CHAR.values())
-         if (hz := [PITCH[x["id"]] for x in lines if CHAR[x["id"]] == c and PITCH.get(x["id"]) and not x.get("song")])}
+SPOKEN = [x["id"] for x in lines if not x.get("song")]
+ORIGINAL = {c: median_hz(i for i in SPOKEN if CHAR[i] == c) for c in set(CHAR.values())}  # as the programme voices him
+USUAL = {c: hz for c in set(CHAR.values()) if c not in MADE     # his own speaking pitch; a made voice: set with it
+         and (hz := median_hz(i for i in SPOKEN if CHAR[i] == c and i not in READ))}
+READER_HZ = median_hz(READ)
 
 
-def squeak(i, y):
-    """(how far the take is above the original line's pitch, 0 = fine; octaves between the two)"""
-    hz, usual = voice_pitch(y, SR), USUAL.get(CHAR[i])
-    near = usual if CHAR[i] in MALE else PITCH.get(i)
-    return round(too_high(hz, PITCH.get(i), usual), 3), abs(float(np.log2(hz / near))) if hz and near else 0.0
+def want(i):
+    """(the pitch the line's take should have, how far from it is fine); (None, _): nothing to go by."""
+    c = CHAR[i]
+    usual, hz = USUAL.get(c), PITCH.get(i)
+    if i in READ or c in MADE:                                       # the original voice is not his: only its rise
+        level = READER_HZ if i in READ and READER_HZ else ORIGINAL.get(c)   # and fall against her usual pitch count
+        rise = min(1.25, max(0.85, hz / level)) if hz and level else 1.0
+        return (usual * rise if usual else None), OFF
+    if hz and usual and (i in PHONE or own_voice(LINE_BY_ID[i])):    # a cut voice has another fingerprint
+        return wanted(hz, usual, GENDER.get(c)), OFF
+    # a whisper, a word of 0.3 s, another voice over his (a man measured at 229 Hz): his speaking pitch, loosely
+    return (wanted(None, usual, GENDER.get(c)) if usual else None), 1.2
+
+
+def original_voice(i):
+    """The original line's voice if it is the character's own (not the reader's, not a made character's), else None."""
+    a, b = span(LINE_BY_ID[i])
+    return None if i in READ or CHAR[i] in MADE else voc[a:b]
+
+
+def band(i, level):
+    """(lowest, highest) pitch a take of line i at `level` may be at in any of its stretches: a quarter above and a
+    fifth below it, wider where the original line itself goes further (a question rises) - up to 1.4x and down to
+    0.7x; a quarter of the original measured an octave off does not count."""
+    own, hz = original_voice(i), PITCH.get(i)
+    rel = [p / hz for p in quarters(own, SR_IN) if p and 0.6 <= p / hz <= 1.6] if own is not None and hz else []
+    return level * max(0.7, min([0.8, *rel])), level * min(1.4, max([1.25, *rel]))
+
+
+def fit(i, y):
+    """The take at the pitch its line asks for -> (audio, the step taken, what is left beyond it in octaves, 0 = fine).
+    A take within the tolerance stays as it is; another is moved by SHIFT at most, and a stretch of it far from the
+    rest (the model often begins a line high and goes on at the right pitch) is brought to the line's band. What is
+    left also counts a take whose two halves are still at different pitches where the original's are not, and a move
+    that did not arrive (a creaky voice is measured an octave off now and then)."""
+    hz = voice_pitch(y, SR)
+    target, tol = want(i)
+    own = original_voice(i)
+    theirs = halves(own, SR_IN) if own is not None else None
+    if not hz or not target:
+        return y, 1.0, round(jump(halves(y, SR), theirs), 3)
+    step = 1.0 if 1 / tol <= target / hz <= tol else float(min(SHIFT, max(1 / SHIFT, target / hz)))
+    lo, hi = band(i, hz * step)                                       # around the take's own level after the step
+    if step == 1.0 and all(lo <= p <= hi for p in quarters(y, SR) if p):
+        return y, 1.0, round(jump(halves(y, SR), theirs), 3)
+    try:
+        moved = repitch(y, SR, step, lo, hi)
+    except Exception as e:                                            # no Praat: the take as it is, counted as off
+        print(f"  pitch of {i} not moved ({type(e).__name__}: {str(e)[:100]})", flush=True)
+        return y, 1.0, round(abs(float(np.log2(target / hz))) + jump(halves(y, SR), theirs), 3)
+    now = voice_pitch(moved, SR) or hz * step
+    off = abs(float(np.log2(target / now)))
+    return moved, round(step, 3), round(jump(halves(moved, SR), theirs) + (off if off > np.log2(tol) else 0.0), 3)
 
 
 jobs, kept, silent = [], [], []
@@ -267,7 +366,8 @@ for i, x in enumerate(lines[: args.limit or None]):
     if non_verbal(tr[x["id"]]) or non_verbal_src(x[src_key]):
         kept.append(x["id"])
         continue
-    if not typical(x) and same_name(x[src_key], tr[x["id"]]):  # a studio's jingle: only its name, in no one's voice
+    if (not own_voice(x) and x["id"] not in READ and x["id"] not in PHONE  # a studio's jingle: only its name, in no
+            and same_name(x[src_key], tr[x["id"]])):                  # one's voice
         kept.append(x["id"])
         continue
     if stem_peak_db(x) < SILENT_DB:  # words the recognition heard in silence: the original sound stays
@@ -280,13 +380,19 @@ for i, x in enumerate(lines[: args.limit or None]):
     roomy = max(0.8, min(window + OVERRUN, max(base, need)))         # more time when the text needs it and it fits
     refs = []
     pool = REFS.get(CHAR[x["id"]], [])
-    order = sorted(range(len(pool)), key=lambda n: (-emotion_sim(x, LINE_BY_ID[pool[n][2]]), n))[:3]
+    aim = want(x["id"])[0]
+
+    def far(n):                                                      # octaves from the reference's pitch to the line's
+        hz = PITCH.get(pool[n][2])
+        return abs(float(np.log2(hz / aim))) if hz and aim else 0.0
+
+    order = sorted(range(len(pool)), key=lambda n: (far(n) - emotion_sim(x, LINE_BY_ID[pool[n][2]]), n))[:3]
     # the line's own voice and emotion, if clean - also a short one (>= SHORT_REF s) when none of the speaker's
     # references has its delivery (a calm question vs a speaker who only shouts elsewhere); a clone that repeats the
     # original words fails the hearing check and the next reference is tried
     matched = order and emotion_sim(x, LINE_BY_ID[pool[order[0]][2]]) >= EMOTION_MATCH
     own_min, own_snr = (args.min_ref, 3.0) if matched else (SHORT_REF, -3.0)  # the clip is cut from the voice stem
-    if CHAR[x["id"]] in MALE:
+    if CHAR[x["id"]] in MADE:
         refs, order = [("made", None)], []                           # the voice is made when the model is loaded
     elif x["dur"] >= own_min and snr_db(x) > own_snr and typical(x):
         p = OUT.parent / "linerefs" / f"{x['id']}.wav"
@@ -423,8 +529,10 @@ def synth(text, ref, dur, seed):
 
 
 def make_voice(c, n):
-    """A man's voice for a character, from a description: of 6 seeds the clear one closest to MALE_HZ. It speaks his own
-    longest lines, so the clone hears the target language. Kept for the next runs. -> (wav, its text)"""
+    """A voice for a character, from a description: of 6 seeds the clear one closest to MADE_HZ. It speaks his own
+    longest lines, so the clone hears the target language. Kept for the next runs. n: which made voice of his gender.
+    -> (wav, its text)"""
+    gender, age = MADE[c]
     slug = re.sub(r"[^a-z0-9]+", "_", c)[:40].strip("_") or "spk"
     p = OUT.parent / "madevoices" / args.lang / f"{slug}.wav"
     if p.exists() and p.with_suffix(".txt").exists():
@@ -438,18 +546,19 @@ def make_voice(c, n):
             break
         if len(text) + len(t) <= 160 or not text:
             text = f"{text} {t}".strip()
-    want, best = MALE_HZ[n % len(MALE_HZ)], None
+    want_hz, best = MADE_HZ[gender][n % 3], None
+    how = f"male, {age}, very low pitch" if gender == "man" else f"female, {age}, moderate pitch"
     for seed in range(100 * n, 100 * n + 6):
-        torch.manual_seed(seed)
-        y = np.asarray(tts.generate(text=text, language=LANG, instruct=f"male, {MALE[c]}, very low pitch",
-                                    fade_duration=0.01)[0], dtype=np.float32).reshape(-1)
+        torch.manual_seed(seed + (1000 if gender == "woman" else 0))
+        y = np.asarray(tts.generate(text=text, language=LANG, instruct=how, fade_duration=0.01)[0],
+                       dtype=np.float32).reshape(-1)
         hz = voice_pitch(y, SR)
-        score = cer(text, heard(y)) + (abs(float(np.log2(hz / want))) if hz else 9.0)
+        score = cer(text, heard(y)) + (abs(float(np.log2(hz / want_hz))) if hz else 9.0)
         if best is None or score < best[0]:
             best = (score, y, hz)
     sf.write(p, np.concatenate([np.zeros(int(0.15 * SR), np.float32), best[1], np.zeros(int(0.3 * SR), np.float32)]), SR)
     p.with_suffix(".txt").write_text(text)
-    print(f"  a man's voice for {c}: {MALE[c]}, {best[2] or 0:.0f} Hz", flush=True)
+    print(f"  a {gender}'s voice for {c}: {age}, {best[2] or 0:.0f} Hz", flush=True)
     return str(p), text
 
 
@@ -483,16 +592,20 @@ def voice(j, tries, best=None):
         if not len(y):
             takes.append(dict(ref=name, dur=round(dur, 2), error="empty output"))
             continue
+        raw = y
+        y, step, sq = fit(j["id"], y)                                 # at the line's pitch, before it is heard
+        moved = y is not raw                                          # also: a stretch of it brought to the rest
+        if j["id"] in PHONE and (lows_db(y, SR) or 0.0) > THIN_DB - 5:  # cloned from a cut voice it can be thin
+            y = on_phone(y, SR)                                       # already: cut twice it had 18 dB less than hers
         hyp = heard(y)
         c, e = cer(j["text"], hyp), edge_misses(j["text"], hyp)
         fg = foreign(y)
         accent = fg is not None and fg > ACCENT_LOG10
-        sq, octaves = squeak(j["id"], y)
         cry = cry or sq > 0
         takes.append(dict(ref=name, dur=round(dur, 2), cer=round(c, 3), edge_misses=e, heard=hyp[:200], foreign=fg,
-                          squeak=sq))
+                          squeak=sq, shift=step, moved=moved))
         score = c + 0.1 * e + (0.1 + 0.05 * (fg - ACCENT_LOG10) if accent else 0)  # lost edge word 10 %, accent 10 %+
-        score += (0.05 + 0.5 * sq if sq else 0) + 0.2 * octaves         # 1.5x the original's pitch: like 29 % unclear
+        score += (0.05 + 0.5 * sq if sq else 0) + 0.1 * abs(float(np.log2(step)))  # a pitch out of reach; a long step
         if best is None or score < best[5]:
             best = (c, y, name, dur, hyp, score, e, fg, sq)
         if c <= args.max_cer and not e and not accent and not cry:
@@ -504,7 +617,8 @@ def record(j, best, takes, t):
     if best is not None:
         sf.write(OUT / f"{j['id']}.wav", best[1], SR)
     runs[j["id"]] = dict(
-        id=j["id"], made=CHAR[j["id"]] in MALE, ref=best[2] if best else None, dur=round(best[3], 2) if best else None,
+        id=j["id"], made=CHAR[j["id"]] in MADE, read=j["id"] in READ, phone=j["id"] in PHONE,
+        ref=best[2] if best else None, dur=round(best[3], 2) if best else None,
         audio_s=round(len(best[1]) / SR, 2) if best else 0, slot_s=j["base"], window_s=j["window"],
         cer=round(best[0], 3) if best else None, edge_misses=best[6] if best else None,
         foreign=best[7] if best else None, squeak=best[8] if best else None,
@@ -517,6 +631,7 @@ def native_refs(j, n=2):
     """This speaker's lines voiced in this run that came out clear, whole and not foreign-sounding (1.5-8 s), as
     references: (name, (wav with 0.15 / 0.3 s of silence around, its text))."""
     ok = [r for r in runs.values() if r["id"] != j["id"] and CHAR[r["id"]] == CHAR[j["id"]] and typical(BYID[r["id"]])
+          and r["id"] not in PHONE                                    # its take is cut like a phone
           and r.get("cer") is not None and r["cer"] <= 0.05 and not r.get("edge_misses")
           and not r.get("squeak") and (r.get("foreign") is None or r["foreign"] < ACCENT_LOG10 - 1.0)
           and 1.5 <= (r.get("audio_s") or 0) <= 8]
@@ -534,11 +649,12 @@ BYID = {x["id"]: x for x in lines}
 BEST = {}
 runs = {}
 t1 = time.perf_counter()
-for n, c in enumerate(MALE):
+for c in MADE:
     mine = [j for j in jobs if CHAR[j["id"]] == c]
     if mine:
+        n = [k for k in MADE if MADE[k][0] == MADE[c][0]].index(c)
         ref = make_voice(c, n)
-        USUAL[c] = voice_pitch(librosa.load(ref[0], sr=SR, mono=True)[0], SR) or MALE_HZ[n % len(MALE_HZ)]
+        USUAL[c] = voice_pitch(librosa.load(ref[0], sr=SR, mono=True)[0], SR) or MADE_HZ[MADE[c][0]][n % 3]
         for j in mine:
             j["refs"] = [("made", ref)]
 redone = 0
@@ -546,13 +662,15 @@ for k, j in enumerate(jobs):
     p = OUT / f"{j['id']}.wav"
     prev = old.get(j["id"])
     same_check = prev and ("foreign" in prev or SRC_I is None)     # voiced with the accent check (or none applies)
-    if prev and bool(prev.get("made")) != (CHAR[j["id"]] in MALE):  # voiced as a woman before (or the other way round)
+    if prev and (bool(prev.get("made")) != (CHAR[j["id"]] in MADE)  # voiced in the reader's voice before (or the
+                 or bool(prev.get("read")) != (j["id"] in READ)      # other way round), or before the voices on
+                 or bool(prev.get("phone")) != (j["id"] in PHONE)):  # the phone were told apart
         prev = None
         same_check = False
     marked = prev and "\u0301" in prev.get("say", "")             # voiced with stress marks (only on 2026-12-22): again
     if p.exists() and same_check and not marked and prev.get("error") is None and prev.get("edge_misses") is not None:
         if prev.get("squeak") is None and prev.get("cer") is not None:  # voiced before the pitch was checked
-            prev["squeak"] = squeak(j["id"], librosa.load(str(p), sr=SR, mono=True)[0])[0]
+            prev["squeak"] = fit(j["id"], librosa.load(str(p), sr=SR, mono=True)[0])[2]
         if (prev.get("cer") is not None and prev["cer"] <= args.max_cer and not prev["edge_misses"]
                 and not prev["squeak"]):
             runs[j["id"]] = prev                                      # voiced and checked before
@@ -617,8 +735,8 @@ if args.voiceprint_python:
         return np.array(v) if v else None
 
     JOB = {j["id"]: j for j in jobs}
-    prints = {i: voiceprint(OUT / f"{i}.wav") for i, r in runs.items()
-              if i in JOB and r.get("error") is None and (r.get("audio_s") or 0) >= 0.6}
+    prints = {i: voiceprint(OUT / f"{i}.wav") for i, r in runs.items()  # not the takes cut like a phone
+              if i in JOB and i not in PHONE and r.get("error") is None and (r.get("audio_s") or 0) >= 0.6}
     prints = {i: v for i, v in prints.items() if v is not None}
     for c in sorted({CHAR[i] for i in prints}):
         ids = [i for i in prints if CHAR[i] == c]
@@ -673,7 +791,10 @@ info = dict(
                                                                              or r.get("edge_misses"))],
     foreign_sounding=[r["id"] for r in runs.values() if (r.get("foreign") or -99) > ACCENT_LOG10],
     too_high=[r["id"] for r in runs.values() if r.get("squeak")],
-    made_voices=MALE, voice_outliers_fixed=outliers_fixed, voice_outliers_left=outliers_left,
+    made_voices={c: age for c, (_, age) in MADE.items()}, read_by_voice_over=len(READ & set(runs)),
+    on_the_phone=len(PHONE & set(runs)),
+    pitch_moved=sum(1 for r in runs.values() if any(t.get("moved") for t in r.get("takes") or [])),
+    voice_outliers_fixed=outliers_fixed, voice_outliers_left=outliers_left,
     kept_original=kept,
     silent=silent,
     gen_s=round(time.perf_counter() - t1, 1), speaker_refs={k: [r[2] for r in v] for k, v in REFS.items()},

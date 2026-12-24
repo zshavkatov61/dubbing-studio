@@ -52,7 +52,7 @@ ENVS = {
     "3dspeaker": ("who speaks when (3D-Speaker)", "import torch, modelscope", True),
     "nemotron": ("speaker overlap + voice checks", "import numpy, soundfile, sherpa_onnx", False),
     "dub": ("Demucs, emotions, translation, mix", "import torch, demucs, funasr, soundfile", True),
-    "omnivoice": ("voicing + Whisper check", "import torch, omnivoice", True),
+    "omnivoice": ("voicing + Whisper check, pitch (Praat)", "import torch, omnivoice, parselmouth, scipy", True),
 }
 # (cache, repo id, what for)
 MODELS = [

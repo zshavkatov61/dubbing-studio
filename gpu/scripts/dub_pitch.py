@@ -1,4 +1,5 @@
-"""The pitch of a voice, to catch a take that squeaks (dub_episode_tts.py). numpy + librosa.
+"""The pitch of a voice: what a take should have, and a take moved to it; and a voice heard through a phone
+(dub_episode_tts.py). numpy + librosa; repitch() needs praat-parselmouth, on_phone() scipy (envs/omnivoice).
 
 2026-12-23, "Rangsiz gullar" (46 min): a line cloned from a cry sometimes comes out far above the actor's own pitch - a
 whole sentence at 516 Hz where she says it at 231 ("Отпустите меня"), at 621 where she cries at 417. Whisper hears
@@ -8,7 +9,10 @@ import librosa
 import numpy as np
 
 SR = 16000
-SQUEAK = 1.2        # a take this many times higher than the original line is voiced again
+OFF = 1.12          # a take further than this from the pitch its line asks for is brought to it ...
+SHIFT = 1.3         # ... by this much at most: beyond it the timbre goes, another take is tried first
+CEIL = 1.35         # above this many times the character's speaking pitch a synthetic voice chirps, also where the
+SPEAKS = {"man": 150.0, "woman": 250.0}  # actor cries at twice that; a speaking pitch is not above these, Hz
 
 
 def voice_pitch(y, sr):
@@ -28,10 +32,117 @@ def voice_pitch(y, sr):
     return float(np.median(f0[voiced])) if voiced.sum() >= 8 else None
 
 
-def too_high(take, original, usual=None):
-    """How far a take is above what the line allows: 0 = fine, else the ratio beyond SQUEAK. original = the pitch of the
-    original line; not measured (a whisper, a word of 0.3 s): usual, the character's median, with twice the room."""
-    if not take or not (original or usual):
+def wanted(original, usual, gender=None):
+    """The pitch a take should have: the original line's, kept between 0.75 and CEIL of the character's speaking pitch
+    (usual: the median of his lines; of one who only cries it is not above SPEAKS). 2026-12-24, the same episode listened
+    to again: every third take was more than 15 % below its line and the next one was not, so one woman spoke at 290 Hz
+    and at 185 in the same scene; cries cloned at 500-590 Hz chirped next to her other lines at 220-280."""
+    if not usual:
+        return original
+    base = min(usual, SPEAKS[gender]) if gender in SPEAKS else usual
+    return float(min(max(original or usual, 0.75 * base), CEIL * base))
+
+
+JUMP = 1.35         # one half of a take this many times the other, beyond what the original line does: another voice
+
+
+def halves(y, sr):
+    """(pitch of the first half, of the second), None: under 1.2 s or one of them not measured."""
+    if len(y) < 1.2 * sr:
+        return None
+    a, b = voice_pitch(y[: len(y) // 2], sr), voice_pitch(y[len(y) // 2:], sr)
+    return (a, b) if a and b else None
+
+
+def jump(take, original=None):
+    """Octaves by which a take's rise or fall from its first half to its second goes beyond JUMP - or beyond what the
+    original line does in the same direction (a question rises): 0 = fine. A steady take is always fine, whatever the
+    original does. 2026-12-24: a question began at 264 Hz and ended at 171 where the actress stays at 240."""
+    if not take:
         return 0.0
-    ratio = take / original / SQUEAK if original else take / usual / (1 + 2 * (SQUEAK - 1))
-    return max(0.0, ratio - 1.0)
+    mine = float(np.log2(take[0] / take[1]))
+    theirs = float(np.log2(original[0] / original[1])) if original else 0.0
+    allowed = max(float(np.log2(JUMP)), abs(theirs) if mine * theirs > 0 else 0.0)
+    return max(0.0, abs(mine) - allowed)
+
+
+def repitch(y, sr, ratio, lo=None, hi=None):
+    """The take at `ratio` times its pitch, the timbre (formants) and the length kept: PSOLA (Praat). With lo / hi (Hz)
+    the voice is also held between them all along: where its level (the median of 0.24 s) leaves them, that stretch is
+    brought back, the melody inside it kept. 2026-12-24: a take began at 430 Hz and went on at 260 - "thin at first,
+    as if not her voice, then clear"; its median was right. 11 % of the takes began more than a quarter above their
+    own level, 5 % of the original lines."""
+    import parselmouth
+    from parselmouth.praat import call
+
+    snd = parselmouth.Sound(np.asarray(y, np.float64), sr)
+    man = call(snd, "To Manipulation", 0.01, 65, 800)
+    tier = call(man, "Extract pitch tier")
+    n = int(call(tier, "Get number of points"))
+    if lo is None or hi is None or n < 5:
+        call(tier, "Multiply frequencies", snd.xmin, snd.xmax, float(ratio))
+    else:
+        t = np.array([call(tier, "Get time from index", k) for k in range(1, n + 1)])
+        f = np.array([call(tier, "Get value at index", k) for k in range(1, n + 1)]) * float(ratio)
+        level = np.array([np.median(f[np.abs(t - x) <= 0.12]) for x in t])
+        scale = np.clip(level, lo, hi) / level
+        scale = np.array([scale[np.abs(t - x) <= 0.05].mean() for x in t])   # no step where a stretch is brought back
+        f *= np.clip(scale, 1 / 1.5, 1.5)
+        tier = call("Create PitchTier", "level", snd.xmin, snd.xmax)
+        for x, v in zip(t, f):
+            call(tier, "Add point", float(x), float(v))
+    call([tier, man], "Replace pitch tier")
+    return call(man, "Get resynthesis (overlap-add)").values[0].astype(np.float32)
+
+
+def quarters(y, sr):
+    """Pitch of each quarter of a stretch of voice, Hz (None where it is not measured); []: under 1.2 s."""
+    if len(y) < 1.2 * sr:
+        return []
+    k = len(y) // 4
+    return [voice_pitch(y[i * k:(i + 1) * k], sr) for i in range(4)]
+
+
+THIN_DB = -15.0     # the voice's 150-400 Hz this far under its 600-3400 Hz: the lows are cut (full voices -8..+9 dB,
+                    # the far side of a phone call -20..-45)
+THIN_HZ = 360.0     # ... which a line shows only below this pitch: a higher voice has nothing down there anyway
+THIN_S = 30.0       # s: a line that cannot show it goes with the character's lines this close before and after
+
+
+def lows_db(y, sr):
+    """Level of 150-400 Hz against 600-3400 Hz in a stretch of voice, dB (None: under 0.13 s)."""
+    n = 2048
+    y = np.asarray(y, np.float32)
+    if len(y) < n:
+        return None
+    w = np.hanning(n)
+    s = sum(np.abs(np.fft.rfft(y[k:k + n] * w)) ** 2 for k in range(0, len(y) - n + 1, n // 2))
+    f = np.fft.rfftfreq(n, 1 / sr)
+    lo, mid = float(s[(f >= 150) & (f < 400)].sum()), float(s[(f >= 600) & (f < 3400)].sum())
+    return float(10 * np.log10((lo + 1e-12) / (mid + 1e-12)))
+
+
+def thin_lines(rows):
+    """Lines the programme plays through a phone, a radio, a loudspeaker: the voice has no lows.
+    rows = [(id, character, start s, lows_db, pitch Hz)] -> {id}. 2026-12-24, "Rangsiz gullar": the far side of four
+    calls, 60 lines, nothing under 500 Hz (the hand-made dub cuts its voices the same way); cloned from such lines the
+    voice came out thin in one line and full in the next - "a ridiculous voice at first, then a normal one"."""
+    told = {i: db < THIN_DB for i, _, _, db, hz in rows if db is not None and hz and hz < THIN_HZ}
+    out = {i for i, thin in told.items() if thin}
+    for i, c, t, _, _ in rows:
+        if i not in told:
+            mine = [(u, j) for j, k, u, _, _ in rows if k == c and j in told and abs(u - t) <= THIN_S]
+            sides = [min((x for x in mine if x[0] < t), key=lambda x: t - x[0], default=None),
+                     min((x for x in mine if x[0] > t), key=lambda x: x[0] - t, default=None)]
+            near = [told[x[1]] for x in sides if x]
+            if near and all(near):
+                out.add(i)
+    return out
+
+
+def on_phone(y, sr):
+    """A take as the far side of a call sounds in the programme: 550-5500 Hz, 24 dB an octave outside."""
+    from scipy.signal import butter, sosfiltfilt
+
+    sos = butter(2, [550, min(5500, 0.45 * sr)], btype="bandpass", fs=sr, output="sos")
+    return sosfiltfilt(sos, np.asarray(y, np.float64)).astype(np.float32)

@@ -1753,10 +1753,205 @@ def test_a_take_far_above_the_original_pitch_squeaks(monkeypatch):
     voice = sum(np.sin(2 * np.pi * 230 * k * t) / k for k in range(1, 6)).astype(np.float32)
     assert abs(pitch.voice_pitch(voice, 24000) - 230) < 5
     assert pitch.voice_pitch(np.zeros(24000, np.float32), 24000) is None
-    assert pitch.too_high(516, 231) > 0.8
-    assert pitch.too_high(270, 231) == 0  # a little higher is a normal voice
-    assert pitch.too_high(330, None, 250) == 0 and pitch.too_high(516, None, 250) > 0
-    assert pitch.too_high(None, 231) == 0
+    # the pitch a take should have: the line's own, within what a synthetic voice can carry
+    assert pitch.wanted(240, 230, "woman") == 240
+    assert pitch.wanted(590, 398, "woman") == pytest.approx(1.35 * 250)  # she only cries: not above a speaking voice
+    assert pitch.wanted(229, 125, "man") == pytest.approx(1.35 * 125)  # another voice measured over his
+    assert pitch.wanted(80, 125, "man") == pytest.approx(0.75 * 125)
+    assert pitch.wanted(231, 398, "woman") == 231  # her one calm line stays calm
+    # a take that starts at one pitch and ends at another, where the original does not
+    assert pitch.jump((264, 171), (240, 232)) > 0.1
+    assert pitch.jump((180, 250), (175, 255)) == 0  # the original question rises the same way
+    assert pitch.jump((180, 250), (255, 175)) > 0  # ... not when it falls there
+    assert pitch.jump((272, 278), (177, 295)) == 0  # a steady take is fine whatever the original does
+    assert pitch.jump((230, 215)) == 0 and pitch.jump(None) == 0
+    assert pitch.wanted(None, 230, "woman") == 230 and pitch.wanted(300, None) == 300
+    assert pitch.wanted(500, 400) == 500  # a child: no speaking pitch assumed
+
+
+def test_a_take_is_moved_to_the_pitch_and_keeps_its_length(monkeypatch):
+    pytest.importorskip("parselmouth")
+    np = pytest.importorskip("numpy")
+    pitch = _gpu_script("dub_pitch", monkeypatch)
+    t = np.arange(24000) / 24000
+    y = sum(np.sin(2 * np.pi * 185 * k * t) / k for k in range(1, 9)).astype(np.float32) * 0.1
+    moved = pitch.repitch(y, 24000, 240 / 185)
+    assert len(moved) == len(y)
+    assert pitch.voice_pitch(moved, 24000) == pytest.approx(240, rel=0.03)
+
+
+def test_a_voice_on_the_phone_is_told_by_its_missing_lows(monkeypatch):
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("scipy")
+    pitch = _gpu_script("dub_pitch", monkeypatch)
+    sr = 16000
+    t = np.arange(2 * sr) / sr
+    full = sum(np.sin(2 * np.pi * 240 * k * t) / k for k in range(1, 20)).astype(np.float32) * 0.1
+    cut = pitch.on_phone(full, sr)
+    assert pitch.lows_db(full, sr) > -5 and pitch.lows_db(cut, sr) < -20
+    assert pitch.lows_db(full[:1000], sr) is None
+    rows = [
+        ("L1", "laylo", 10.0, -3.0, 250),  # at home
+        ("L2", "laylo", 100.0, -34.0, 250),  # on the phone
+        ("L3", "laylo", 104.0, None, None),  # "Alo." between two phone lines: on the phone too
+        ("L4", "laylo", 108.0, -30.0, 240),
+        ("L5", "laylo", 300.0, -40.0, 450),  # a cry: nothing under 400 Hz at this pitch, nothing near it to go by
+        ("L6", "aziz", 106.0, -2.0, 120),  # the near side of the call
+        ("L7", "laylo", 112.0, -45.0, 500),  # a cry during the call, a full line after it: not told
+        ("L8", "laylo", 120.0, -1.0, 250),
+    ]
+    assert pitch.thin_lines(rows) == {"L2", "L3", "L4"}
+
+
+def test_a_take_that_begins_high_is_brought_to_its_own_level(monkeypatch):
+    pytest.importorskip("parselmouth")
+    np = pytest.importorskip("numpy")
+    pitch = _gpu_script("dub_pitch", monkeypatch)
+    sr = 24000
+
+    def tone(hz, seconds):
+        t = np.arange(int(seconds * sr)) / sr
+        return sum(np.sin(2 * np.pi * hz * k * t) / k for k in range(1, 9))
+
+    y = (np.concatenate([tone(430, 0.5), tone(260, 1.5)]) * 0.1).astype(np.float32)  # "thin at first, then clear"
+    assert pitch.quarters(y, sr)[0] == pytest.approx(430, rel=0.03)
+    held = pitch.repitch(y, sr, 1.0, lo=208, hi=325)
+    q = pitch.quarters(held, sr)
+    assert len(held) == len(y)
+    assert q[0] < 345 and q[2] == pytest.approx(260, rel=0.03) and q[3] == pytest.approx(260, rel=0.03)
+    assert pitch.quarters(y[:sr], sr) == []  # too short to be told by quarters
+
+
+# --- a voice-over reader: one woman says the translation for everybody (2026-12-24) ------------------------------
+
+
+def _reader_film():
+    """Aziz speaks low himself and high through the reader; a doorman and an employer woman only through her."""
+    np = pytest.importorskip("numpy")
+    rng = np.random.default_rng(0)
+    reader, aziz, heroine = (rng.normal(size=32) for _ in range(3))
+
+    def near(v):
+        v = v + 0.25 * rng.normal(size=32)
+        return list(v / np.linalg.norm(v))
+
+    cast = [
+        {"id": i, "name": i, "role": r, "gender": g}
+        for i, r, g in (
+            ("A", "businessman", "man"),
+            ("H", "worker", "woman"),
+            ("D", "gray-bearded doorman", "man"),
+            ("R", "employer", "woman"),
+        )
+    ]
+    rows = [("A", 120, aziz)] * 6 + [("H", 240, heroine)] * 6 + [("A", 250, reader)] * 4 + [("D", 245, reader)] * 2
+    rows += [("R", 260, reader)] * 5 + [("H", 255, reader)] * 2 + [("D", 240, None)]
+    who = {i: c for i, (c, _, _) in enumerate(rows, 1)}
+    pitch = [hz for _, hz, _ in rows]
+    prints = {i: near(v) for i, (_, _, v) in enumerate(rows, 1) if v is not None}
+    return cast, who, pitch, prints
+
+
+def test_the_reader_is_found_by_the_men_she_speaks_for(line_cast):
+    cast, who, pitch, prints = _reader_film()
+    read = line_cast.read_over(who, cast, pitch, prints)
+    # Aziz's high phrases, the doorman's, the employer's, the heroine's two; the last has no fingerprint: as before it
+    assert read == set(range(13, 27))
+    assert line_cast.read_only(who, read, cast, pitch, set(prints)) == ["R", "D"]  # no voice of their own
+    assert line_cast.read_over(who, cast, pitch, prints, skip=set(range(13, 19))) == set()  # too few men's phrases
+    # one man alone with a high voice and no low phrases is not a reader: he is asked about as before
+    solo = {i: c for i, c in who.items() if c in ("D", "H")}
+    assert line_cast.read_over(solo, cast, pitch, prints) == set()
+    assert line_cast.read_over(who, cast, pitch, {}) == set()
+    # two men who both have low phrases and shout in voices that sound alike: nobody reads for them
+    heroes = [dict(c, id=i) for c, i in zip(cast[:1] * 2, "AB", strict=True)]
+    shouts = {i: ("A" if i % 2 else "B") for i in range(1, 25)}
+    hz = [120 if i <= 12 else 260 for i in range(1, 25)]
+    same = {i: prints[13 + i % 4] for i in range(13, 25)} | {i: prints[1 + i % 4] for i in range(1, 13)}
+    assert line_cast.read_over(shouts, heroes, hz, same) == set()
+    # bit parts who only shout: far above a speaking voice, no reader
+    loud = [350 if 13 <= i <= 18 else hz for i, hz in enumerate(pitch, 1)]
+    assert line_cast.read_over(who, cast, loud, prints) == set()
+    # the high phrases are in the man's own voice (he shouts): no reader either
+    own = {**prints, **dict.fromkeys(range(1, 7), prints[13])}
+    assert line_cast.read_over(who, cast, pitch, own) == set()
+    # boys are voiced by women everywhere: they are not the men a reader is found by
+    boys = [dict(c, gender="boy") if c["id"] in "AD" else c for c in cast]
+    assert line_cast.read_over(who, boys, pitch, prints) == set()
+
+
+def test_a_phrase_on_the_wrong_side_of_a_phone_call_changes_hands(line_cast):
+    # a father (full voice, 130 Hz) is phoned by a psychologist (thin voice, 225 Hz)
+    rows = [
+        ("P", 0.0, 245, -25.0),
+        ("F", 4.0, 136, 3.0),
+        ("P", 6.0, 230, -20.0),
+        ("P", 10.0, 124, 11.0),  # "Is everything all right?" - a full low voice: the father's
+        ("P", 10.6, None, 6.0),  # "What is it?" - no pitch, right after it: his too
+        ("P", 13.0, 220, -21.0),
+        ("P", 17.0, 220, -27.0),
+        ("F", 20.0, 133, 5.0),
+        ("F", 22.0, 263, -21.0),  # "All right," - thin: hers
+        ("P", 23.0, None, -37.0),
+        ("F", 24.0, 93, 4.0),
+        ("F", 26.0, 130, 2.0),
+        ("P", 28.0, 240, -13.0),  # between thin and full: it does not show its side
+        ("F", 30.0, None, 9.0),  # full, no pitch, nobody of the other side next to it: stays
+    ]
+    who = {i: c for i, (c, _, _, _) in enumerate(rows, 1)}
+    ph = [[{"start": t, "end": t + 0.5}] for _, t, _, _ in rows]
+    moved = line_cast.phone_sides(who, ph, [hz for _, _, hz, _ in rows], [db for _, _, _, db in rows])
+    assert moved == {4: "F", 5: "F", 9: "P"}
+    # the same voices without a call (too few phrases around to show a side): nothing moves
+    few = {i: c for i, c in who.items() if i in (1, 2, 4)}
+    assert line_cast.phone_sides(few, ph, [hz for _, _, hz, _ in rows], [db for _, _, _, db in rows]) == {}
+
+
+def test_a_stretched_last_word_does_not_stretch_its_phrase(line_cast):
+    u = [{"word": "sorab", "start": 329.6, "end": 329.9}, {"word": "ol..", "start": 330.0, "end": 336.2}]
+    assert line_cast.spoken_end(u) == pytest.approx(331.5)  # 1.5 s for a short word at most
+    assert line_cast.spoken_end(u[:1]) == pytest.approx(329.9)
+
+
+def test_a_word_before_a_comma_goes_with_its_sentence(line_cast):
+    def phrase(start, group, *words):
+        return [
+            {"word": w, "start": start + 0.3 * k, "end": start + 0.3 * k + 0.25, "speaker": group}
+            for k, w in enumerate(words)
+        ]
+
+    ph = [
+        phrase(0.0, "g1", "Bor,"),
+        phrase(0.6, "g1", "sorab", "ol."),
+        phrase(5.0, "g1", "kill", "her,"),
+        phrase(5.8, "g1", "Mom."),
+        phrase(9.0, "g2", "Aziz,"),
+        phrase(9.5, "g2", "nima", "deding?"),
+        phrase(12.0, "g1", "Xop,"),
+        phrase(12.5, "g3", "sog", "boling."),
+    ]
+    who = {1: "H", 2: "A", 3: "A", 4: "H", 5: "H", 6: "A", 7: "H", 8: "A"}
+    assert line_cast.comma_heads(who, ph, [None] * 8) == {1: "A", 5: "A"}  # 7: another voice group answers
+    assert line_cast.comma_heads(who, ph, [None, 120, 120, 250, 250, 120, None, None]) == {1: "A"}  # another pitch
+
+
+def test_the_woman_of_the_conversation_and_an_age_for_a_made_voice(line_cast):
+    cast, who, _pitch, _prints = _reader_film()
+    ph = [[{"start": 10.0 * i, "end": 10.0 * i + 2}] for i in range(len(who))]
+    read = set(range(13, 26))
+    assert line_cast.women_there("D", who, ph, read, cast) == ["R", "H"]
+    far = [[{"start": 1000.0 * i, "end": 1000.0 * i + 2}] for i in range(len(who))]
+    assert line_cast.women_there("D", who, far, read, cast) == []
+    # a bit part that was only a listener's face: the two women take turns
+    talk = {1: "H", 2: "X", 3: "R", 4: "H", 5: "X", 6: "H", 7: "X", 8: "X", 9: "R", 10: "X", 11: "R"}
+    at = [[{"start": 3.0 * i, "end": 3.0 * i + 2}] for i in range(len(talk))]
+    assert line_cast.turn(2, talk, at, ["R", "H"]) == "R"  # between the two of them: the one named first
+    assert line_cast.turn(5, talk, at, ["R", "H"]) == "R"  # between two phrases of H: the other woman
+    assert line_cast.turn(10, talk, at, ["R", "H"]) == "H"  # between two phrases of R
+    assert line_cast.turn(7, talk, at, ["R", "H"]) == "R"  # next to its own phrase: nothing to go by
+    assert line_cast.turn(5, talk, at, ["H"]) == "H"  # one woman there
+    assert line_cast.age_of(cast[2]) == "elderly" and line_cast.age_of(cast[0]) == "middle-aged"
+    assert line_cast.age_of({"name": "Shop girl", "role": "a bit part"}) == "young adult"
 
 
 # --- a man the original voices with a woman (2026-12-23) ---------------------------------------------------------
@@ -1778,6 +1973,26 @@ def test_only_men_who_never_sound_low_are_asked_about(line_cast):
             who[len(pitch)] = c
     assert line_cast.high_men(who, cast, pitch) == ["A"]
     assert line_cast.high_men(who, cast, pitch, skip={1, 2}) == []  # sung phrases do not count
+
+
+def test_a_bit_part_seen_as_another_man_of_the_cast_is_a_listener(line_cast):
+    names = ["Aziz aka", "Doorman"]
+    seen = [{"seen": "Aziz aka"}, {"seen": "aziz aka"}, {"seen": ""}]
+    assert line_cast.listener(seen, names) == "Aziz aka"
+    assert line_cast.listener(seen[1:], names) is None  # one answer of two
+    assert line_cast.listener([{"seen": "Somebody else"}] * 3, names) is None  # not a man of the cast
+    assert line_cast.listener([{"speaker": "man"}] * 3, names) is None  # answers of a run without frames
+    assert line_cast.listener([], names) is None
+
+
+def test_only_a_man_the_reader_speaks_for_gets_a_made_voice(line_cast):
+    brother = {"id": "B", "name": "Jin Hu", "role": "the hunter's younger brother", "gender": "man"}
+    said = {"speaker": "man", "name": "Jin Hu", "role": "", "age": "young adult"}
+    assert line_cast.man_voice(said, brother, reader=False) is None  # an anime youth keeps his high voice
+    assert line_cast.man_voice(said, brother, reader=True) == "young adult"
+    doorman = {"id": "D", "name": "Doorman", "role": "gray-bearded doorman", "gender": "man"}
+    assert line_cast.man_voice(None, doorman, reader=True) == "elderly"  # no clear answer: by the cast's words
+    assert line_cast.man_voice({"speaker": "man", "age": "?"}, doorman, reader=True) == "elderly"
 
 
 def test_the_voice_is_settled_only_by_a_majority(line_cast):

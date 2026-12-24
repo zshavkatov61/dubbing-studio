@@ -5,6 +5,9 @@ import numpy as np
 
 PAD = 0.12          # s around every word
 TAIL = 0.35         # s at most the mute follows a voice that goes on past the word times
+LEAD = 1.0          # ... and runs ahead of a word the voice is already saying: the ASR starts the first word of a
+                    # sentence late (2026-12-24: "Nega" written at 367.29 s is spoken from 366.4 at -22 dB; the listener
+                    # heard the original voice before every dubbed line of that scene)
 DIP_DB = -45.0      # the voice stem below this: the voice has stopped
 MIN_OPEN = 0.6      # s: a shorter gap between words stays muted (a scrap of a word or a breath, not laughter)
 HOP = 0.01
@@ -42,7 +45,7 @@ def mute_spans(words, voice, sr, stay=()):
     end = len(voice) / sr
     for s in spans:
         a, b = s
-        while s[0] > max(0.0, a - TAIL) and sounds(s[0] - HOP) and free(s[0] - HOP):
+        while s[0] > max(0.0, a - LEAD) and sounds(s[0] - HOP) and free(s[0] - HOP):
             s[0] = max(0.0, s[0] - HOP)
         while s[1] < min(end, b + TAIL) and sounds(s[1] + HOP) and free(s[1] + HOP):
             s[1] += HOP

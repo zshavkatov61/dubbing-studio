@@ -109,6 +109,7 @@ for n, u in enumerate(utts):
     lines.append(dict(id=f"L{n + 1:03d}", speaker=u[0]["speaker"], start=round(s, 3), end=round(e, 3),
                       dur=round(e - s, 2), text_src=text, **({"text_uz": text} if args.lang == "uz" else {}),
                       n_words=len(u), **({"song": True} if u[0].get("song") else {}),
+                      **({"read": True} if 2 * sum(bool(w.get("read")) for w in u) >= len(u) else {}),
                       emotion=top, emotion_score=probs[top], emotion_probs=probs,
                       context_before=ctx(utts[max(0, n - 3):n]), context_after=ctx(utts[n + 1:n + 2])))
 print(f"{len(lines)} lines, emotions in {time.perf_counter() - t0:.0f} s:",

@@ -32,10 +32,20 @@ The words get the character's label (CHR_01 = the one who speaks most; the diari
 everything after - lines, script, translation, voicing - works with characters.
 Usage: dub_line_cast.py <set dir> <speaker words json> --lang en [--title T] [--voiceprint-python envs/nemotron python]
        [--video source.mp4]   (env: envs/dub; needs stems/)
-  8. a "man" whose phrases all sound like a woman's (high_men) is one of two things, and three answers with his frames
-     say which: a woman heard on the phone while the man on screen listens - she becomes a woman, for the grammar of
-     the translation too - or a man the original itself voices with a woman, who gets a man's voice in the dub
-     (line_cast.json "male_voice" -> dub_episode_tts.py). 2026-12-23, "Rangsiz gullar": both kinds in one episode.
+  8. a "man" whose phrases all sound like a woman's (high_men): three answers with his frames say whether a woman is
+     heard on the phone while the man on screen listens - she becomes a woman, for the grammar of the translation
+     too. Otherwise his voice stays as it is: a high voice alone can be his own (a youth in an anime at 324-385 Hz).
+  9. a voice-over reader (read_over): in a programme where part of the cast speaks another language one woman reads
+     the translation for all of them - the men, and a heroine who has her own voice in other scenes. Her phrases are
+     found by the voice (the men's high phrases in ONE voice, then every phrase in it) and marked "read" in the words.
+     A man she reads all of is asked about as in 8 - with the frames of the cast's other men: seen as one of them he
+     is a listener's face, and the phrases go to the women of that conversation by turns - and otherwise gets a voice
+     made from a description (line_cast.json "male_voice" -> dub_episode_tts.py), a second such woman too
+     ("female_voice"). The voicing gives a read line its character's own voice. 2026-12-24, "Rangsiz gullar": 61
+     phrases of 8 characters; the dub had copied her for all of them - a doorman spoke as a woman, two women in one
+     scene had one voice.
+ 10. a phone call (phone_sides): the far side's voice has no lows, so a phrase shows its side; one given to the wrong
+     side changes hands. A word before a comma joins its sentence (comma_heads).
 -> the words file relabelled, <set>/roles.json {label: "Name, role, a man"}, <set>/line_cast.json, roles_log.json"""
 import argparse
 import base64
@@ -67,6 +77,18 @@ SONG_VOTES = 3       # answers about the sung phrases; most of them must agree -
 VERSE_S = 45         # s: verses this close are one song
 HIGH_P20, HIGH_MED, HIGH_N = 190, 200, 4  # Hz, phrases: a man who is never lower; a shouting one has calm phrases too
 AGES = ("young adult", "middle-aged", "elderly")
+READ_COS = 0.6       # a phrase this close to the reader's voice is read by her (her phrases 0.58-0.90, the others' < 0.47)
+READ_N = 4           # so many phrases of men in one woman's voice make a reader
+READ_ALL = 0.8       # a character with this share of his phrases read has no voice of his own in the programme
+READ_NEAR = 20       # s: a woman the reader speaks for this close is in the same conversation
+READ_HZ = 300        # the reader speaks: her phrases' median pitch is under this (men who shout: 346-356 Hz)
+READ_OWN = 0.5       # ... and her voice is not the man's own: its cosine to his low phrases is under this (the same
+                     # man shouting 0.48-0.61, a reader 0.39)
+THIN_DB = -18.0      # a voice's 150-400 Hz this far under its 600-3400 Hz: it comes through a phone (dub_pitch.py),
+THIN_HZ = 360.0      # which a phrase shows only below this pitch (a higher voice has nothing down there anyway)
+FULL_DB = -8.0       # ... and above this it is a full voice; between the two a phrase does not show its side
+SIDE_S = 60          # s around a phrase: its character's other phrases there show on which side of the call he is
+SIDE_N = 3           # ... so many of them at least
 COMMA = 0.2          # s: after a comma a shorter one does ("...and I'll kill her, | Mom." - two people)
 LOOK = 15            # video frames per request
 LOOK_PASSES = 3      # times a phrase without a description is asked for
@@ -235,6 +257,62 @@ def by_ear(who, votes, prints, ph, pitch, crowd=()):
     return out
 
 
+def phone_sides(who, ph, pitch, low):
+    """Phrases on the wrong side of a phone call. The programme cuts the lows of the far side's voice, so a phrase
+    shows its side: one with a full voice among its character's phrases that are all thin (SIDE_N and more within
+    SIDE_S, eight in ten) is not his, nor a thin one among full ones. It goes to the other character speaking there
+    on its side, if the pitch is his (within 1.35x of his median); a phrase too short for a pitch goes only together
+    with the phrase next to it. 2026-12-24, "Rangsiz gullar": the father's "Is everything all right? What is it?" at
+    125 Hz was given to the psychologist who phones him and dubbed in her voice, her "All right," at 263 Hz to him.
+    `low`: dub_pitch.lows_db per phrase. -> {number: id} of the changes"""
+    import statistics
+
+    told = {}
+    for i in who:
+        if low[i - 1] is not None and low[i - 1] > FULL_DB:
+            told[i] = False
+        elif low[i - 1] is not None and low[i - 1] < THIN_DB and pitch[i - 1] and pitch[i - 1] < THIN_HZ:
+            told[i] = True
+    at = {i: ph[i - 1][0]["start"] for i in who}
+    hz = defaultdict(list)
+    for i, c in who.items():
+        if pitch[i - 1]:
+            hz[c].append(pitch[i - 1])
+    usual = {c: statistics.median(v) for c, v in hz.items()}
+    out, later = {}, {}
+    for i, thin in told.items():
+        mine = [told[j] for j in told if j != i and who[j] == who[i] and abs(at[j] - at[i]) <= SIDE_S]
+        if len(mine) < SIDE_N or sum(x != thin for x in mine) < 0.8 * len(mine):
+            continue
+        there = Counter(who[j] for j in told if who[j] != who[i] and told[j] == thin and abs(at[j] - at[i]) <= SIDE_S / 2)
+        best = there.most_common(1)[0][0] if there else None
+        if best and not pitch[i - 1]:
+            later[i] = best
+        elif best and usual.get(best) and max(pitch[i - 1] / usual[best], usual[best] / pitch[i - 1]) <= 1.35:
+            out[i] = best
+    now = {**who, **out}
+    for i, best in later.items():                                     # no pitch: with the phrase next to it
+        if any(now.get(j) == best and abs(at[j] - at[i]) <= 1.5 for j in (i - 1, i + 1) if j in at):
+            out[i] = best
+    return out
+
+
+def comma_heads(who, ph, pitch):
+    """One word before a comma, the rest of the sentence within 0.5 s in another character's mouth though the sound put
+    both in one voice group ("Xoʻp, | sogʻ boʻling." - "All right, | goodbye": the first word had gone to the man she
+    was talking to): the word is the sentence's speaker's, unless its pitch says another voice. A long phrase before
+    the comma is left alone ("...and I'll kill her, | Mom." is two people). -> {number: id} of the changes"""
+    out = {}
+    for i in range(1, len(ph)):
+        u, v = ph[i - 1], ph[i]
+        a, b = pitch[i - 1], pitch[i]
+        if (len(u) == 1 and len(v) >= 2 and u[-1]["word"].strip().endswith(",") and who.get(i) != who.get(i + 1)
+                and i + 1 in who and v[0]["start"] - u[-1]["end"] <= 0.5 and u[0]["speaker"] == v[0]["speaker"]
+                and not (a and b and max(a / b, b / a) > 1.3)):
+            out[i] = who[i + 1]
+    return out
+
+
 def sung(answers):
     """[[phrase numbers]] -> the numbers more than half of the answers give."""
     n = Counter(i for a in answers for i in set(a))
@@ -296,6 +374,116 @@ def high_men(who, cast, pitch, skip=()):
     return out
 
 
+def read_over(who, cast, pitch, prints, skip=()):
+    """Phrases a voice-over reader says for the characters: one voice (a woman's) speaks the translation of everybody
+    whose own language is another. Found by the men: READ_N of their high phrases in ONE voice, of two men at least,
+    one of whom never sounds low; then every phrase in that voice is hers, a woman's too. Men who shout also have high
+    phrases that sound alike ("They Called Him Powerless": 34 of them, with bit parts who only shout): a reader speaks,
+    at a woman's pitch (READ_HZ), and her voice is not the voice of the man's low phrases (READ_OWN); boys are voiced
+    by women everywhere and do not count. A phrase too short for a fingerprint goes with its neighbours.
+    -> {number}"""
+    import statistics
+
+    import numpy as np
+
+    def unit(v):
+        return v / (np.linalg.norm(v) or 1.0)
+
+    men = {c["id"] for c in cast if c["gender"] == "man" and "@SPK" not in c["id"]}
+    p = {i: np.array(v) for i, v in prints.items() if i in who and i not in skip}
+    seed = [i for i in p if who[i] in men and (pitch[i - 1] or 0) >= HIGH_MED]
+    if len(seed) < READ_N:
+        return set()
+    near = {i: [j for j in seed if float(p[i] @ p[j]) >= READ_COS - 0.1] for i in seed}
+    core = near[max(seed, key=lambda i: len(near[i]))]              # the voice most of them share
+    m = unit(sum(p[i] for i in core))
+    core = [i for i in seed if float(p[i] @ m) >= READ_COS]
+    low = defaultdict(list)                                          # the men's own voices
+    for i in p:
+        if who[i] in men and 0 < (pitch[i - 1] or 0) < HIGH_P20:
+            low[who[i]].append(i)
+    parts = {who[i] for i in core}
+    if (len(core) < READ_N or len(parts) < 2 or all(low[c] for c in parts)
+            or statistics.median(pitch[i - 1] for i in core) > READ_HZ):
+        return set()
+    m = unit(sum(p[i] for i in core))
+    if any(len(low[c]) >= OWN and float(unit(sum(p[i] for i in low[c])) @ m) >= READ_OWN for c in parts):
+        return set()
+    m = unit(sum(v for v in p.values() if float(v @ m) >= READ_COS + 0.1))
+    out = {i for i, v in p.items() if float(v @ m) >= READ_COS}
+    known = sorted(p)
+    for i in sorted(set(who) - set(p) - set(skip)):                  # no fingerprint: as the phrases around it
+        around = [j for j in (max((k for k in known if k < i), default=None),
+                              min((k for k in known if k > i), default=None)) if j is not None and abs(j - i) <= 3]
+        if around and all(j in out for j in around):
+            out.add(i)
+    return out
+
+
+def read_only(who, read, cast, pitch, known, skip=()):
+    """Characters without a voice of their own. A man: the reader says a phrase of his and none of his phrases is low
+    (a doorman with three phrases, one too short to tell the voice). A woman: READ_ALL of her phrases with a
+    fingerprint (known) are the reader's. -> [id], most phrases first"""
+    men = {c["id"] for c in cast if c["gender"] == "man"}
+    n, r, low = Counter(), Counter(), Counter()
+    for i, c in who.items():
+        if i not in skip:
+            low[c] += 0 < (pitch[i - 1] or 0) < HIGH_P20
+            if i in known or i in read:
+                n[c] += 1
+                r[c] += i in read
+    return sorted((c for c in n if r[c] and (not low[c] if c in men else r[c] >= READ_ALL * n[c])), key=lambda c: -n[c])
+
+
+def women_there(k, who, ph, read, cast):
+    """The women the reader also speaks for in the conversation of k's phrases (within READ_NEAR s) -> [id], the one
+    with most phrases there first; []: nobody."""
+    women = {c["id"] for c in cast if c["gender"] in ("woman", "girl")}
+    mine = [ph[i - 1] for i in who if who[i] == k]
+    n = Counter(who[i] for i in sorted(read) if who[i] in women and any(
+        abs(ph[i - 1][0]["start"] - u[0]["start"]) <= READ_NEAR for u in mine))
+    return [c for c, _ in n.most_common()]
+
+
+def turn(i, who, ph, there):
+    """Which of the women `there` says phrase i of a bit part that was only a listener's face: they take turns, so
+    between two phrases of the same woman (within 5 s) it is the other one's; else the first of `there`."""
+    def close(j):
+        a, b = (ph[j - 1], ph[i - 1]) if j < i else (ph[i - 1], ph[j - 1])
+        return b[0]["start"] - a[-1]["end"] <= 5
+
+    near = [who[j] for j in (i - 1, i + 1) if j in who and close(j)]
+    if len(near) == 2 and near[0] == near[1] and near[0] in there and len(there) > 1:
+        return next(c for c in there if c != near[0])
+    return there[0]
+
+
+def age_of(c):
+    """An age for a voice made from a description, from what the cast says about the character."""
+    t = f"{c['name']} {c['role']}".lower()
+    return ("elderly" if re.search(r"\b(old|older|elderly|aged|grand\w+|gray|grey)\b", t) else
+            "young adult" if re.search(r"\b(young|girl|boy|student|daughter|son)\b", t) else "middle-aged")
+
+
+def listener(answers, names):
+    """The man of the cast (one of names) most of the answers saw in the bit part's frames, None: nobody. He has his
+    own phrases; in these frames he listens while the reader speaks for somebody else."""
+    n = Counter(next((m for m in names if m.lower() == str(a.get("seen") or "").strip().lower()), None) for a in answers)
+    n.pop(None, None)
+    best = max(n, key=n.get, default=None)
+    return best if best and n[best] >= 2 and 2 * n[best] > len(answers) else None
+
+
+def man_voice(a, c, reader):
+    """The age of the voice to make for man c who sounds like a woman, None: his voice stays. Only a man the
+    voice-over reader speaks for gets one - her voice is not his whatever the answer `a` says. A high voice without a
+    reader can be the character's own: asked about the hunter's younger brother in an anime (324-385 Hz, a woman's
+    voice as boys and youths have there) the answers said "a man, on screen" - at 125 Hz he would be somebody else."""
+    if not reader:
+        return None
+    return a["age"] if a and a["age"] in AGES else age_of(c)
+
+
 def whose_voice(answers):
     """[{"speaker": "man" | "woman" | "unsure", ...}] -> the first answer of the majority; None: no majority, unsure."""
     n = Counter(a["speaker"] for a in answers)
@@ -305,9 +493,33 @@ def whose_voice(answers):
     return None
 
 
-def ask_voice(request, head, c, mine, pics, saved, save):
-    """A man with a woman's voice: who is it? mine: his phrases as script lines, pics: [(number, data URL)]."""
-    text = (head + f"In the cast there is a man: {c['name']}: {c['role']}. All his phrases sound like a WOMAN'S voice. "
+def ask_voice(request, head, c, mine, pics, saved, save, she="", others="", faces=()):
+    """A man with a woman's voice: who is it? mine: his phrases as script lines, pics: [(number, data URL)]. she: the
+    woman a voice-over reader speaks for in the same conversation - his phrases may be hers, shown over a listener;
+    others: the looks of the cast's other men, faces: [(name, data URL)] frames of them to compare his with."""
+    if she:
+        text = (head + f"In the cast there is a man: {c['name']}: {c['role']}. In his scenes ONE voice-over reader, a "
+                f"woman, reads the translation for everybody, so the voice does not tell who speaks. In the same "
+                f"conversation she also reads for {she}. Read that conversation in the script above, phrase by phrase: "
+                "who answers whom? Either\n"
+                f"- his phrases are a woman's ({she}): they continue what she says or answer what is said to HER, and the man in "
+                "the frames only stands by, listens, smokes, has his back to the camera or his mouth shut - above all "
+                "when he looks like another man of the cast, who has phrases of his own elsewhere"
+                + (f" ({others})" if others else "") + ': "woman"; or\n'
+                "- a man of his own takes part in the conversation and says them, his mouth open in the frames, spoken "
+                'to as a man: "man".\n'
+                'Not clear: "unsure".\n\nHis phrases:\n' + "\n".join(mine)
+                + ("\n\nFirst come frames of other men of the cast, then frames from the middle of his phrases. "
+                   "Compare the faces, the hair and the clothes: is the man in his frames one of those men?"
+                   if pics and faces else "\n\nFrames from the middle of his phrases follow." if pics else "")
+                + "\n\nKeep the reasoning short. Reply with JSON only: "
+                '{"speaker": "man|woman|unsure", "name": "who speaks, 1-4 words, no commas", "role": "short role and '
+                'relation to the others, in English", "age": "young adult|middle-aged|elderly"'
+                + (', "seen": "the man of the cast he is in his frames: that name exactly as given, or empty"}'
+                   if pics and faces else "}"))
+    else:
+        text = ""
+    text = text or (head + f"In the cast there is a man: {c['name']}: {c['role']}. All his phrases sound like a WOMAN'S voice. "
             "Find out why. Either\n"
             "- the cast is wrong: a woman speaks - on the phone, off screen, behind the door - and the man in the frames "
             "only listens (one man on screen in both sides of a phone call is the one who listens to the other side; he "
@@ -320,11 +532,13 @@ def ask_voice(request, head, c, mine, pics, saved, save):
             '{"speaker": "man|woman|unsure", "name": "who speaks, 1-4 words, no commas", "role": "short role and '
             'relation to the others, in English", "age": "young adult|middle-aged|elderly"}')
     parts = [dict(type="text", text=text)]
+    for name, url in faces if pics else ():
+        parts += [dict(type="text", text=f"{name}, another man of the cast:"), dict(type="image_url", image_url=dict(url=url))]
     for n, url in pics:
         parts += [dict(type="text", text=f"Phrase {n}:"), dict(type="image_url", image_url=dict(url=url))]
 
     def good(d):
-        a = {k: str((d or {}).get(k) or "").strip() for k in ("speaker", "name", "role", "age")}
+        a = {k: str((d or {}).get(k) or "").strip() for k in ("speaker", "name", "role", "age", "seen")}
         a["speaker"] = a["speaker"].lower()
         return a if a["speaker"] in ("man", "woman", "unsure") else None
 
@@ -404,6 +618,25 @@ def describe(cast, labels):
     return roles
 
 
+def spoken_end(u):
+    """The end of a phrase whose last word the recognition stretched over the music or silence after it ("ol.." 6.6 s
+    long): 0.2 s a letter + 0.5 s, at least 1.5 s for that word (dub_gaps.plausible_end). The fingerprint, the pitch
+    and the frame of such a phrase were taken mostly from what follows it."""
+    w = u[-1]
+    return min(float(w["end"]), float(w["start"]) + max(1.5, 0.2 * len(re.sub(r"\W", "", w["word"])) + 0.5))
+
+
+def lows(ph, stem):
+    """How much of each phrase's voice is under 400 Hz, dB against its middle (dub_pitch.lows_db; None: too short)."""
+    import soundfile as sf
+    from dub_pitch import lows_db
+
+    voc, sr = sf.read(str(stem), dtype="float32")
+    voc = voc.mean(1) if voc.ndim > 1 else voc
+    got = (lows_db(voc[int(u[0]["start"] * sr):int(min(spoken_end(u), u[0]["start"] + 4.0) * sr)], sr) for u in ph)
+    return [None if v is None else round(v, 1) for v in got]
+
+
 def pitches(ph, stem):
     """Median pitch of each phrase on the voice stem, Hz (None: too little voice)."""
     import librosa
@@ -414,7 +647,7 @@ def pitches(ph, stem):
     voc = voc.mean(1) if voc.ndim > 1 else voc
 
     def one(u):
-        y = voc[int(u[0]["start"] * sr):int(min(u[-1]["end"], u[0]["start"] + 4.0) * sr)]
+        y = voc[int(u[0]["start"] * sr):int(min(spoken_end(u), u[0]["start"] + 4.0) * sr)]
         if len(y) < 2048:
             return None
         f, v, _ = librosa.pyin(y, fmin=60, fmax=500, sr=sr, frame_length=1024)
@@ -427,7 +660,7 @@ def pitches(ph, stem):
 
 def frame(video, u):
     """The middle of the phrase as a data URL; None when the file has no picture there."""
-    t = (u[0]["start"] + u[-1]["end"]) / 2
+    t = (u[0]["start"] + spoken_end(u)) / 2
     try:
         r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t:.2f}", "-i", video, "-frames:v", "1", "-vf",
                             "scale=512:-2", "-f", "image2", "-c:v", "mjpeg", "-"], capture_output=True, timeout=120)
@@ -480,7 +713,7 @@ def fingerprints(ph, D, python):
     """{number: CAM++ fingerprint} of the phrases of 0.5 s and more (dub_voiceprints.py in its own environment);
     {} when it cannot be made - the majority then stands."""
     a, b = D / "line_cast_spans.json", D / "line_cast_prints.json"
-    a.write_text(json.dumps({str(i): [u[0]["start"], u[-1]["end"]] for i, u in enumerate(ph, 1)}))
+    a.write_text(json.dumps({str(i): [u[0]["start"], spoken_end(u)] for i, u in enumerate(ph, 1)}))
     try:
         subprocess.run([python, str(Path(__file__).parent / "dub_voiceprints.py"), str(D), "--spans", str(a), str(b)],
                        check=True, timeout=900)
@@ -516,12 +749,17 @@ def main():
     if saved.get("n") != len(ph):
         saved = {"n": len(ph), "pitch": pitches(ph, D / "stems/vocals_16k.wav"), "tries": [], "cast": None,
                  "blocks": {}}
+    if "lows" not in saved:  # also a run stopped by an older version
+        saved["lows"] = lows(ph, D / "stems/vocals_16k.wav")
     lock = threading.Lock()
 
+    writing = threading.Lock()
+
     def save():
-        tmp = part.with_suffix(".tmp")
-        tmp.write_text(json.dumps(saved, ensure_ascii=False))
-        tmp.replace(part)
+        with writing:  # three answers at once wrote one temporary file: the slower rename found it gone (2026-12-24)
+            tmp = part.with_suffix(".tmp")
+            tmp.write_text(json.dumps(saved, ensure_ascii=False))
+            tmp.replace(part)
 
     save()
     join = "" if args.lang == "zh" else " "
@@ -650,6 +888,10 @@ def main():
     who.update(changed)
     heard = by_ear(who, votes, prints, ph, saved["pitch"], bit_ids(cast))
     who, missing = fill({**who, **heard}, ph)
+    sides = phone_sides(who, ph, saved["pitch"], saved["lows"])
+    who.update(sides)
+    heads = comma_heads(who, ph, saved["pitch"])
+    who.update(heads)
     bits = sorted(i for i, c in who.items() if c in bit_ids(cast))
     if len(bits) > 1 and not saved.get("people"):
         system = ("You sort the bit parts of a TV programme for dubbing: everyone gets one voice of his own.\n" + rules
@@ -670,21 +912,48 @@ def main():
         save()
     songs = between_verses(find_songs(ask, head, people, saved["cast"]["story"], len(ph), saved, save), ph, who)
     who, cast = split_others(who, ph, cast, saved.get("people") or [])
-    men = {}  # id -> age: men the original voices with a woman
-    for k in high_men(who, cast, saved["pitch"], songs):
+    read = read_over(who, cast, saved["pitch"], prints, songs)
+    alone = read_only(who, read, cast, saved["pitch"], set(prints), songs)
+    men, women = {}, {}  # id -> age: voices made from a description
+    for k in dict.fromkeys(high_men(who, cast, saved["pitch"], songs)
+                           + [k for k in alone if any(c["id"] == k and c["gender"] == "man" for c in cast)]):
         c = next(x for x in cast if x["id"] == k)
         ns = [i for i in sorted(who) if who[i] == k and i not in songs]
         longest = sorted(sorted(ns, key=lambda i: ph[i - 1][0]["start"] - ph[i - 1][-1]["end"])[:8])
         pics = [(i, f) for i in longest if (f := frame(args.video, ph[i - 1]))] if seen else []
-        a = ask_voice(request, head, c, [line(i) for i in ns[:60]], pics, saved.setdefault("voices", {}), save)
-        if a and a["speaker"] == "woman":
+        there = sorted(women_there(k, who, ph, read, cast), key=lambda x: x not in alone) if k in alone else []
+        she = " and ".join(x["name"] for w in there for x in cast if x["id"] == w)  # the reader's own part first
+        own = [x for x in cast if x["gender"] == "man" and x["id"] != k and x["id"] not in alone]
+        faces = []
+        if she and pics:                                              # the men he may be, as they look near his scene
+            at = ph[ns[len(ns) // 2] - 1][0]["start"]
+            n_near = Counter(who[i] for i in who if abs(ph[i - 1][0]["start"] - at) <= 300)
+            for x in sorted(own, key=lambda x: -n_near[x["id"]])[:2]:
+                his = sorted((i for i in who if who[i] == x["id"] and i not in songs),
+                             key=lambda i: ("mouth open" not in (seen.get(str(i)) or ""), abs(ph[i - 1][0]["start"] - at)))
+                faces += [(x["name"], f) for i in his[:2] if (f := frame(args.video, ph[i - 1]))]
+        a = ask_voice(request, head, c, [line(i) for i in ns[:60]], pics, saved.setdefault("voices", {}), save,
+                      she, "; ".join(f"{x['name']}: {x['looks']}" for x in own if x.get("looks")), faces)
+        seen_as = listener([v for n in range(3) if (v := saved["voices"].get(f"{k}/{n}"))], [x["name"] for x in own])
+        she = she if (a and a["speaker"] == "woman") or (faces and seen_as) else ""
+        if she:                                                       # the camera was on a man who listens to them:
+            who.update({i: turn(i, who, ph, there) for i in ns})      # the answers say so, or name him
+        elif a and a["speaker"] == "woman":
             cast = [dict(x, name=a["name"] or x["name"], role=a["role"] or x["role"], gender="woman") if x is c else x
                     for x in cast]
-        elif a:
-            men[k] = a["age"] if a["age"] in AGES else "middle-aged"
+        elif (age := man_voice(a, c, k in alone)):
+            men[k] = age
         print(f"{c['name']}: a man with a woman's voice - "
-              + (f"it is a woman: {a['name']}" if a and a["speaker"] == "woman" else
-                 "a man, he gets a man's voice" if a else "not clear, left as it is"), flush=True)
+              + (f"it is {she}" + (f" ({seen_as} is in the frames and listens)" if seen_as else "") if she else
+                 f"it is a woman: {a['name']}" if a and a["speaker"] == "woman" else
+                 "the reader speaks for him, he gets a man's voice" if k in men else
+                 "a man on screen: the voice is left as it is" if a else "not clear, left as it is"), flush=True)
+    alone = read_only(who, read, cast, saved["pitch"], set(prints), songs)
+    for k in [k for k in alone if any(c["id"] == k and c["gender"] in ("woman", "girl") for c in cast)][1:]:
+        women[k] = age_of(next(x for x in cast if x["id"] == k))     # the first keeps the reader's voice
+    if read:
+        print(f"a voice-over reader speaks {len(read)} phrases; no voice of their own: "
+              + (", ".join(next(x["name"] for x in cast if x["id"] == k) for k in alone) or "nobody"), flush=True)
     stop.set()
     labels = labels_of(who, ph)
     roles = describe(cast, labels)
@@ -692,8 +961,11 @@ def main():
         for w in u:
             w["speaker_diar"], w["speaker"] = w["speaker"], labels[who[i]]
             w.pop("song", None)
+            w.pop("read", None)
             if i in songs:
                 w["song"] = True
+            elif i in read:
+                w["read"] = True
     (D / "roles_log.json").write_text(json.dumps(dict(tries=saved["tries"], cast=saved["cast"]), ensure_ascii=False,
                                                  indent=1))
     (D / "roles.json").write_text(json.dumps(roles, ensure_ascii=False, indent=1))
@@ -704,9 +976,13 @@ def main():
     (D / "line_cast.json").write_text(json.dumps(dict(  # last: its presence means the words are relabelled
         characters=[dict(c, label=labels.get(c["id"]), phrases=n.get(c["id"], 0)) for c in cast],
         story=saved["cast"]["story"], missing=missing, split=split, by_voice=sorted(changed),
-        by_ear=sorted(heard), songs=sorted(songs), male_voice={labels[k]: age for k, age in men.items()},
+        by_ear=sorted(heard), phone_sides=sorted(sides), comma_heads=sorted(heads), songs=sorted(songs),
+        read=sorted(read),
+        male_voice={labels[k]: age for k, age in men.items() if k in labels},
+        female_voice={labels[k]: age for k, age in women.items() if k in labels},
         phrases=[dict(n=i, start=u[0]["start"], end=u[-1]["end"], diar=u[0]["speaker_diar"], label=labels[who[i]],
-                      pitch=saved["pitch"][i - 1], look=seen.get(str(i)), text=join.join(w["word"].strip() for w in u))
+                      pitch=saved["pitch"][i - 1], lows=saved["lows"][i - 1], look=seen.get(str(i)),
+                      text=join.join(w["word"].strip() for w in u))
                  for i, u in enumerate(ph, 1)]), ensure_ascii=False, indent=1))
     part.unlink()
     print(f"{len(ph)} phrases, {len(labels)} characters, {len(missing)} without an answer, "
