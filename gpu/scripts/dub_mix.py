@@ -14,7 +14,8 @@ Non-verbal lines ("о-о-о", "э-э") and songs (dub_episode_tts.py kept_origin
 there, a song with all its words.
 The whole mix is kept under -1 dBFS.
 The studio's editor (dub_edits.py): --edits lays a person's changes over the lines (a line moved, louder, left as the
-original or silent, a line added); --editor also writes what the editor plays - every line as it sits in the mix
+original or silent, a line added, the sound of its take cut, silenced in places, slower or faster); --editor also
+writes what the editor plays - every line as it sits in the mix
 (editor/<lang>/clips/<id>.<crc>.flac, 24 kHz) and, in editor/<lang>/placed.json, where each one sits and where the
 original voice is muted - so the page mixes the dub itself and a line voiced again is heard in its place at once;
 --only places just the named lines and the line before each (its window ends where they start) in seconds, no stems
@@ -109,7 +110,7 @@ if ONLY:                                                    # the editor voiced 
                       always_2d=True)[0].mean(1)
         loud = PLACED.get("typical", 0.0) if x.get("added") else rms(ref)
         y, note = place(y.mean(1), sr_y, SR, window_end(x, lines) - x["at"], loud, dub_edits.tuning(x, EDITS)[0],
-                        args.max_speed, args.overrun)
+                        args.max_speed, args.overrun, dub_edits.shaping(x, EDITS))
         PLACED.setdefault("lines", {})[x["id"]] = placed_note(x, y, SR, note)
     (ED / "placed.json").write_text(json.dumps(PLACED, ensure_ascii=False))
     print(dict(lang=args.lang, placed_again=sorted(ONLY & set(PLACED.get("lines", {})))))
@@ -182,7 +183,7 @@ for x in lines:
     a = int(x["start"] * SR)
     loud = typical if x.get("added") else rms(vo[a:a + int(x["dur"] * SR)])
     y, note = place(y.mean(1), sr_y, SR, window_end(x, lines) - x["at"], loud, dub_edits.tuning(x, EDITS)[0],
-                    args.max_speed, args.overrun)
+                    args.max_speed, args.overrun, dub_edits.shaping(x, EDITS))
     stats["stretched"] += note["speed"] != 1.0
     if note["cut_s"]:
         stats.setdefault("cut_s", []).append(note["cut_s"])

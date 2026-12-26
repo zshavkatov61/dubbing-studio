@@ -591,6 +591,25 @@ def test_the_scripts_make_what_the_editor_plays(tmp_path):
         rows["L003"]["take"]["recipe"]["text"] == "слова L003"
     )  # the take still says the old words: the page marks it
 
+    # the sound of a take cut by hand: the same take sits in the mix shorter, and the editor gets the whole take's
+    # outline to draw the cut on
+    edits["lines"]["L001"] = {"audio": {"head": 0.3, "tail": 0.3}}
+    (d / "edits_ru.json").write_text(json.dumps(edits))
+    script("dub_mix.py", *args, "--editor", "--only", "L001")
+    cut = json.loads((d / "editor/ru/placed.json").read_text())["lines"]["L001"]
+    assert (
+        cut["dur"] == pytest.approx(placed["lines"]["L001"]["dur"] - 0.6, abs=0.05)
+        and cut["file"] != placed["lines"]["L001"]["file"]
+    )
+    assert cut["take"]["dur"] == pytest.approx(placed["lines"]["L001"]["dur"], abs=0.05) and len(
+        cut["take"]["peaks"]
+    ) > len(cut["peaks"])
+    script("dub_editor.py", "state", d, "ru", "--edits", d / "edits_ru.json")
+    row = next(r for r in json.loads((d / "editor/ru/state.json").read_text())["lines"] if r["id"] == "L001")
+    assert (
+        row["clip"]["take"]["dur"] == cut["take"]["dur"] and row["take"]["recipe"]["text"] == "слова L001"
+    )  # not stale
+
 
 # --- the studio's steps again, for a part of the episode ---------------------------------------------------------
 
@@ -964,3 +983,79 @@ def test_who_says_a_new_line_is_asked_at_once(session):
         assert again.run(ids[1]) == "done"  # the LLM server is away: the recognition is not held up by it
     e = Editor.objects.get(pk=session.e.pk)
     assert e.error == "" and "moved" not in e.result["counts"] and e.result["counts"]["heard"] == 1
+
+
+# --- the sound of a take, edited by hand ------------------------------------------------------------------------
+
+
+def test_only_sound_edits_that_mean_something_are_kept():
+    line = {
+        "audio": {
+            "head": "0.25",
+            "tail": 0,
+            "speed": 1,
+            "fade_out": 0.2,
+            "fade_in": 9,
+            "cuts": [[2.0, 2.5], [1.0, 1.2], [2.4, 3.0], [5, 4], ["x", 1], [-1, 2]],
+            "mutes": [],
+            "junk": 1,
+        }
+    }
+    got = clean_edits({"lines": {"L001": line, "L002": {"audio": {"speed": 1, "head": 0}}, "L003": {"audio": "x"}}})
+    assert got["lines"] == {"L001": {"audio": {"head": 0.25, "fade_out": 0.2, "cuts": [[1.0, 1.2], [2.0, 3.0]]}}}
+    added = {"N001": {"start": 1, "end": 3, "text": "да", "audio": {"speed": 1.2}}}
+    assert clean_edits({"added": added})["added"]["N001"]["audio"] == {"speed": 1.2}
+
+
+def test_a_take_is_cut_silenced_and_slowed_by_hand(monkeypatch):
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("soxr")
+    place = gpu_script("dub_place", monkeypatch)
+    sr = 24000
+    t = np.arange(4 * sr) / sr
+    take = (0.3 * np.sin(2 * np.pi * (200 + 100 * np.floor(t)) * t)).astype(
+        np.float32
+    )  # 200, 300, 400, 500 Hz a second
+
+    def hz(y, a, b):  # the loudest frequency of y between a and b seconds
+        piece = y[int(a * sr) : int(b * sr)]
+        return abs(np.fft.rfftfreq(len(piece), 1 / sr)[np.argmax(np.abs(np.fft.rfft(piece)))])
+
+    whole, note = place.place(take, sr, sr, 10, 0)
+    assert len(whole) == pytest.approx(4 * sr, abs=sr * 0.05) and "take" not in note  # the clip is the take itself
+
+    # the first half second and the last second go, and the third second is taken out: 1.5 s are left
+    shape = {"head": 0.5, "tail": 1.0, "cuts": [[2.0, 3.0]]}
+    cut, note = place.place(take, sr, sr, 10, 0, shape=shape)
+    assert len(cut) / sr == pytest.approx(1.5, abs=0.05) and note["speed"] == 1.0 and note["cut_s"] == 0
+    assert hz(cut, 0.05, 0.45) == pytest.approx(200, abs=5) and hz(cut, 0.55, 1.45) == pytest.approx(300, abs=5)
+    assert note["take"]["dur"] == pytest.approx(4.0, abs=0.05) and len(note["take"]["peaks"]) > 150  # for the editor
+    assert float(np.abs(np.diff(cut)).max()) < 0.2  # the pieces are joined without a click
+
+    # a piece silenced stays in time; a fade at the end
+    quiet, note = place.place(take, sr, sr, 10, 0, shape={"mutes": [[1.0, 2.0]], "fade_out": 0.5})
+    assert len(quiet) == len(whole) and float(np.abs(quiet[int(1.1 * sr) : int(1.9 * sr)]).max()) == 0
+    assert (
+        float(np.abs(quiet[-int(0.05 * sr) :]).max()) < 0.05 < float(np.abs(quiet[int(3.2 * sr) : int(3.4 * sr)]).max())
+    )
+
+    # nearly everything cut: the take is left whole, and the note says so
+    same, note = place.place(take, sr, sr, 10, 0, shape={"head": 3.0, "tail": 0.95})
+    assert len(same) == len(whole) and note["edit_ignored"]
+    assert place.spans([[3, 9], [1, 2], [1.5, 2.5], [5, 4]], 6) == [[1.0, 2.5], [3.0, 6.0]]
+
+
+def test_a_tempo_set_by_hand_replaces_the_fit_to_the_window(monkeypatch):
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("soxr")
+    place = gpu_script("dub_place", monkeypatch)
+    if not Path(place.FF).exists():
+        pytest.skip("no ffmpeg of the GPU host here (the tempo is ffmpeg's atempo)")
+    sr = 24000
+    take = (0.3 * np.sin(2 * np.pi * 220 * np.arange(2 * sr) / sr)).astype(np.float32)
+    slow, note = place.place(take, sr, sr, 10, 0, shape={"speed": 0.8})
+    assert (
+        len(slow) / sr == pytest.approx(2.5, abs=0.1)
+        and note["speed"] == 0.8
+        and note["take"]["dur"] == pytest.approx(2.0, abs=0.05)
+    )

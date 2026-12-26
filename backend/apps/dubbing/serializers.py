@@ -243,6 +243,52 @@ def clean_sample(v):
     return {"start": a, "end": b, "text": str(v.get("text") or "")[:1000]}
 
 
+def clean_spans(v):
+    """Pieces of a take, [[from, to], ...] in seconds: sorted, the overlapping ones joined, at most 50."""
+    out = []
+    for pair in v if isinstance(v, list) else []:
+        try:
+            a, b = round(float(pair[0]), 3), round(float(pair[1]), 3)
+        except (TypeError, ValueError, IndexError):
+            continue
+        if 0 <= a < b <= 600:
+            out.append([a, b])
+    out.sort()
+    joined = []
+    for a, b in out[:50]:
+        if joined and a <= joined[-1][1]:
+            joined[-1][1] = max(joined[-1][1], b)
+        else:
+            joined.append([a, b])
+    return joined
+
+
+def clean_audio(v):
+    """What a person did to the sound of a line's take (gpu/scripts/dub_place.py shaped / place): seconds cut at its
+    start and its end, pieces taken out or silenced, a tempo, fades. Only what differs from "nothing" is kept."""
+    out = {}
+    if not isinstance(v, dict):
+        return out
+    for key, lo, hi, nothing in (
+        ("head", 0, 600, 0),
+        ("tail", 0, 600, 0),
+        ("speed", 0.6, 1.6, 1),
+        ("fade_in", 0, 5, 0),
+        ("fade_out", 0, 5, 0),
+    ):
+        try:
+            x = round(float(v[key]), 3)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if lo <= x <= hi and x != nothing:
+            out[key] = x
+    for key in ("cuts", "mutes"):
+        pieces = clean_spans(v.get(key))
+        if pieces:
+            out[key] = pieces
+    return out
+
+
 def clean_line(v, added=False):
     """One line's changes with only the keys and values the scripts understand (gpu/scripts/dub_edits.py)."""
     out = {}
@@ -272,6 +318,9 @@ def clean_line(v, added=False):
         del out["gain"]
     if out.get("pitch") == 1:
         del out["pitch"]
+    audio = clean_audio(v.get("audio"))
+    if audio:
+        out["audio"] = audio
     if added and isinstance(v.get("text_src"), str):
         out["text_src"] = v["text_src"][:2000]
     if v.get("hidden") is True:

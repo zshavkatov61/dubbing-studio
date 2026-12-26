@@ -11,6 +11,10 @@ dub_editor.py). The manifest and the translation stay as the pipeline made them;
                       "at": 31.4, "until": 34.0,            where the dub sits on the timeline (default: the line's own)
                       "gain": 2.0,                          dB on top of the loudness of the original line
                       "pitch": 0.94,                        the take's pitch, times
+                      "audio": {"head": 0.2, "tail": 0.4,   the take's own sound, edited: s cut at its start / its end,
+                                "cuts": [[1.2, 1.5]],       pieces taken out, pieces silenced (s of the take at its own
+                                "mutes": [[2.0, 2.1]],      speed, the silence at its ends dropped), its tempo, fades in s
+                                "speed": 1.1, "fade_in": 0.05, "fade_out": 0.2},   (dub_place.place)
                       "hidden": true},                      (with "mode": "mute") the line is gone: split in two, or its
                                                             stretch was recognised again and other lines stand there
    "added": {"N001": {"start": 70.0, "end": 72.5, "speaker": "CHR_03", "text": "...", "text_src": "..."}},
@@ -26,7 +30,7 @@ import json
 from pathlib import Path
 
 MODES = ("original", "mute")
-LINE_KEYS = ("text", "src", "speaker", "sample", "mode", "at", "until", "gain", "pitch", "hidden")
+LINE_KEYS = ("text", "src", "speaker", "sample", "mode", "at", "until", "gain", "pitch", "audio", "hidden")
 
 
 def load(path):
@@ -123,6 +127,13 @@ def tuning(x, edits):
     """(dB to add to the line's loudness, times to move its pitch by) as set by hand; (0, 1) when not."""
     e = edits["lines"].get(x["id"]) or edits["added"].get(x["id"]) or {}
     return float(e.get("gain") or 0.0), float(e.get("pitch") or 1.0)
+
+
+def shaping(x, edits):
+    """What a person did to the sound of the line's take ({} when nothing): dub_place.place's `shape`. It does not make
+    the take stale: the same take is put in the mix another way."""
+    e = edits["lines"].get(x["id"]) or edits["added"].get(x["id"]) or {}
+    return e.get("audio") or {}
 
 
 def recipe(x, text, sample, pitch):

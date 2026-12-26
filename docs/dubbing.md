@@ -101,6 +101,21 @@ everything a character says — move the line, make it louder, higher or lower, 
 a line the recognition missed, cut a line in two; then voice the line again (every take is kept and any of them can
 be taken back), hear it in its place against the original and build the video again.
 
+**The sound of a dubbed take can be edited** without voicing the line again (a line's `audio` in the edits, applied
+when the take is put in the mix: `dub_place.place`): cut at its start or its end - by dragging the start or the end
+of the line's clip, on its character's track or on the Dub track, where every take is a clip - a piece taken out or
+silenced (selected on the take's waveform in the Dub audio tab), a tempo set by hand instead of the automatic fit
+(ffmpeg atempo, 0.6-1.6), fades. The take itself stays as voiced, so every cut can be taken back; when the start is
+cut the rest stays where it was heard.
+
+**The voice lists say what each sample is**: a clone is as high as the clip it is cloned from, so a line cloned from
+a shout comes out as a thin squeal (a woman's line cloned from her scream at 511 Hz came out at 487 Hz). The page
+works out every character's calm pitch from the lines it shows (the median of his lines; of one who cries in most of
+them the median of his calm lines when there are 2 s of them, else a man's 150 or a woman's 250 Hz at most) and names
+each sample "calm voice", "raised voice" (from 1.25 of that pitch) or "shout or cry" (from 1.6) with its pitch, the
+calm ones first; the character's longest low calm line is offered as a sample even when the studio did not choose
+it, a shout that is chosen gets a warning, and the Characters bin has "Clone from the calm line" for all his lines.
+
 **Any part of the video can go through the studio's steps again** (`redo`): mark a stretch (drag on the timeline, or
 I and O at the playhead) or pick a line, and run for it alone
 - **recognise the speech again** — the job's own recognition on the stretch (the sound of the video, then the voice

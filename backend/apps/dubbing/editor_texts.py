@@ -83,12 +83,57 @@ TEXTS = {
     "vHers": _("The character's own voice"),
     "vAuto": _("as the studio chose"),
     "vThisLine": _("this line itself, as it sounds in the original"),
+    "vCalm": _("calm voice, {hz} Hz"),
+    "vRaised": _("raised voice, {hz} Hz"),
+    "vShout": _("shout or cry, {hz} Hz"),
+    "vCalmLine": _("the character's calm line"),
+    "vShoutNote": _(
+        "This sample is a shout or a cry: a voice cloned from it comes out as high and thin. "
+        "A calm sample gives a natural voice."
+    ),
+    "vShoutAuto": _(
+        "The character's sample is a shout or a cry, so the voice comes out high and thin. "
+        "If the list has a calm voice, choose it."
+    ),
+    "vShoutCast": _(
+        "This sample is a shout or a cry, so every line of the character comes out high and thin. "
+        "The character has a calm line: clone from it for a natural voice."
+    ),
+    "vShoutOnly": _(
+        "This sample is a shout or a cry, so every line of the character comes out high and thin. "
+        "No calm line of this character was found: pick a calm clip on the timeline if there is one."
+    ),
+    "useCalm": _("Clone from the calm line, {at}"),
     "vOthers": _("Voices of the other characters"),
     "vPicked": _("Chosen by hand"),
     "hearChosen": _("Hear this sample"),
     "mnOtherVoice": _("Voice with another voice sample"),
     "mnText": _("Edit the words"),
     "mnCut": _("Cut here"),
+    "mnAudio": _("Edit the sound of the dub"),
+    "aNone": _("This line has no dubbed take"),
+    "aNoneHint": _("Voice the line first: then its sound can be shortened, cut and slowed here."),
+    "aLen": _("{now} s in the mix, the take is {take} s"),
+    "aDrag": _("Drag over the waveform to select a piece of the take"),
+    "aSel": _("Selected: {a} to {b} s of the take, {s} s"),
+    "aSelNone": _("Drag over the waveform to select a piece of the take."),
+    "aKeep": _("Keep only the selection"),
+    "aCut": _("Cut the selection out"),
+    "aMute": _("Silence the selection"),
+    "aPlay": _("Play the take"),
+    "aReset": _("The sound as it was voiced"),
+    "aIgnored": _("Nearly all of the take was cut, so it plays whole: cut less."),
+    "aHead": _("Cut at the start, s"),
+    "aTail": _("Cut at the end, s"),
+    "aSpeed": _("Tempo"),
+    "aAuto": _("fitted"),
+    "aFadeIn": _("Fade in, s"),
+    "aFadeOut": _("Fade out, s"),
+    "aHint": _(
+        "The take itself stays as it was voiced: every cut can be taken back. On the timeline the same is done by"
+        " dragging the start or the end of the line's clip, on its character's track or on the Dub track; the clip"
+        " in the mix is made again a few seconds after a change."
+    ),
     "fromMarked": _("The marked stretch"),
     "ownSample": _("The character's own sample"),
     "kMid": _("the character's main sample"),
@@ -190,7 +235,8 @@ TEXTS = {
     "dSample": _("Sample"),
     "hint_select": _(
         "Click a line to pick it: its words and Voice it again are in Properties. Double click puts the cursor in its"
-        " words, Enter plays it. Drag a line to move it, its end to trim it, an empty track to mark a stretch."
+        " words, Enter plays it. Drag a line to move it, its start or end to shorten its dubbed sound, an empty"
+        " track to mark a stretch."
     ),
     "hint_range": _(
         "Drag over the timeline to mark any part of the video; click a line to mark exactly it. Then choose what to"

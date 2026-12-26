@@ -43,16 +43,82 @@ def rms(y):
     return float(np.sqrt(np.mean(np.square(y)))) if len(y) else 0.0
 
 
-def place(y, sr_y, sr, window_s, loud, extra_db=0.0, max_speed=MAX_SPEED, overrun=OVERRUN):
+JOIN = 0.008         # s: the ramp where a piece of a take is silenced, and the overlap where two pieces are joined
+SPEEDS = (0.6, 1.6)  # the tempo a person may give a take
+
+
+def spans(pairs, total):
+    """[[a, b]] in seconds, each within 0..total, sorted and merged."""
+    out = []
+    for a, b in sorted((max(0.0, float(a)), min(total, float(b))) for a, b in pairs or []):
+        if b - a <= 0:
+            continue
+        if out and a <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return out
+
+
+def shaped(y, sr, shape):
+    """A take with what a person did to its sound in the studio's editor (dub_edits.py, a line's `audio`): pieces
+    silenced (`mutes`), pieces taken out (`cuts`), its start and its end cut (`head`, `tail`). Seconds of the take as
+    it is given here - at its own speed, the silence at its ends already dropped. Pieces are joined over 8 ms, so a
+    cut does not click. A take with nearly everything cut (under 0.1 s left) is left whole: None is returned."""
+    total, ramp = len(y) / sr, max(1, int(JOIN * sr))
+    y = y.copy()
+    for a, b in spans(shape.get("mutes"), total):
+        i, j = int(a * sr), int(b * sr)
+        r = min(ramp, (j - i) // 2)
+        y[i:i + r] *= np.linspace(1, 0, r, dtype=np.float32)
+        y[i + r:j - r] = 0
+        y[j - r:j] *= np.linspace(0, 1, r, dtype=np.float32)
+    ends = [[0, shape.get("head") or 0], [total - (shape.get("tail") or 0), total]]
+    gone = spans([*ends, *(shape.get("cuts") or [])], total)
+    kept, t = [], 0.0
+    for a, b in gone:
+        if a - t > 0.001:
+            kept.append((t, a))
+        t = b
+    if total - t > 0.001:
+        kept.append((t, total))
+    if sum(b - a for a, b in kept) < 0.1:
+        return None
+    out = y[int(kept[0][0] * sr):int(kept[0][1] * sr)]
+    for a, b in kept[1:]:
+        nxt = y[int(a * sr):int(b * sr)]
+        r = min(ramp, len(out), len(nxt))
+        down, up = np.linspace(1, 0, r, dtype=np.float32), np.linspace(0, 1, r, dtype=np.float32)
+        out = np.concatenate([out[:len(out) - r], out[len(out) - r:] * down + nxt[:r] * up, nxt[r:]])
+    return out.astype(np.float32)
+
+
+def place(y, sr_y, sr, window_s, loud, extra_db=0.0, max_speed=MAX_SPEED, overrun=OVERRUN, shape=None):
     """A take as it goes into the mix -> (clip at `sr`, what was done to it).
-    Resampled; the silence at its ends dropped; longer than its window (s) it is sped up a little, may run `overrun`
-    into the next line and only beyond that is cut; as loud as `loud` (the RMS of the original voice of that line,
-    +-12 dB) plus `extra_db` set by hand; a 10 ms fade-in."""
+    Resampled; the silence at its ends dropped; then what a person did to its sound (`shape`, see shaped(): cut at
+    the start or the end, pieces taken out or silenced, a tempo, fades); longer than its window (s) it is sped up a
+    little - unless the person set its tempo - may run `overrun` into the next line and only beyond that is cut; as
+    loud as `loud` (the RMS of the original voice of that line, +-12 dB) plus `extra_db` set by hand; a 10 ms
+    fade-in. The note says what was done and, when the clip is not simply the take, the take's own length and
+    outline (`take`): the editor draws what was cut on it."""
+    shape = shape or {}
     y = soxr.resample(y, sr_y, sr, quality="VHQ").astype(np.float32)  # resample_poly's short filter left a mirror
     y = trim_edges(y, sr)                                 # image of the voice's top at 12.5-14 kHz (2026-12-22)
     note = dict(speed=1.0, cut_s=0.0, gain_db=None)
+    whole = y
+    if any(shape.get(k) for k in ("head", "tail", "cuts", "mutes")):
+        cut = shaped(y, sr, shape)
+        if cut is None:
+            note["edit_ignored"] = True                   # nothing would be left of the take
+        else:
+            y = cut
     win = int(window_s * sr)
-    if len(y) > win * 1.02:
+    tempo = float(shape.get("speed") or 0)
+    if tempo and abs(tempo - 1) > 0.005:                  # the person's tempo: slower or faster, and no other
+        tempo = float(np.clip(tempo, *SPEEDS))
+        note["speed"] = round(tempo, 4)
+        y = speed_up(y, tempo, sr)
+    elif len(y) > win * 1.02:
         note["speed"] = round(min(max_speed, len(y) / win), 4)
         y = speed_up(y, min(max_speed, len(y) / win), sr)
     limit = win + int(overrun * sr)                      # rather run a little into the next line than lose a word
@@ -67,9 +133,14 @@ def place(y, sr_y, sr, window_s, loud, extra_db=0.0, max_speed=MAX_SPEED, overru
         y *= 10 ** (note["gain_db"] / 20)
     if extra_db:
         y *= 10 ** (float(np.clip(extra_db, -24, 24)) / 20)
-    f = min(len(y), int(0.01 * sr))
+    f = min(len(y), int(max(0.01, float(shape.get("fade_in") or 0)) * sr))
     if f:
         y[:f] *= np.linspace(0, 1, f, dtype=np.float32)
+    f = min(len(y), int(float(shape.get("fade_out") or 0) * sr))
+    if f:
+        y[-f:] *= np.linspace(1, 0, f, dtype=np.float32)
+    if len(whole) != len(y) or note["speed"] != 1.0:      # the clip is not simply the take: the take, for the editor
+        note["take"] = dict(dur=round(len(whole) / sr, 3), peaks=outline(whole, sr))
     return y, note
 
 

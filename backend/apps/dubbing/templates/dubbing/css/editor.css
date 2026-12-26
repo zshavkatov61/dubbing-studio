@@ -130,6 +130,7 @@ input[type="range"].sl { width: 100%; min-height: 22px; margin: 0; accent-color:
 .takes li.is-on { color: var(--ed-text); } .takes li.is-on .takes__n { color: var(--ed-accent); }
 .takes__heard { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wave2 { display: block; width: 100%; height: 56px; border-radius: 3px; background: var(--ed-void); cursor: pointer; }
+.wave2--big { height: 84px; cursor: crosshair; touch-action: none; }
 
 /* ---- the program monitor ---- */
 .monitor { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--ed-void); }
@@ -228,6 +229,7 @@ span.th__name { cursor: default; }
 .clip.is-busy { animation: wait 1.1s var(--ease-in-out) infinite alternate; }
 .clip:active { filter: brightness(1.15); }
 .clip__end { position: absolute; top: 0; right: 0; bottom: 0; width: 6px; cursor: ew-resize; }
+.clip__start { position: absolute; top: 0; left: 0; bottom: 0; width: 6px; cursor: ew-resize; }
 @keyframes wait { from { opacity: 1; } to { opacity: 0.45; } }
 .tl[data-tool="select"] .tl__lane { cursor: default; }
 .tl[data-tool="range"] .tl__lane, .tl[data-tool="range"] .clip { cursor: col-resize; }
@@ -237,7 +239,7 @@ span.th__name { cursor: default; }
 .tl[data-tool="hand"] .tl__lane, .tl[data-tool="hand"] .clip { cursor: grab; }
 .tl[data-tool="zoom"] .tl__lane, .tl[data-tool="zoom"] .clip { cursor: zoom-in; }
 .tl[data-tool="text"] .clip { cursor: text; }
-.tl:not([data-tool="select"]) .clip__end { display: none; }
+.tl:not([data-tool="select"]) .clip__end, .tl:not([data-tool="select"]) .clip__start { display: none; }
 .tl__row--ruler .tl__lane canvas { cursor: pointer; }
 
 /* ---- the level meters ---- */

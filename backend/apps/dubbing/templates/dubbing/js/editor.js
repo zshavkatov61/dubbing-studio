@@ -80,8 +80,17 @@ function view(s) {  // a line as it is now: what the pipeline made, with the per
     && Math.abs((was.pitch ?? 1) - pitch) < 0.002 && sameSample(was.sample, sample));
   const state = eff === "dub" || eff === "none" ? (text ? (take ? "dub" : "todo") : "none") : eff;
   return {...s, e, label, who: personOf[label] || label, at, until, text, src, src0, mode, pitch, gain, gain0: s.gain || 0, sample, take, stale, state,
-          hidden: !!e.hidden, unclear: !!(take && take.unclear && !stale)};
+          audio: e.audio || {}, hidden: !!e.hidden, unclear: !!(take && take.unclear && !stale)};
 }
+const hasDub = v => v.state === "dub" && !!v.clip;
+// the take of a line at its own speed, before anything was cut: its length and outline (the clip itself when nothing was)
+const takeOf = v => v.clip.take || {dur: v.clip.dur, peaks: v.clip.peaks || []};
+const joined = pairs => {  // pieces of a take, sorted, the overlapping ones as one
+  const out = [];
+  for (const [a, b] of [...pairs].sort((x, y) => x[0] - y[0])) { const last = out[out.length - 1]; if (last && a <= last[1]) last[1] = Math.max(last[1], b); else out.push([a, b]); }
+  return out;
+};
+const SPEAKS = {man: 150, woman: 250};  // Hz: a speaking voice is not above these (the voicing's own rule, dub_pitch.py)
 const needsWork = v => v.stale || v.state === "todo" || v.state === "none" || v.unclear || !!(v.take && v.take.again_error);
 
 function rebuild() {  // lines, characters and where the original voice is silent, from the state and the edits
@@ -111,6 +120,25 @@ function rebuild() {  // lines, characters and where the original voice is silen
   for (const p of people) { p.now = 0; if (!colMemo.has(p.id)) colMemo.set(p.id, 1 + colMemo.size % 8); p.col = colMemo.get(p.id); }
   const pid = Object.fromEntries(people.map(p => [p.id, p]));
   for (const v of lines) { pid[v.who].now++; v.col = pid[v.who].col; }
+  // A character's calm voice: the pitch he speaks at when he neither shouts nor cries - the median of his lines; of one
+  // who cries in most of them, the median of his calm lines (2 s of them at least), and without those a man's or a
+  // woman's speaking voice at most - then his longest calm line, and how every line sounds against that pitch. A clone
+  // is as high as its sample, so the voice lists say which sample is which.
+  const median = a => { const q = [...a].sort((x, y) => x - y), n = q.length; return n ? (n % 2 ? q[(n - 1) / 2] : (q[n / 2 - 1] + q[n / 2]) / 2) : 0; };
+  for (const p of people) {
+    const mine = lines.filter(v => v.who === p.id && v.hz && v.why !== "song" && !(v.flags || []).some(f => f === "read" || f === "added"));
+    const top = SPEAKS[p.gender];
+    let calm = median(mine.map(v => v.hz));
+    if (top && calm > top) {
+      const quiet = mine.filter(v => v.hz <= 1.1 * top), base = median(quiet.map(v => v.hz));
+      calm = quiet.reduce((sum, v) => sum + v.end - v.start, 0) >= 2 && calm >= 1.3 * base ? base : top;
+    }
+    p.calm = calm ? Math.round(calm) : null;
+    for (const v of mine) v.manner = v.hz / calm >= 1.6 ? "shout" : v.hz / calm >= 1.25 ? "raised" : "calm";
+    const good = v => Math.min(v.end - v.start, 5) - 8 * Math.log2(v.hz / calm);  // long, and low rather than high: a second for an eighth of an octave
+    const quiet = mine.filter(v => v.manner === "calm" && v.end - v.start >= 1);
+    p.calmLine = quiet.length ? quiet.reduce((a, b) => good(b) > good(a) ? b : a).id : null;
+  }
   // the original voice is silent under the dub (the mix's own stretches), opened or closed where a line changed sides
   const spans = (ST.mutes || []).map(([a, b]) => [a, b]);
   const open = [];
@@ -186,6 +214,26 @@ async function ask(verb, json) {  // a request to the GPU host: voice, place, ta
   await flush();
   try { ED = await api(`${verb}/`, {method: "POST", json: json || {}}); drawHead(); drawClips(); }
   catch (e) { notice(e.message, true); }
+}
+function audioEdit(id, fn) {  // the sound of the line's take: cut, silenced, slower. The take itself is kept as voiced
+  lineEdit(id, e => {
+    const a = {...(e.audio || {})};
+    fn(a, e);
+    for (const k of ["head", "tail", "fade_in", "fade_out"]) { if (a[k] > 0.0005) a[k] = Math.round(a[k] * 1000) / 1000; else delete a[k]; }
+    if (!a.speed || Math.abs(a.speed - 1) < 0.005) delete a.speed;
+    for (const k of ["cuts", "mutes"]) { if (a[k] && a[k].length) a[k] = joined(a[k]).map(([x, y]) => [Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000]); else delete a[k]; }
+    if (Object.keys(a).length) e.audio = a; else delete e.audio;
+  });
+  placeSoon(id);
+}
+function headTo(v, a, e, head) {  // the start of the take cut to `head` s: what is left stays where it is heard
+  const by = (head - (a.head || 0)) / (v.clip.speed || 1);
+  a.head = head;
+  if (Math.abs(by) < 0.005) return;
+  if (isAdded(v.id)) { e.start = r2(v.at + by); return; }
+  const at = r2(v.at + by);
+  if (Math.abs(at - v.start) < 0.011 && Math.abs(v.until - v.end) < 0.011) { delete e.at; delete e.until; }  // its own place again
+  else { e.at = at; e.until = r2(Math.max(v.until, at + 0.2)); }
 }
 function placeSoon(ids) {  // lines moved or made louder: their clips are made again a moment after the last touch
   for (const id of [].concat(ids)) toPlace.add(id);
@@ -393,6 +441,7 @@ function drawMeter() {
 const scroll = $("#tlScroll"), inner = $("#tlInner"), ph = $("#ph"), tl = $("#tl");
 const ZOOM = [0.5, 1, 2, 3, 5, 8, 14, 24, 40, 64, 100, 160];
 let pps = 24, peaks = null, labelW = 195, drawQueued = false, clipEls = new Map(), scrubBase = null, scrubStale = true, phs = [];
+let trimShow = null;                                        // a take being shortened by its edge: what is left of it
 const LAB = [0, 1, 2, 3, 4, 5, 6, 7, 8].map(n => n ? css(`--lab-${n}`) : "");
 const lanePx = t => t * pps;
 const timeAt = clientX => clamp((clientX - scroll.getBoundingClientRect().left - labelW + scroll.scrollLeft) / pps, 0, DUR);
@@ -454,14 +503,14 @@ function drawClips() {
     let el = clipEls.get(v.id);
     if (!el) {
       el = document.createElement("button"); el.type = "button"; el.dataset.id = v.id; el.tabIndex = -1;
-      el.innerHTML = '<span></span><i class="clip__end"></i>';
+      el.innerHTML = '<i class="clip__start"></i><span></span><i class="clip__end"></i>';
       clipEls.set(v.id, el);
     }
     if (el.parentNode !== lane) lane.appendChild(el);
     const len = v.state === "dub" && v.clip ? Math.max(v.clip.dur, 0.2) : Math.max(v.until - v.at, 0.2);
     el.className = clipClass(v, busy);
     el.style.left = `${lanePx(v.at)}px`; el.style.width = `${Math.max(3, lanePx(len) - 1)}px`;
-    el.firstChild.textContent = v.text || v.src;
+    el.children[1].textContent = v.text || v.src;
     el.title = `${fmt(v.at)} ${v.text || v.src}`;
     seen.add(v.id);
   }
@@ -505,15 +554,19 @@ function drawWaves() {
     [g, w, h] = fit($("#cDub"));
     for (const v of lines) {
       if (v.at > t1) break;
-      if (v.state !== "dub" || !v.clip || v.at + v.clip.dur < t0) continue;
-      wave(g, v.clip.peaks || [], 50, v.at, x0, w, h, v.id === sel ? text : LAB[v.col]);
+      if (!hasDub(v) || v.at + v.clip.dur < t0) continue;
+      const show = trimShow && trimShow.id === v.id ? trimShow : {a: v.at, b: v.at + v.clip.dur};
+      g.globalAlpha = v.id === sel ? 0.3 : 0.16; g.fillStyle = LAB[v.col];          // the take as a clip on its track
+      g.fillRect(show.a * pps - x0, 2, Math.max(2, (show.b - show.a) * pps), h - 4);
+      g.globalAlpha = 1;
+      wave(g, v.clip.peaks || [], 50, v.at + (show.by || 0), x0, w, h, v.id === sel ? text : LAB[v.col], show.a, show.b);
     }
     drawScrub();
   });
 }
-function wave(g, p, per, at, x0, w, h, colour) {  // an outline (0-255 per sample) starting at `at` seconds, as bars
-  g.fillStyle = colour;
-  const from = Math.max(0, Math.floor(at * pps - x0)), to = Math.min(w, (at + p.length / per) * pps - x0);
+function wave(g, p, per, at, x0, w, h, colour, lo, hi) {  // an outline (0-255 per sample) starting at `at` seconds, as bars
+  g.fillStyle = colour;                                     // lo, hi: only what is between these seconds
+  const from = Math.max(0, Math.floor(Math.max(at, lo ?? at) * pps - x0)), to = Math.min(w, Math.min(at + p.length / per, hi ?? Infinity) * pps - x0);
   for (let x = from; x < to; x++) {
     const a = Math.floor(((x0 + x) / pps - at) * per), b = Math.max(a + 1, Math.floor(((x0 + x + 1) / pps - at) * per));
     let top = 0; for (let k = Math.max(0, a); k < b && k < p.length; k++) if (p[k] > top) top = p[k];
@@ -584,15 +637,24 @@ scroll.addEventListener("pointerdown", ev => {
   if (ev.button !== 0 || !ST) return;
   const lane = ev.target.closest(".tl__lane"), row = ev.target.closest(".tl__row");
   if (!lane || !row) return;                                           // the track heads have their own buttons
-  const clip = ev.target.closest(".clip"), v = clip && byId.get(clip.dataset.id), t = timeAt(ev.clientX);
-  let kind = v ? (ev.target.classList.contains("clip__end") ? "end" : "move") : "empty";
+  const clip = ev.target.closest(".clip"), t = timeAt(ev.clientX);
+  let v = clip && byId.get(clip.dataset.id), onDub = false, kind = "empty";
+  if (!v && row.dataset.track === "dub") { v = dubAt(t); onDub = !!v; }  // the Dub track: its takes are clips too
+  if (v) {  // the edges of a dubbed line cut the sound of its take; of a line not dubbed, its end moves its place
+    const edge = 6 / pps, len = hasDub(v) ? v.clip.dur : Math.max(v.until - v.at, 0.2);
+    const first = ev.target.classList.contains("clip__start") || (onDub && t - v.at <= edge);
+    const last = ev.target.classList.contains("clip__end") || (onDub && v.at + len - t <= edge);
+    kind = first && hasDub(v) ? "head" : last ? (hasDub(v) ? "tail" : "end") : "move";
+  }
   if (row.classList.contains("tl__row--ruler")) kind = "seek";
   else if (tool === "zoom") { zoomBy(ev.altKey || ev.shiftKey ? -1 : 1, ev.clientX); return; }
-  else if (tool === "razor") { if (v) cutLine(v, t); return; }
+  else if (tool === "razor") { if (v && !onDub) cutLine(v, t); return; }
   else if (tool === "text") { if (v) { editText(v.id); ev.preventDefault(); } return; }
   else if (tool === "hand") kind = "pan";
   else if (tool !== "select") kind = tool;                              // range, pick, add
-  drag = {kind, id: v ? v.id : null, x: ev.clientX, y: ev.clientY, t, at: v && v.at, until: v && v.until, moved: false,
+  drag = {kind, id: v ? v.id : null, x: ev.clientX, y: ev.clientY, t, at: v && v.at, until: v && v.until, moved: false, onDub,
+          len: v && hasDub(v) ? v.clip.dur : 0, k: v && hasDub(v) ? v.clip.speed || 1 : 1, d: 0,
+          head0: v ? v.audio.head || 0 : 0, tail0: v ? v.audio.tail || 0 : 0,
           who: row.dataset.who || null, sl: scroll.scrollLeft, st: scroll.scrollTop};
   scroll.setPointerCapture(ev.pointerId);
 });
@@ -604,8 +666,20 @@ scroll.addEventListener("pointermove", ev => {
   const d = drag;
   if (d.kind === "seek") seek(timeAt(ev.clientX));
   else if (d.kind === "pan") { scroll.scrollLeft = d.sl - dx; scroll.scrollTop = d.st - dy; }
-  else if (d.kind === "move") { const el = clipEls.get(d.id); d.newAt = clamp(d.at + dx / pps, 0, DUR - 0.2); el.style.left = `${lanePx(d.newAt)}px`; }
+  else if (d.kind === "move") {
+    const el = clipEls.get(d.id); d.newAt = clamp(d.at + dx / pps, 0, DUR - 0.2);
+    if (el) el.style.left = `${lanePx(d.newAt)}px`;
+    if (d.len) { trimShow = {id: d.id, a: d.newAt, b: d.newAt + d.len, by: d.newAt - d.at}; drawWaves(); }
+  }
   else if (d.kind === "end") { const el = clipEls.get(d.id), v = byId.get(d.id); d.newUntil = Math.max(v.at + 0.3, d.until + dx / pps); el.style.width = `${Math.max(3, lanePx(d.newUntil - v.at) - 1)}px`; }
+  else if (d.kind === "head" || d.kind === "tail") {  // how much is cut (back: how much of an earlier cut returns)
+    const back = (d.kind === "head" ? d.head0 : d.tail0) / d.k;
+    d.d = clamp((d.kind === "head" ? dx : -dx) / pps, -back, d.len - 0.15);
+    trimShow = d.kind === "head" ? {id: d.id, a: d.at + d.d, b: d.at + d.len} : {id: d.id, a: d.at, b: d.at + d.len - d.d};
+    const el = clipEls.get(d.id);
+    if (el) { el.style.left = `${lanePx(trimShow.a)}px`; el.style.width = `${Math.max(3, lanePx(trimShow.b - trimShow.a) - 1)}px`; }
+    drawWaves();
+  }
   else { const t = timeAt(ev.clientX); d.a = Math.min(d.t, t); d.b = Math.max(d.t, t); paintRange([d.a, d.b]); }
 });
 function endDrag(ev) {
@@ -625,10 +699,19 @@ function endDrag(ev) {
   else if (!d.moved) {
     const now = Date.now(), twice = lastClick.id === d.id && now - lastClick.at < 400;
     lastClick = {id: d.id, at: now};
-    if (twice) editText(d.id); else select(d.id, true);
+    if (d.onDub) { select(d.id, true); setTab("prop", "audio"); }      // picked by its sound: the sound is what is edited
+    else if (twice) editText(d.id); else select(d.id, true);
+  }
+  else if (d.kind === "head" || d.kind === "tail") {
+    const v = byId.get(d.id);
+    trimShow = null;
+    if (Math.abs(d.d) < 0.01) { drawClips(); drawWaves(); return; }
+    if (sel !== d.id) select(d.id);
+    audioEdit(d.id, (a, e) => { if (d.kind === "tail") a.tail = d.tail0 + d.d * d.k; else headTo(v, a, e, d.head0 + d.d * d.k); });
   }
   else {
     const v = byId.get(d.id);
+    trimShow = null;
     lineEdit(d.id, e => {
       if (d.kind === "move") { const len = v.until - v.at; e.at = r2(d.newAt); e.until = r2(d.newAt + len); }
       else { e.at = r2(v.at); e.until = r2(d.newUntil); }
@@ -638,7 +721,13 @@ function endDrag(ev) {
   }
 }
 scroll.addEventListener("pointerup", endDrag);
-scroll.addEventListener("pointercancel", ev => { if (drag && drag.moved) { drag = null; drawClips(); paintRange(range); } else endDrag(ev); });
+scroll.addEventListener("pointercancel", ev => { if (drag && drag.moved) { drag = null; trimShow = null; drawClips(); drawWaves(); paintRange(range); } else endDrag(ev); });
+const dubAt = t => lines.find(v => hasDub(v) && t >= v.at - 0.02 && t <= v.at + v.clip.dur + 0.02) || null;
+$("#cDub").addEventListener("pointermove", ev => {  // over a take: it can be picked and moved; at its edge, shortened
+  if (drag || !ST) return;
+  const t = timeAt(ev.clientX), v = tool === "select" ? dubAt(t) : null, edge = 6 / pps;
+  ev.currentTarget.style.cursor = !v ? "" : t - v.at <= edge || v.at + v.clip.dur - t <= edge ? "ew-resize" : "pointer";
+});
 scroll.addEventListener("scroll", () => { closeMenu(); drawWaves(); }, {passive: true});
 scroll.addEventListener("wheel", ev => { if (ev.ctrlKey || ev.metaKey) { ev.preventDefault(); zoomBy(ev.deltaY < 0 ? 1 : -1, ev.clientX); } }, {passive: false});
 inner.addEventListener("click", ev => {  // the track heads: mute and solo while listening, open the character
@@ -688,6 +777,7 @@ function lineMenu(v, t, x, y) {
     {label: v.take ? T.voiceAgain : T.voice, off: !can, run: () => ask("voice", {lines: [v.id]})},
     {label: T.mnOtherVoice, run: to("#iVoiceOf")},
     {label: T.mnText, run: () => editText(v.id)},
+    {label: T.mnAudio, off: !hasDub(v), run: () => setTab("prop", "audio")},
     {label: T.sTranslate, off: !v.src, run: () => redo(["translate"], {lines: [v.id]})},
     {label: T.sHear, run: () => redo(["hear"], {start: r2(Math.max(0, v.start - 0.1)), end: r2(Math.min(DUR, v.end + 0.1))})},
     {label: T.sWho, off: !v.src, run: () => redo(["who"], {lines: [v.id]})},
@@ -728,7 +818,7 @@ scroll.addEventListener("contextmenu", ev => {
 function select(id, andSeek) {
   sel = id;
   const v = byId.get(id);
-  if (v && tabs.prop !== "line") { tabs.prop = "line"; for (const b of $$("#propTabs button")) b.setAttribute("aria-selected", b.dataset.tab === "line"); }
+  if (v && tabs.prop === "range") { tabs.prop = "line"; for (const b of $$("#propTabs button")) b.setAttribute("aria-selected", b.dataset.tab === "line"); }
   drawClips(); drawSource(true); drawProps(true); drawRows(); drawWaves();
   if (!v) return;
   const el = clipEls.get(id);
@@ -786,19 +876,29 @@ function sampleWords(key, spec) {  // what a voice sample is, in words: its kind
   return {what: kind, where: s.kind === "dubbed" && s.line ? say(T.fromDub, {a: fmt((byId.get(s.line) || {}).at)}) : where(s), text: s.text, file: s.file,
           span: s.start != null ? [s.start, s.end] : null};
 }
-function voiceChoices(v) {  // the voices a line can be cloned from, its own character's first
+function voiceChoices(v) {  // the voices a line can be cloned from: its own character's first, the calm ones before the shouts
   const p = person(v.who), out = [];
+  // how a line of the original sounds against its character's calm voice: a clone is as high as its sample
+  const how = id => { const x = id && byId.get(id); return x && x.manner ? {manner: x.manner, words: say(T[{calm: "vCalm", raised: "vRaised", shout: "vShout"}[x.manner]], {hz: Math.round(x.hz)})} : {}; };
   const of = key => { const s = key && (ST.samples || {})[key]; if (!s) return null; const line = s.line && byId.get(s.line);
     const spec = line ? {line: s.line} : s.start != null ? {start: r2(s.start), end: r2(s.end), text: s.text || ""} : null;
-    return spec && {spec, file: s.file, span: s.start != null ? [s.start, s.end] : line ? [line.start, line.end] : null}; };
+    return spec && {spec, file: s.file, span: s.start != null ? [s.start, s.end] : line ? [line.start, line.end] : null, ...(line && s.kind !== "dubbed" ? how(s.line) : {})}; };
   const mine = ((p && p.samples) || []).map(key => ({key, ...(of(key) || {})}));
-  const own = mine[0] || of(v.take && v.take.sample) || {};
-  out.push({group: T.vHers, label: T.vAuto, spec: null, file: own.file, span: own.span});
-  for (const m of mine) if (m.spec) { const w = sampleWords(m.key); out.push({group: T.vHers, label: `${w.what}${w.where ? `, ${w.where}` : ""}`, ...m}); }
-  if (v.src && v.end - v.start >= 0.5) out.push({group: T.vHers, label: T.vThisLine, spec: {line: v.id}, span: [v.start, v.end]});
-  for (const q of people) { const o = q.id !== v.who && of((q.samples || [])[0]); if (o) out.push({group: T.vOthers, label: q.name, ...o}); }
+  const cast = (edits.characters[v.label] || {}).sample, castLine = cast && cast.line && byId.get(cast.line);
+  const own = cast ? {span: castLine ? [castLine.start, castLine.end] : cast.start != null ? [cast.start, cast.end] : null, ...how(cast.line)}  // chosen for the character by hand
+    : mine[0] || of(v.take && v.take.sample) || {};
+  out.push({group: T.vHers, label: T.vAuto, spec: null, file: own.file, span: own.span, manner: own.manner});
+  const hers = [];
+  for (const m of mine) if (m.spec) { const w = sampleWords(m.key); hers.push({label: m.words ? `${m.words} · ${fmt(m.span[0])} · ${w.what}` : `${w.what}${w.where ? `, ${w.where}` : ""}`, ...m}); }
+  const calm = p && p.calmLine && byId.get(p.calmLine);                  // the character's calm line, when no sample of his is it
+  if (calm && !hers.some(o => o.spec.line === calm.id)) hers.push({label: `${how(calm.id).words || T.vCalmLine} · ${fmt(calm.start)}`, spec: {line: calm.id}, span: [calm.start, calm.end], ...how(calm.id)});
+  if (v.src && v.end - v.start >= 0.5 && !hers.some(o => o.spec.line === v.id)) hers.push({label: `${T.vThisLine}${how(v.id).words ? ` · ${how(v.id).words}` : ""}`, spec: {line: v.id}, span: [v.start, v.end], ...how(v.id)});
+  const rank = {calm: 0, raised: 1, shout: 2};
+  hers.sort((x, y) => (rank[x.manner] ?? 1) - (rank[y.manner] ?? 1));     // within one manner: the studio's order
+  for (const o of hers) out.push({group: T.vHers, ...o});
+  for (const q of people) { const o = q.id !== v.who && of((q.samples || [])[0]); if (o) out.push({group: T.vOthers, ...o, label: `${q.name}${o.words ? ` · ${o.words}` : ""}`}); }
   let at = v.e.sample ? out.findIndex(o => o.spec && sameSample(o.spec, v.e.sample)) : 0;
-  if (at < 0) { const w = sampleWords(null, v.e.sample); out.push({group: T.vPicked, label: w.where || w.what, spec: v.e.sample, span: w.span}); at = out.length - 1; }
+  if (at < 0) { const w = sampleWords(null, v.e.sample); out.push({group: T.vPicked, label: w.where || w.what, spec: v.e.sample, span: w.span, ...how(v.e.sample.line)}); at = out.length - 1; }
   return [out, at];
 }
 function hearChoice(o) { if (!o) return; if (o.file) solo(o.file); else if (o.span) playRange(o.span[0], o.span[1], "orig"); }
@@ -982,6 +1082,7 @@ function drawProps(force) {
   const box = $("#propBody");
   if (!ST || keep(box, force, drawProps)) return;
   if (tabs.prop === "range") { drawStretch(box); return; }
+  if (tabs.prop === "audio") { drawAudio(box); return; }
   const v = sel && byId.get(sel);
   if (!v) { box.innerHTML = none(T.noLineProps, T.noLineHint); return; }
   const added = isAdded(v.id), st = x => Math.round(12 * Math.log2(x) * 10) / 10;
@@ -993,6 +1094,7 @@ function drawProps(force) {
     <div class="prop prop--v"><label for="iVoiceOf">${esc(T.voiceFrom)}</label><select class="in" id="iVoiceOf" name="voice">${groups.map(g => `<optgroup label="${esc(g)}">${voices.map((o, n) => o.group === g ? `<option value="${n}"${n === voiceAt ? " selected" : ""}>${esc(o.label)}</option>` : "").join("")}</optgroup>`).join("")}</select>
       <span class="row2"><button class="tb" id="iHearV" type="button" title="${esc(T.hearChosen)}">${ICON.play}<span class="visually-hidden">${esc(T.hearChosen)}</span></button>
         <button class="tb" id="iPickV" type="button" aria-pressed="${!!(picking && picking.line === v.id)}" title="${esc(T.pickSample)}">${ICON.pick}<span class="visually-hidden">${esc(T.pickSample)}</span></button></span></div>
+    ${voices[voiceAt].manner === "shout" ? `<p class="said said--sm mark--new" id="iShout">${esc(voiceAt ? T.vShoutNote : T.vShoutAuto)}</p>` : ""}
     <div class="f"><label for="iText">${esc(T.translation)} (${esc(CFG.lang)})</label><textarea class="in" id="iText" name="text" spellcheck="true">${esc(v.text)}</textarea></div>
     <div class="row2"><button class="btn2 btn2--main" id="iVoice" type="button"${can ? "" : " disabled"}>${esc(v.take ? T.voiceAgain : T.voice)}</button>
       <button class="btn2" id="iPlay" type="button">${esc(T.playInPlace)}</button>
@@ -1028,6 +1130,72 @@ function drawProps(force) {
   on("#iAt", "change", timing); on("#iUntil", "change", timing);
   on("#iVoice", "click", () => ask("voice", {lines: [v.id]}));
   on("#iPlay", "click", () => playLine(byId.get(v.id), "dub"));
+}
+// the sound of the picked line's take: what is cut at its ends, taken out, silenced; its tempo and fades
+let asel = null, aselFor = null;                 // the piece of the take selected on its waveform, s of the take
+function drawAudio(box) {
+  const v = sel && byId.get(sel);
+  if (!v) { box.innerHTML = none(T.noLineProps, T.noLineHint); return; }
+  if (!hasDub(v)) { box.innerHTML = none(T.aNone, T.aNoneHint); return; }
+  if (aselFor !== v.id) { asel = null; aselFor = v.id; }
+  const tk = takeOf(v), a = v.audio, k = v.clip.speed || 1, busy = busyLines().has(v.id) || toPlace.has(v.id);
+  const num = (id, label, value, max, step = 0.05) => `<div class="prop prop--2"><label for="${id}">${esc(label)}</label><input class="in" type="number" id="${id}" name="${id}" min="0" max="${max}" step="${step}" value="${(+value || 0).toFixed(2)}" inputmode="decimal"></div>`;
+  box.innerHTML = `
+    <div class="head2"><span class="when">${fmt(v.at)} – ${fmt(v.at + v.clip.dur)}</span><span class="mark${busy ? " mark--new" : ""}">${esc(busy ? T.mBusy : say(T.aLen, {now: v.clip.dur.toFixed(2), take: tk.dur.toFixed(2)}))}</span></div>
+    <canvas class="wave2 wave2--big" id="aWave" title="${esc(T.aDrag)}"></canvas>
+    <p class="said said--sm" id="aSel"></p>
+    <div class="row2"><button class="btn2" id="aKeep" type="button">${esc(T.aKeep)}</button><button class="btn2" id="aCut" type="button">${esc(T.aCut)}</button><button class="btn2" id="aMute" type="button">${esc(T.aMute)}</button></div>
+    <div class="row2"><button class="btn2" id="aPlay" type="button">${esc(T.aPlay)}</button><button class="btn2" id="aPlace" type="button">${esc(T.playInPlace)}</button>
+      <button class="btn2" id="aReset" type="button"${Object.keys(a).length ? "" : " disabled"}>${esc(T.aReset)}</button></div>
+    ${v.clip.edit_ignored ? `<p class="said mark--bad">${esc(T.aIgnored)}</p>` : ""}
+    <div class="sec">
+      ${num("aHead", T.aHead, a.head, tk.dur.toFixed(2))}${num("aTail", T.aTail, a.tail, tk.dur.toFixed(2))}
+      <div class="prop"><label for="aSpeed">${esc(T.aSpeed)}</label><input class="sl" type="range" id="aSpeed" name="speed" min="0.7" max="1.5" step="0.05" value="${a.speed || 1}"><output id="oSpeed" for="aSpeed">${a.speed ? `× ${a.speed}` : k !== 1 ? `${esc(T.aAuto)} × ${k.toFixed(2)}` : "× 1"}</output></div>
+      ${num("aIn", T.aFadeIn, a.fade_in, 3)}${num("aOut", T.aFadeOut, a.fade_out, 3)}
+    </div>
+    <p class="said said--sm">${esc(T.aHint)}</p>`;
+  const c = $("#aWave", box), on = (q, ev, f) => { const el = $(q, box); if (el) el.addEventListener(ev, f); };
+  const paint = () => {  // the whole take; what is cut is dimmed, what is taken out or silenced is marked, the selection on top
+    const [g, w, h] = fit(c, 84), px = t => t / tk.dur * w, p = tk.peaks, lane = css("--ed-void");
+    const a = (byId.get(v.id) || v).audio;
+    g.fillStyle = LAB[v.col];
+    for (let x = 0; x < w; x++) {
+      const i = Math.floor(x / w * p.length), j = Math.max(i + 1, Math.floor((x + 1) / w * p.length));
+      let top = 0; for (let n = i; n < j && n < p.length; n++) if (p[n] > top) top = p[n];
+      if (top) { const y = top / 255 * (h - 10); g.fillRect(x, (h - y) / 2, 1, Math.max(1, y)); }
+    }
+    const over = (from, to, colour, alpha) => { g.globalAlpha = alpha; g.fillStyle = colour; g.fillRect(px(from), 0, Math.max(1, px(to) - px(from)), h); g.globalAlpha = 1; };
+    if (a.head) over(0, a.head, lane, 0.75);
+    if (a.tail) over(tk.dur - a.tail, tk.dur, lane, 0.75);
+    for (const [x, y] of a.cuts || []) over(x, y, css("--ed-bad"), 0.4);
+    for (const [x, y] of a.mutes || []) over(x, y, css("--ed-text-3"), 0.45);
+    if (asel) { over(asel[0], asel[1], css("--ed-accent"), 0.3); g.fillStyle = css("--ed-accent"); g.fillRect(px(asel[0]), 0, 1, h); g.fillRect(px(asel[1]) - 1, 0, 1, h); }
+    $("#aSel", box).textContent = asel ? say(T.aSel, {a: asel[0].toFixed(2), b: asel[1].toFixed(2), s: (asel[1] - asel[0]).toFixed(2)}) : T.aSelNone;
+    for (const q of ["#aKeep", "#aCut", "#aMute"]) $(q, box).disabled = !asel;
+  };
+  paint();
+  let from = null;
+  const at = ev => { const b = c.getBoundingClientRect(); return clamp((ev.clientX - b.left) / b.width, 0, 1) * tk.dur; };
+  c.addEventListener("pointerdown", ev => { from = at(ev); asel = null; c.setPointerCapture(ev.pointerId); paint(); });
+  c.addEventListener("pointermove", ev => { if (from == null) return; const t = at(ev); asel = Math.abs(t - from) >= 0.03 ? [Math.min(from, t), Math.max(from, t)] : null; paint(); });
+  c.addEventListener("pointerup", () => { from = null; });
+  const used = () => { const pick = asel; asel = null; return pick; };
+  on("#aKeep", "click", () => { const [x, y] = used(); audioEdit(v.id, (a2, e) => { headTo(v, a2, e, x); a2.tail = tk.dur - y; }); });
+  on("#aCut", "click", () => { const pick = used(); audioEdit(v.id, e => { e.cuts = [...(e.cuts || []), pick]; }); });
+  on("#aMute", "click", () => { const pick = used(); audioEdit(v.id, e => { e.mutes = [...(e.mutes || []), pick]; }); });
+  on("#aPlay", "click", () => solo(v.clip.file));
+  on("#aPlace", "click", () => playLine(byId.get(v.id), "dub"));
+  on("#aReset", "click", () => { asel = null; audioEdit(v.id, (a2, e) => { headTo(v, a2, e, 0); for (const key of Object.keys(a2)) delete a2[key]; }); });
+  const ends = () => {  // at least 0.15 s of the take is left
+    const head = clamp(+$("#aHead", box).value || 0, 0, tk.dur - 0.15), tail = clamp(+$("#aTail", box).value || 0, 0, tk.dur - 0.15 - head);
+    audioEdit(v.id, (a2, e) => { headTo(v, a2, e, head); a2.tail = tail; });
+    paint();
+  };
+  on("#aHead", "change", ends); on("#aTail", "change", ends);
+  on("#aSpeed", "input", ev => { $("#oSpeed", box).textContent = `× ${(+ev.target.value).toFixed(2)}`; });
+  on("#aSpeed", "change", ev => audioEdit(v.id, e => { e.speed = +ev.target.value; }));
+  on("#aIn", "change", ev => audioEdit(v.id, e => { e.fade_in = clamp(+ev.target.value || 0, 0, 3); }));
+  on("#aOut", "change", ev => audioEdit(v.id, e => { e.fade_out = clamp(+ev.target.value || 0, 0, 3); }));
 }
 function removeLines(ids) {  // a pipeline's line is hidden and silent; a line added here is gone
   change(ed => { for (const id of ids) { if (id in ed.added) delete ed.added[id]; else ed.lines[id] = {...(ed.lines[id] || {}), mode: "mute", hidden: true}; } });
@@ -1113,15 +1281,21 @@ function drawCast() {
   const picked = p.labels.map(l => (edits.characters[l] || {}).sample).find(Boolean);
   const sw = sampleWords(p.samples && p.samples[0], picked);
   const stale = lines.filter(x => x.who === p.id && (x.stale || x.state === "todo")).length;
+  // how the sample sounds against the character's calm voice: all his lines are cloned from it
+  const main = (ST.samples || {})[p.samples && p.samples[0]] || {};
+  const from = byId.get(picked ? picked.line : main.kind !== "dubbed" && main.line), calm = p.calmLine && byId.get(p.calmLine);
+  const how = from && from.manner ? say(T[{calm: "vCalm", raised: "vRaised", shout: "vShout"}[from.manner]], {hz: Math.round(from.hz)}) : "";
   box.innerHTML = `<div class="sec lab-${p.col}">
-    <div class="head2"><span class="who2"><i></i>${esc(p.name)}${p.gender ? `, ${esc(T[p.gender] || p.gender)}` : ""}</span><span class="mark mark--quiet">${p.pitch ? esc(say(T.speaksAt, {hz: p.pitch})) : ""}</span></div>
+    <div class="head2"><span class="who2"><i></i>${esc(p.name)}${p.gender ? `, ${esc(T[p.gender] || p.gender)}` : ""}</span><span class="mark mark--quiet">${p.calm || p.pitch ? esc(say(T.speaksAt, {hz: p.calm || p.pitch})) : ""}</span></div>
     ${p.about ? `<p class="said said--sm">${esc(p.about)}</p>` : ""}
     <h2 class="sec__h">${esc(T.voiceFrom)}</h2>
-    <p class="said">${esc(sw.what)}${sw.where ? `, ${esc(sw.where)}` : ""}</p>
+    <p class="said">${esc(sw.what)}${sw.where ? `, ${esc(sw.where)}` : ""}${how ? ` · ${esc(how)}` : ""}</p>
     ${sw.text ? `<p class="said said--sm">${esc(sw.text)}</p>` : ""}
+    ${from && from.manner === "shout" ? `<p class="said said--sm mark--new">${esc(calm ? T.vShoutCast : T.vShoutOnly)}</p>` : ""}
     <div class="row2">${sw.file || sw.span ? `<button class="btn2" data-a="hear" type="button">${esc(T.hearSample)}</button>` : ""}
       <button class="btn2" data-a="pick" type="button" aria-pressed="${!!(picking && picking.who === p.id)}">${esc(T.pickSample)}</button>
       ${range ? `<button class="btn2" data-a="range" type="button">${esc(T.fromMarked)}</button>` : ""}
+      ${calm && !(from && from.id === calm.id) ? `<button class="btn2" data-a="calm" type="button">${esc(say(T.useCalm, {at: fmt(calm.start)}))}</button>` : ""}
       ${picked ? `<button class="btn2" data-a="own" type="button">${esc(T.ownSample)}</button>` : ""}</div>
     <div class="row2"><button class="btn2" data-a="lines" type="button">${esc(T.showLines)}</button>
       <button class="btn2" data-a="voice" type="button"${p.now ? "" : " disabled"}>${esc(stale ? `${T.voiceAllOf} (${stale})` : T.voiceAllOf)}</button></div></div>`;
@@ -1129,6 +1303,7 @@ function drawCast() {
   act("hear", () => sw.file ? solo(sw.file) : playRange(sw.span[0], sw.span[1], "orig"));
   act("pick", () => startPicking(picking && picking.who === p.id ? null : {who: p.id}));
   act("range", () => { const s = spanSample(range[0], range[1]); if (s) change(ed => { for (const l of p.labels) delete ed.characters[l]; ed.characters[p.id] = {sample: s}; }); });
+  act("calm", () => change(ed => { for (const l of p.labels) delete ed.characters[l]; ed.characters[p.id] = {sample: {line: calm.id}}; }));
   act("own", () => change(ed => { for (const l of p.labels) delete ed.characters[l]; }));
   act("lines", () => { $("#fWho").value = p.id; setTab("proj", "lines"); });
   act("voice", () => { const ids = lines.filter(x => x.who === p.id && x.text && (x.state === "dub" || x.state === "todo")).map(x => x.id); if (ids.length && confirm(say(T.voiceAllAsk, {n: ids.length, name: p.name}))) ask("voice", {lines: ids}); });
