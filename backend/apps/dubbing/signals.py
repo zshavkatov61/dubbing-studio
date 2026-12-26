@@ -9,6 +9,11 @@ def requeue_interrupted_jobs(**_kwargs):
     or a reboot: put it back in the queue right away (the watchdog would do it within DUBBING_STALE_MIN anyway).
     Only the GPU worker does this (DUBBING_GPU_WORKER=1) - the default worker in Docker restarting must not touch
     jobs that the GPU worker is running."""
+    if os.environ.get("DUBBING_EDIT_WORKER") == "1":  # the editor's worker: requests cut off by its restart
+        from .editing import requeue_waiting
+
+        requeue_waiting()
+        return
     if os.environ.get("DUBBING_GPU_WORKER") != "1":
         return
     from . import host

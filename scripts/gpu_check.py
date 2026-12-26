@@ -192,9 +192,12 @@ if have_key:
     except Exception:
         up = False
     report("llm", "server", up, "answers" if up else "no answer", "check llm_url / the network", required=False)
-rc, _ = run(["pgrep", "-f", "celery -A config worker -Q"], 10)
+rc, _ = run(["pgrep", "-f", "celery -A config worker -Q .* -n gpu@"], 10)
 report("worker", "GPU worker", rc == 0, "running" if rc == 0 else "not running",
        "make gpu-cron (keeps it running) or make gpu-worker", required=False)
+rc, _ = run(["pgrep", "-f", "celery -A config worker -Q .* -n edit@"], 10)
+report("worker", "the editor's worker", rc == 0, "running" if rc == 0 else "not running",
+       "make gpu-cron (keeps it running) or ./scripts/gpu_worker.sh edit", required=False)
 
 # ---------------------------------------------------------------- report
 w = max(len(r[1]) for r in rows)

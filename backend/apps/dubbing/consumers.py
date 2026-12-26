@@ -7,6 +7,8 @@ Protocol (JSON):
   server → {"type": "deleted", "uid": "..."}
   server → {"type": "host", "host": {...} | null}       on connect and when the GPU host's disk numbers move
   client → {"watch": "<uid>"} / {"watch": null}         which job's detail to push
+  client → {"edit": {"uid": "<uid>", "lang": "ru"}}     the editor page: which editor to push
+  server → {"type": "editor", "editor": {...}}          that editor changed (a request started, spoke, finished)
 Only logged-in users; a user sees their own jobs, staff see all (same rule as the REST API).
 """
 
@@ -14,9 +16,9 @@ from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 
 from . import host
-from .models import Job
+from .models import Editor, Job
 from .realtime import HOST_GROUP, STAFF_GROUP, user_group
-from .serializers import JobDetailSerializer, JobListSerializer
+from .serializers import EditorSerializer, JobDetailSerializer, JobListSerializer
 
 
 class JobsConsumer(AsyncJsonWebsocketConsumer):
@@ -27,6 +29,7 @@ class JobsConsumer(AsyncJsonWebsocketConsumer):
             return
         self.user = user
         self.watch = None
+        self.edit = None  # (job uid, language) of the editor this page has open
         self.my_groups = ([STAFF_GROUP] if user.is_staff else [user_group(user.pk)]) + [HOST_GROUP]
         for g in self.my_groups:
             await self.channel_layer.group_add(g, self.channel_name)
@@ -45,6 +48,20 @@ class JobsConsumer(AsyncJsonWebsocketConsumer):
             if uid:
                 detail = await self.job_detail(uid)
                 await self.send_json({"type": "detail", "job": detail} if detail else {"type": "deleted", "uid": uid})
+
+        if "edit" in content:
+            ed = content.get("edit") or {}
+            self.edit = (str(ed.get("uid")), str(ed.get("lang"))) if ed.get("uid") else None
+            if self.edit:
+                data = await self.editor_data(*self.edit)
+                if data:
+                    await self.send_json({"type": "editor", "editor": data})
+
+    async def editor_changed(self, event):
+        if self.edit == (event["uid"], event["lang"]):
+            data = await self.editor_data(*self.edit)
+            if data:
+                await self.send_json({"type": "editor", "editor": data})
 
     async def host_changed(self, event):
         await self.send_json({"type": "host", "host": event["host"]})
@@ -76,6 +93,14 @@ class JobsConsumer(AsyncJsonWebsocketConsumer):
     def job_item(self, uid):
         job = self._qs().filter(uid=uid).first()
         return JobListSerializer(job).data if job else None
+
+    @database_sync_to_async
+    def editor_data(self, uid, lang):
+        try:
+            e = Editor.objects.select_related("job").filter(job__in=self._qs(), job__uid=uid, lang=lang).first()
+        except Exception:  # malformed uid
+            return None
+        return EditorSerializer(e).data if e else None
 
     @database_sync_to_async
     def job_detail(self, uid):

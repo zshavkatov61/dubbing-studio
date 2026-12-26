@@ -277,6 +277,9 @@ DUBBING_BENCH_DIR = config("DUBBING_BENCH_DIR", default="~/stt_bench")
 DUBBING_SCRIPTS_DIR = config("DUBBING_SCRIPTS_DIR", default=str(BASE_DIR.parent / "gpu" / "scripts"))
 # Celery queue served by the GPU host worker (concurrency 1: one job at a time on the one GPU).
 DUBBING_GPU_QUEUE = config("DUBBING_GPU_QUEUE", default="gpu")
+# Celery queue of the editor's requests (voice a line again, build the video), served by a second worker on the GPU
+# host, one request at a time (scripts/gpu_worker.sh edit): a line voiced again must not wait behind a whole episode.
+DUBBING_EDIT_QUEUE = config("DUBBING_EDIT_QUEUE", default="edit")
 # Client timeout per LLM request (seconds). The shared GLM rule is 300 s; 2026-12-04 the administrator allowed this
 # key answers of any length, so it is only a safety net against a dead connection (an answer this long would be
 # ~140k tokens). Set 300 for a key under the shared rule.

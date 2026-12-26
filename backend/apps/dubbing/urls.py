@@ -18,4 +18,5 @@ api_urlpatterns = [
 page_urlpatterns = [
     path("studio/", views.studio, name="studio"),
     path("studio/usage/", views.usage_report, name="usage"),
+    path("studio/<uuid:uid>/editor/<str:lang>/", views.editor_page, name="editor"),
 ]

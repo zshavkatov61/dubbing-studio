@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 from django.conf import settings
@@ -8,7 +9,7 @@ from rest_framework import serializers
 
 from . import usage
 from .languages import SOURCE_LANGUAGES, TARGET_LANGUAGES
-from .models import Job, JobOutput, JobStep, LLMUsage, is_youtube_url
+from .models import Editor, Job, JobOutput, JobStep, LLMUsage, is_youtube_url
 from .versions import captions_child
 
 UPLOAD_PREFIX = "dubbing/uploads/"
@@ -220,3 +221,147 @@ class UploadRequestSerializer(serializers.Serializer):
                 _("The file is larger than %(gb)s GB.") % {"gb": settings.DUBBING_MAX_UPLOAD_GB}
             )
         return value
+
+
+LINE_ID = re.compile(r"^[A-Z]{1,3}\d{1,6}$")  # L012 (the pipeline's lines), N003 (lines added in the editor)
+LABEL = re.compile(r"^[\w?]{1,40}$")  # CHR_03, SPK_91?, NEW_2
+MODES = ("original", "mute", "dub")
+
+
+def clean_sample(v):
+    """A voice sample chosen by hand: a whole line, or any stretch of the original (0.5-30 s) with its words."""
+    if not isinstance(v, dict):
+        return None
+    if isinstance(v.get("line"), str) and LINE_ID.match(v["line"]):
+        return {"line": v["line"]}
+    try:
+        a, b = round(float(v["start"]), 2), round(float(v["end"]), 2)
+    except (KeyError, TypeError, ValueError):
+        return None
+    if a < 0 or not 0.5 <= b - a <= 30:
+        return None
+    return {"start": a, "end": b, "text": str(v.get("text") or "")[:1000]}
+
+
+def clean_line(v, added=False):
+    """One line's changes with only the keys and values the scripts understand (gpu/scripts/dub_edits.py)."""
+    out = {}
+    if not isinstance(v, dict):
+        return out
+    if isinstance(v.get("text"), str) and (v["text"].strip() or added):  # an added line may wait for its translation
+        out["text"] = v["text"].strip()[:2000]
+    if not added and isinstance(v.get("src"), str) and v["src"].strip():
+        out["src"] = v["src"].strip()[:2000]
+    if isinstance(v.get("speaker"), str) and LABEL.match(v["speaker"]):
+        out["speaker"] = v["speaker"]
+    if v.get("mode") in MODES:
+        out["mode"] = v["mode"]
+    sample = clean_sample(v.get("sample"))
+    if sample:
+        out["sample"] = sample
+    for key, lo, hi in (("at", 0, 1e6), ("until", 0, 1e6), ("gain", -24, 24), ("pitch", 0.7, 1.4)) + (
+        (("start", 0, 1e6), ("end", 0, 1e6)) if added else ()
+    ):
+        try:
+            x = float(v[key])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if lo <= x <= hi:
+            out[key] = round(x, 3)
+    if out.get("gain") == 0:
+        del out["gain"]
+    if out.get("pitch") == 1:
+        del out["pitch"]
+    if added and isinstance(v.get("text_src"), str):
+        out["text_src"] = v["text_src"][:2000]
+    if v.get("hidden") is True:
+        out["hidden"] = True
+    return out
+
+
+def clean_edits(data) -> dict:
+    """What a person changed in the editor, reduced to what the scripts understand; anything else is dropped."""
+    if not isinstance(data, dict):
+        raise serializers.ValidationError(_("The changes must be an object."))
+    out = {"lines": {}, "added": {}, "characters": {}, "roles": {}}
+    for i, v in list((data.get("lines") or {}).items())[:5000]:
+        if LINE_ID.match(str(i)):
+            line = clean_line(v)
+            if line:
+                out["lines"][i] = line
+    for i, v in list((data.get("added") or {}).items())[:2000]:
+        line = clean_line(v, added=True)
+        if LINE_ID.match(str(i)) and "start" in line and line.get("end", 0) - line["start"] >= 0.2 and "text" in line:
+            out["added"][i] = line
+    for label, v in list((data.get("characters") or {}).items())[:200]:
+        sample = clean_sample((v or {}).get("sample")) if isinstance(v, dict) else None
+        if LABEL.match(str(label)) and sample:
+            out["characters"][label] = {"sample": sample}
+    for label, v in list((data.get("roles") or {}).items())[:100]:
+        if LABEL.match(str(label)) and isinstance(v, str) and v.strip():
+            out["roles"][label] = v.strip()[:200]
+    return out
+
+
+class EditorSerializer(serializers.ModelSerializer):
+    """An editor as its page needs it. Plain values only: the WebSocket sends it through json.dumps."""
+
+    job = serializers.SerializerMethodField()
+    title = serializers.SerializerMethodField()
+    src_lang = serializers.SerializerMethodField()
+    files = serializers.SerializerMethodField()
+    state_url = serializers.SerializerMethodField()
+    video_url = serializers.SerializerMethodField()
+    outputs = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Editor
+        fields = (
+            "job",
+            "title",
+            "src_lang",
+            "lang",
+            "state",
+            "edits",
+            "revision",
+            "version",
+            "dirty",
+            "queue",
+            "progress",
+            "error",
+            "result",
+            "files",
+            "state_url",
+            "video_url",
+            "outputs",
+            "updated_at",
+        )
+
+    def get_job(self, obj) -> str:
+        return str(obj.job.uid)
+
+    def get_title(self, obj) -> str:
+        return obj.job.title or obj.job.source_url or str(obj.job.uid)
+
+    def get_src_lang(self, obj) -> str:
+        return obj.job.src_lang
+
+    def get_files(self, obj) -> str:
+        """Where the editor's files are: state.json names them from <files><lang>/. Made from a file's address, so
+        the closing slash is there whatever the storage does with a folder's name."""
+        return default_storage.url(f"{obj.prefix}x")[:-1]
+
+    def get_state_url(self, obj) -> str | None:
+        if obj.state != Editor.State.READY:
+            return None
+        return f"{default_storage.url(f'{obj.prefix}{obj.lang}/state.json')}?v={obj.version}"
+
+    def get_video_url(self, obj) -> str | None:
+        """The job's video in this language: the picture the editor plays (its own sound is switched off)."""
+        out = next((o for o in obj.job.outputs.all() if o.lang == obj.lang and o.kind == JobOutput.Kind.VIDEO), None)
+        return out.file.url if out else None
+
+    def get_outputs(self, obj) -> list:
+        """The job's files in this language (video, audio, subtitles, translation table), to download."""
+        outs = [o for o in obj.job.outputs.all() if o.lang == obj.lang]
+        return [{"kind": o.kind, "name": Path(o.file.name).name, "url": o.file.url, "size": o.size} for o in outs]

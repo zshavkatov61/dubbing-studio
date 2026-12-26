@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-05 09:45+0500\n"
+"POT-Creation-Date: 2026-12-26 16:23+0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -15,11 +15,9 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"Plural-Forms: nplurals=4; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && "
-"n%10<=4 && (n%100<12 || n%100>14) ? 1 : n%10==0 || (n%10>=5 && n%10<=9) || "
-"(n%100>=11 && n%100<=14)? 2 : 3);\n"
+"Plural-Forms: nplurals=4; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<12 || n%100>14) ? 1 : n%10==0 || (n%10>=5 && n%10<=9) || (n%100>=11 && n%100<=14)? 2 : 3);\n"
 
-#: admin.py:39 models.py:42
+#: admin.py:39 models.py:50
 msgid "Target languages"
 msgstr "Языки перевода"
 
@@ -27,41 +25,827 @@ msgstr "Языки перевода"
 msgid "Dubbing"
 msgstr "Дубляж"
 
-#: languages.py:10 languages.py:22
+#: editor_texts.py:7
+msgid "Play"
+msgstr "Пуск"
+
+#: editor_texts.py:8
+msgid "Pause"
+msgstr "Пауза"
+
+#: editor_texts.py:9 templates/dubbing/studio.html:74
+msgid "of"
+msgstr "из"
+
+#: editor_texts.py:10
+msgid "The changes were saved in another window; this page now shows them."
+msgstr "Правки сохранены в другом окне, страница теперь показывает их."
+
+#: editor_texts.py:11
+msgid "Could not load"
+msgstr "Не удалось загрузить"
+
+#: editor_texts.py:12
+msgid "Waiting for the GPU host"
+msgstr "Ждёт очереди на сервере"
+
+#: editor_texts.py:13
+msgid "Saving"
+msgstr "Сохраняем"
+
+#: editor_texts.py:14
+msgid "All changes saved"
+msgstr "Все правки сохранены"
+
+#: editor_texts.py:15 editor_texts.py:35 templates/dubbing/editor.html:40
+msgid "Preparing the editor"
+msgstr "Готовим редактор"
+
+#: editor_texts.py:16
+msgid "Voicing the lines again"
+msgstr "Переозвучиваем реплики"
+
+#: editor_texts.py:17
+msgid "Putting the lines in the mix"
+msgstr "Ставим реплики в микс"
+
+#: editor_texts.py:18
+msgid "Changing the take"
+msgstr "Меняем дубль"
+
+#: editor_texts.py:19
+msgid "Building the video"
+msgstr "Собираем видео"
+
+#: editor_texts.py:20
+msgid "Recognising the speech"
+msgstr "Распознаём речь"
+
+#: editor_texts.py:21
+msgid "Finding who speaks"
+msgstr "Определяем, кто говорит"
+
+#: editor_texts.py:22
+msgid "Translating"
+msgstr "Переводим"
+
+#: editor_texts.py:23
+msgid "Voicing"
+msgstr "Озвучиваем"
+
+#: editor_texts.py:24
+#, python-brace-format
+msgid "Heard anew: new lines {n}, other words in {words}, as before {same}."
+msgstr ""
+"Распознано заново: новых реплик {n}, слова уточнены у {words}, как было "
+"{same}."
+
+#: editor_texts.py:25
+#, python-brace-format
+msgid "Not heard this time and left as they were: {n}."
+msgstr "В этот раз не расслышано и оставлено как было: {n}."
+
+#: editor_texts.py:26
+msgid "No speech was heard in the stretch: nothing changed."
+msgstr "На отрезке речь не распознана: ничего не изменилось."
+
+#: editor_texts.py:27
+#, python-brace-format
+msgid "Lines given to another character: {n} of {all}."
+msgstr "Реплик отдано другому герою: {n} из {all}."
+
+#: editor_texts.py:28
+#, python-brace-format
+msgid "Lines translated: {n}."
+msgstr "Переведено реплик: {n}."
+
+#: editor_texts.py:29
+#, python-brace-format
+msgid "Not translated: {n}."
+msgstr "Не переведено: {n}."
+
+#: editor_texts.py:30
+#, python-brace-format
+msgid "Lines voiced: {n}."
+msgstr "Озвучено реплик: {n}."
+
+#: editor_texts.py:31 templates/dubbing/editor.html:32
+msgid "Voice the changed lines"
+msgstr "Переозвучить изменённые"
+
+#: editor_texts.py:32
+msgid "The video is being built"
+msgstr "Видео собирается"
+
+#: editor_texts.py:33
+msgid "The video does not have your changes yet"
+msgstr "В видео ещё нет ваших правок"
+
+#: editor_texts.py:34
+msgid "The video is up to date"
+msgstr "В видео всё учтено"
+
+#: editor_texts.py:37
+msgid ""
+"The GPU host cuts every dubbed line as it sits in the mix and gathers the "
+"voices. A minute or two, once for a language."
+msgstr ""
+"Сервер нарезает каждую озвученную реплику так, как она стоит в миксе, и "
+"собирает образцы голосов. Минута-две, один раз для языка."
+
+#: editor_texts.py:40
+msgid "The editor could not be prepared"
+msgstr "Редактор не удалось подготовить"
+
+#: editor_texts.py:41
+msgid "Try again"
+msgstr "Попробовать ещё раз"
+
+#: editor_texts.py:42 templates/dubbing/editor.html:106
+msgid "To check"
+msgstr "Проверить"
+
+#: editor_texts.py:43
+msgid "in work"
+msgstr "в работе"
+
+#: editor_texts.py:44
+msgid "not voiced yet"
+msgstr "ещё не озвучена"
+
+#: editor_texts.py:45
+msgid "changed, voice it again"
+msgstr "изменена, переозвучьте"
+
+#: editor_texts.py:46 templates/dubbing/editor.html:116
+msgid "unclear"
+msgstr "неразборчиво"
+
+#: editor_texts.py:47
+msgid "the last voicing failed"
+msgstr "последняя озвучка не удалась"
+
+#: editor_texts.py:48
+msgid "a song, the original stays"
+msgstr "песня, остаётся оригинал"
+
+#: editor_texts.py:49
+msgid "the original stays"
+msgstr "остаётся оригинал"
+
+#: editor_texts.py:50
+msgid "silent"
+msgstr "тишина"
+
+#: editor_texts.py:51
+msgid "no words"
+msgstr "без слов"
+
+#: editor_texts.py:52
+msgid "not translated yet"
+msgstr "ещё не переведена"
+
+#: editor_texts.py:53 templates/dubbing/editor.html:117
+msgid "edited"
+msgstr "есть правки"
+
+#: editor_texts.py:54
+msgid "read by the voice-over"
+msgstr "читает закадровый голос"
+
+#: editor_texts.py:55
+msgid "on the phone"
+msgstr "по телефону"
+
+#: editor_texts.py:56
+msgid "a made voice"
+msgstr "синтезированный голос"
+
+#: editor_texts.py:57
+msgid "added"
+msgstr "добавлена"
+
+#: editor_texts.py:58
+msgid "No line picked"
+msgstr "Реплика не выбрана"
+
+#: editor_texts.py:59
+msgid ""
+"Pick a line on the timeline to see its original, the voice it was cloned from"
+" and its takes."
+msgstr ""
+"Выберите реплику на таймлайне: здесь будут её оригинал, голос, с которого "
+"сделан клон, и дубли."
+
+#: editor_texts.py:60
+msgid "Select a line to see its properties"
+msgstr "Выберите реплику, чтобы увидеть её свойства"
+
+#: editor_texts.py:61
+msgid ""
+"Click a line on the timeline or in the list: its words, its character and its"
+" place in the mix."
+msgstr ""
+"Кликните по реплике на таймлайне или в списке: её текст, герой и место в "
+"миксе."
+
+#: editor_texts.py:62
+msgid "Who says it"
+msgstr "Кто говорит"
+
+#: editor_texts.py:63 templates/dubbing/editor.html:129
+msgid "a man"
+msgstr "мужчина"
+
+#: editor_texts.py:64 templates/dubbing/editor.html:129
+msgid "a woman"
+msgstr "женщина"
+
+#: editor_texts.py:65 editor_texts.py:114 templates/dubbing/editor.html:67
+msgid "Original"
+msgstr "Оригинал"
+
+#: editor_texts.py:66
+msgid "Back to what was recognised"
+msgstr "Вернуть распознанный текст"
+
+#: editor_texts.py:67 templates/dubbing/studio.html:83
+msgid "Translation"
+msgstr "Перевод"
+
+#: editor_texts.py:68
+msgid "Back to the first translation"
+msgstr "Вернуть первый перевод"
+
+#: editor_texts.py:69
+msgid "Split at the cursor"
+msgstr "Разделить по курсору"
+
+#: editor_texts.py:70
+msgid "Put the cursor in the translation where the second line begins."
+msgstr "Поставьте курсор в переводе там, где начинается вторая реплика."
+
+#: editor_texts.py:71
+msgid "Click inside the line, away from its ends."
+msgstr "Кликните внутри реплики, не у самого края."
+
+#: editor_texts.py:72
+msgid "Remove the line"
+msgstr "Убрать реплику"
+
+#: editor_texts.py:73
+msgid "The voice is cloned from"
+msgstr "Голос взят из"
+
+#: editor_texts.py:74
+msgid "Hear the sample"
+msgstr "Прослушать образец"
+
+#: editor_texts.py:75
+msgid "Pick on the timeline"
+msgstr "Выбрать на таймлайне"
+
+#: editor_texts.py:76
+msgid ""
+"Click the line whose original voice is the sample, or drag a stretch (Esc to "
+"stop)."
+msgstr ""
+"Кликните по реплике, чей оригинальный голос станет образцом, или протяните "
+"отрезок (Esc отменяет выбор)."
+
+#: editor_texts.py:77
+msgid ""
+"Pick a line first, or open a character in Characters: the sample is for one "
+"of them."
+msgstr ""
+"Сначала выберите реплику или откройте героя во вкладке «Герои»: образец нужен"
+" кому-то из них."
+
+#: editor_texts.py:78
+msgid "A voice sample is 0.5 to 30 seconds long."
+msgstr "Образец голоса должен быть от 0,5 до 30 секунд."
+
+#: editor_texts.py:80
+msgid ""
+"A line is cloned from its character's sample. Pick another clip for this line"
+" alone, here or with the Voice sample tool; for all lines of a character, in "
+"Characters."
+msgstr ""
+"Реплика клонируется с образца своего героя. Другой отрывок только для этой "
+"реплики выбирается здесь или инструментом «Образец голоса», для всех реплик "
+"героя во вкладке «Герои»."
+
+#: editor_texts.py:83
+msgid "The character's own voice"
+msgstr "Голос самого героя"
+
+#: editor_texts.py:84
+msgid "as the studio chose"
+msgstr "как выбрала студия"
+
+#: editor_texts.py:85
+msgid "this line itself, as it sounds in the original"
+msgstr "сама эта реплика, как она звучит в оригинале"
+
+#: editor_texts.py:86
+msgid "Voices of the other characters"
+msgstr "Голоса других героев"
+
+#: editor_texts.py:87
+msgid "Chosen by hand"
+msgstr "Выбран вручную"
+
+#: editor_texts.py:88
+msgid "Hear this sample"
+msgstr "Прослушать этот образец"
+
+#: editor_texts.py:89
+msgid "Voice with another voice sample"
+msgstr "Озвучить другим образцом голоса"
+
+#: editor_texts.py:90
+msgid "Edit the words"
+msgstr "Править текст"
+
+#: editor_texts.py:91
+msgid "Cut here"
+msgstr "Разрезать здесь"
+
+#: editor_texts.py:92
+msgid "The marked stretch"
+msgstr "Выделенный отрезок"
+
+#: editor_texts.py:93
+msgid "The character's own sample"
+msgstr "Образец героя"
+
+#: editor_texts.py:94
+msgid "the character's main sample"
+msgstr "основной образец героя"
+
+#: editor_texts.py:95
+msgid "the character's spare sample"
+msgstr "запасной образец героя"
+
+#: editor_texts.py:96
+msgid "the character's sample for a raised voice"
+msgstr "образец героя для повышенного тона"
+
+#: editor_texts.py:97
+msgid "the character's sample for a low voice"
+msgstr "образец героя для низкого тона"
+
+#: editor_texts.py:98
+msgid "a clip chosen by hand"
+msgstr "отрезок, выбранный вручную"
+
+#: editor_texts.py:99
+msgid "one of the character's dubbed lines"
+msgstr "одна из уже озвученных реплик героя"
+
+#: editor_texts.py:100
+msgid "a voice made from a description"
+msgstr "голос, созданный по описанию"
+
+#: editor_texts.py:101
+msgid "the line itself"
+msgstr "сама реплика"
+
+#: editor_texts.py:102
+msgid "not voiced"
+msgstr "не озвучена"
+
+#: editor_texts.py:103
+#, python-brace-format
+msgid "the original from {a} to {b}"
+msgstr "оригинал с {a} по {b}"
+
+#: editor_texts.py:104
+#, python-brace-format
+msgid "the dub at {a}"
+msgstr "дубляж, {a}"
+
+#: editor_texts.py:105
+#, python-brace-format
+msgid "Marked: from {a} to {b}"
+msgstr "Выделено: с {a} по {b}"
+
+#: editor_texts.py:106
+msgid "One take so far"
+msgstr "Пока один дубль"
+
+#: editor_texts.py:107
+msgid ""
+"Every time the line is voiced again its take is kept here: hear them and use "
+"the best."
+msgstr ""
+"Каждая новая озвучка реплики остаётся здесь дублем: прослушайте их и возьмите"
+" лучший."
+
+#: editor_texts.py:108
+#, python-brace-format
+msgid "Take {n}"
+msgstr "Дубль {n}"
+
+#: editor_texts.py:109
+msgid "Hear"
+msgstr "Прослушать"
+
+#: editor_texts.py:110
+msgid "Use"
+msgstr "Взять"
+
+#: editor_texts.py:111 editor_texts.py:183
+msgid "The check heard"
+msgstr "Проверка услышала"
+
+#: editor_texts.py:112
+msgid "In the mix"
+msgstr "В миксе"
+
+#: editor_texts.py:113 templates/dubbing/editor.html:66
+#: templates/dubbing/editor.html:162
+msgid "Dub"
+msgstr "Дубляж"
+
+#: editor_texts.py:115
+msgid "Silence"
+msgstr "Тишина"
+
+#: editor_texts.py:116
+msgid "Louder or quieter"
+msgstr "Громче или тише"
+
+#: editor_texts.py:117
+msgid "dB"
+msgstr "дБ"
+
+#: editor_texts.py:118
+msgid "Hz"
+msgstr "Гц"
+
+#: editor_texts.py:119 templates/dubbing/studio.html:80
+msgid "s"
+msgstr "с"
+
+#: editor_texts.py:120
+msgid "Higher or lower"
+msgstr "Выше или ниже"
+
+#: editor_texts.py:121
+msgid "semitones"
+msgstr "полутона"
+
+#: editor_texts.py:122
+msgid "Starts at, s"
+msgstr "Начало, с"
+
+#: editor_texts.py:123
+msgid "Ends at, s"
+msgstr "Конец, с"
+
+#: editor_texts.py:124
+msgid "Voice the line"
+msgstr "Озвучить реплику"
+
+#: editor_texts.py:125
+msgid "Voice it again"
+msgstr "Переозвучить"
+
+#: editor_texts.py:126
+msgid "Play in place"
+msgstr "Проиграть на месте"
+
+#: editor_texts.py:127
+msgid "Play the original"
+msgstr "Проиграть оригинал"
+
+#: editor_texts.py:128
+msgid "Play the dub"
+msgstr "Проиграть дубляж"
+
+#: editor_texts.py:129
+msgid "The studio's steps for this line"
+msgstr "Шаги студии для этой реплики"
+
+#: editor_texts.py:130
+msgid "The studio's steps for the stretch"
+msgstr "Шаги студии для отрезка"
+
+#: editor_texts.py:132
+msgid ""
+"Each step is the studio's own, run for this stretch only. The lines keep "
+"their places: recognition gives them the words heard now and adds lines where"
+" nobody was recognised; who speaks is decided by the LLM that reads the "
+"script, in a few minutes. What a step changes is one step back with Ctrl+Z."
+msgstr ""
+"Каждый шаг делает то же, что студия при полной обработке, но только на этом "
+"отрезке. Реплики остаются на своих местах: распознавание даёт им услышанные "
+"сейчас слова и добавляет реплики там, где речь раньше не распознана; кто "
+"говорит, решает LLM по сценарию, это несколько минут. Всё, что шаг изменил, "
+"отменяется одним Ctrl+Z."
+
+#: editor_texts.py:136
+msgid "Recognise the speech again"
+msgstr "Распознать речь заново"
+
+#: editor_texts.py:137
+msgid "Find who speaks"
+msgstr "Определить, кто говорит"
+
+#: editor_texts.py:138
+msgid "Translate again"
+msgstr "Перевести заново"
+
+#: editor_texts.py:139
+msgid "Voice again"
+msgstr "Озвучить заново"
+
+#: editor_texts.py:140
+msgid "Mix again"
+msgstr "Свести заново"
+
+#: editor_texts.py:141
+msgid "Recognise, translate and voice again"
+msgstr "Распознать, перевести и озвучить заново"
+
+#: editor_texts.py:142
+#, python-brace-format
+msgid "Translations you wrote yourself ({n}) will be replaced. Go on?"
+msgstr "Переводы, которые вы написали сами ({n}), будут заменены. Продолжить?"
+
+#: editor_texts.py:143
+msgid "No stretch marked"
+msgstr "Отрезок не выделен"
+
+#: editor_texts.py:145
+msgid ""
+"Drag over the timeline with the Stretch tool, or set the start and the end "
+"with I and O. Any step of the studio can then be run for that part alone."
+msgstr ""
+"Протяните по таймлайну инструментом «Отрезок» или поставьте начало и конец "
+"клавишами I и O. Для выделенной части можно запустить любой шаг студии."
+
+#: editor_texts.py:148
+msgid "Mark the picked line"
+msgstr "Выделить выбранную реплику"
+
+#: editor_texts.py:149
+msgid "Mark the whole video"
+msgstr "Выделить всё видео"
+
+#: editor_texts.py:150
+#, python-brace-format
+msgid "{s} s, lines: {n}"
+msgstr "{s} с, реплик: {n}"
+
+#: editor_texts.py:151
+msgid "Clear"
+msgstr "Снять"
+
+#: editor_texts.py:152
+#, python-brace-format
+msgid "The lines of the stretch: {n}"
+msgstr "Реплики отрезка: {n}"
+
+#: editor_texts.py:153
+msgid "No line has its middle in the stretch."
+msgstr "В отрезок не попадает середина ни одной реплики."
+
+#: editor_texts.py:154
+msgid "as it is"
+msgstr "как есть"
+
+#: editor_texts.py:155
+msgid "Move in time"
+msgstr "Сдвинуть по времени"
+
+#: editor_texts.py:156
+msgid "0.1 s earlier"
+msgstr "на 0,1 с раньше"
+
+#: editor_texts.py:157
+msgid "0.1 s later"
+msgstr "на 0,1 с позже"
+
+#: editor_texts.py:158
+msgid "Back to how the studio made them"
+msgstr "Вернуть как сделала студия"
+
+#: editor_texts.py:159
+msgid "Remove the lines"
+msgstr "Убрать реплики"
+
+#: editor_texts.py:160
+#, python-brace-format
+msgid "Remove the lines of the stretch ({n})? Ctrl+Z brings them back."
+msgstr "Убрать реплики отрезка ({n})? Ctrl+Z вернёт их."
+
+#: editor_texts.py:161
+msgid "Add a line over the stretch"
+msgstr "Добавить реплику на отрезок"
+
+#: editor_texts.py:162
+msgid "The stretch as the voice sample of"
+msgstr "Отрезок как образец голоса для"
+
+#: editor_texts.py:163
+msgid "the picked line"
+msgstr "выбранной реплики"
+
+#: editor_texts.py:164
+msgid "Apply"
+msgstr "Назначить"
+
+#: editor_texts.py:165
+msgid "everyone"
+msgstr "все"
+
+#: editor_texts.py:166
+#, python-brace-format
+msgid "{n} of {all} lines"
+msgstr "реплик: {n} из {all}"
+
+#: editor_texts.py:167
+#, python-brace-format
+msgid "lines: {n}"
+msgstr "реплик: {n}"
+
+#: editor_texts.py:168
+#, python-brace-format
+msgid "characters: {n}"
+msgstr "героев: {n}"
+
+#: editor_texts.py:169
+msgid "No line matches. Clear the search or pick another character."
+msgstr "Ничего не найдено. Очистите поиск или выберите другого героя."
+
+#: editor_texts.py:170
+msgid "Nothing to check: every line is voiced as it is written."
+msgstr "Проверять нечего: все реплики озвучены так, как написаны."
+
+#: editor_texts.py:171
+msgid ""
+"Pick a character: the voice it is cloned from and what can be done with all "
+"its lines."
+msgstr ""
+"Выберите героя: здесь его образец голоса и действия со всеми его репликами."
+
+#: editor_texts.py:172
+#, python-brace-format
+msgid "about {hz} Hz"
+msgstr "около {hz} Гц"
+
+#: editor_texts.py:173
+msgid "Show the lines"
+msgstr "Показать реплики"
+
+#: editor_texts.py:174
+msgid "Voice all lines again"
+msgstr "Переозвучить все реплики"
+
+#: editor_texts.py:175
+#, python-brace-format
+msgid "Voice all {n} lines of {name} again?"
+msgstr "Переозвучить все реплики героя {name} ({n})?"
+
+#: editor_texts.py:176 templates/dubbing/editor.html:161
+#: templates/dubbing/editor.html:162 templates/dubbing/editor.html:164
+msgid "Mute this track while listening"
+msgstr "Выключить дорожку при прослушивании"
+
+#: editor_texts.py:177
+msgid "Only this track while listening"
+msgstr "Слушать только эту дорожку"
+
+#: editor_texts.py:178
+msgid "Line"
+msgstr "Реплика"
+
+#: editor_texts.py:179
+msgid "Its words in the original"
+msgstr "Слова в оригинале"
+
+#: editor_texts.py:180
+msgid "Its dub on the timeline"
+msgstr "Дубляж на таймлайне"
+
+#: editor_texts.py:181
+msgid "Pitch of the original"
+msgstr "Высота голоса в оригинале"
+
+#: editor_texts.py:182
+msgid "Take in use"
+msgstr "Дубль в работе"
+
+#: editor_texts.py:184
+msgid "Letters heard wrong"
+msgstr "Букв расслышано неверно"
+
+#: editor_texts.py:185
+msgid "Likeness to the character's voice"
+msgstr "Сходство с голосом героя"
+
+#: editor_texts.py:186
+msgid "Length in the mix"
+msgstr "Длина в миксе"
+
+#: editor_texts.py:187
+msgid "Sped up in the mix"
+msgstr "Ускорена в миксе"
+
+#: editor_texts.py:188
+msgid "Cut at the end"
+msgstr "Обрезано в конце"
+
+#: editor_texts.py:189
+msgid "Loudness set by the mix"
+msgstr "Громкость от микса"
+
+#: editor_texts.py:190
+msgid "Sample"
+msgstr "Образец"
+
+#: editor_texts.py:192
+msgid ""
+"Click a line to pick it: its words and Voice it again are in Properties. "
+"Double click puts the cursor in its words, Enter plays it. Drag a line to "
+"move it, its end to trim it, an empty track to mark a stretch."
+msgstr ""
+"Клик выбирает реплику: её текст и кнопка «Переозвучить» в панели «Свойства». "
+"Двойной клик ставит курсор в текст, Enter проигрывает реплику. Перетаскивание"
+" двигает её, край подрезает, протяжка по пустой дорожке выделяет отрезок."
+
+#: editor_texts.py:196
+msgid ""
+"Drag over the timeline to mark any part of the video; click a line to mark "
+"exactly it. Then choose what to do with it in Stretch."
+msgstr ""
+"Протяните по таймлайну, чтобы выделить любую часть видео; клик по реплике "
+"выделяет ровно её. Что сделать с отрезком, выбирается в панели «Отрезок»."
+
+#: editor_texts.py:199
+msgid "Click a line at the moment where it is to be cut in two."
+msgstr "Кликните по реплике в том месте, где её нужно разрезать на две."
+
+#: editor_texts.py:201
+msgid ""
+"Click a line or drag a stretch of the original: the picked line, or the "
+"character open in Characters, is cloned from it."
+msgstr ""
+"Кликните по реплике или протяните отрезок оригинала: с него будет клонирована"
+" выбранная реплика или герой, открытый во вкладке «Герои»."
+
+#: editor_texts.py:204
+msgid ""
+"Drag on a character's track to add a line there; a click adds a short one."
+msgstr ""
+"Протяните по дорожке героя, чтобы добавить там реплику; клик добавляет "
+"короткую."
+
+#: editor_texts.py:205
+msgid "Drag the timeline."
+msgstr "Тяните таймлайн."
+
+#: editor_texts.py:206
+msgid "Click to come closer; hold Alt and click to step back."
+msgstr "Клик приближает, клик с Alt отдаляет."
+
+#: editor_texts.py:207
+msgid "Click a line to write its words."
+msgstr "Кликните по реплике, чтобы написать её текст."
+
+#: languages.py:11 languages.py:23
 msgid "Uzbek"
 msgstr "Узбекский"
 
-#: languages.py:11 languages.py:20
+#: languages.py:12 languages.py:21
 msgid "Russian"
 msgstr "Русский"
 
-#: languages.py:12 languages.py:21
+#: languages.py:13 languages.py:22
 msgid "English"
 msgstr "Английский"
 
-#: languages.py:13 languages.py:25
+#: languages.py:14 languages.py:29
 msgid "Chinese"
 msgstr "Китайский"
 
-#: languages.py:14 languages.py:26
+#: languages.py:15 languages.py:30
 msgid "Arabic"
 msgstr "Арабский"
 
-#: languages.py:15 languages.py:28
+#: languages.py:16 languages.py:32
 msgid "French"
 msgstr "Французский"
 
-#: languages.py:16 languages.py:27
+#: languages.py:17 languages.py:31
 msgid "Spanish"
 msgstr "Испанский"
 
-#: languages.py:23
+#: languages.py:24
 msgid "Kazakh"
 msgstr "Казахский"
-
-#: languages.py:24
-msgid "Turkish"
-msgstr "Турецкий"
 
 #: languages.py:25
 msgid "Kyrgyz"
@@ -75,253 +859,383 @@ msgstr "Таджикский"
 msgid "Turkmen"
 msgstr "Туркменский"
 
-#: languages.py:29
+#: languages.py:28
+msgid "Turkish"
+msgstr "Турецкий"
+
+#: languages.py:33
 msgid "German"
 msgstr "Немецкий"
 
-#: languages.py:30
+#: languages.py:34
 msgid "Hindi"
 msgstr "Хинди"
 
-#: models.py:22
+#: models.py:30
 msgid "Queued"
 msgstr "В очереди"
 
-#: models.py:23 models.py:74
+#: models.py:31 models.py:117
 msgid "Running"
 msgstr "Выполняется"
 
-#: models.py:24 models.py:75 models.py:87
+#: models.py:32 models.py:118 models.py:130
 msgid "Done"
 msgstr "Готово"
 
-#: models.py:25 models.py:76
+#: models.py:33 models.py:119 models.py:176
 msgid "Failed"
 msgstr "Ошибка"
 
-#: models.py:26 models.py:77
+#: models.py:34 models.py:120
 msgid "Cancelled"
 msgstr "Остановлено"
 
-#: models.py:36
+#: models.py:44
 msgid "Owner"
 msgstr "Владелец"
 
-#: models.py:38 models.py:81
+#: models.py:46 models.py:124
 msgid "Title"
 msgstr "Название"
 
-#: models.py:39
+#: models.py:47
 msgid "Video link"
 msgstr "Ссылка на видео"
 
-#: models.py:40
+#: models.py:48
 msgid "Uploaded file"
 msgstr "Загруженный файл"
 
-#: models.py:41
+#: models.py:49
 msgid "Source language"
 msgstr "Язык оригинала"
 
-#: models.py:43 models.py:83
+#: models.py:52
+msgid "Translation load by language, %"
+msgstr "Нагрузка на перевод по языкам, %"
+
+#: models.py:55
+msgid ""
+"Each target language's part of the LLM requests, 100 in all; empty: equal "
+"parts"
+msgstr "Доля каждого языка в запросах к ИИ, всего 100; пусто — поровну"
+
+#: models.py:57 models.py:126 models.py:180
 msgid "State"
 msgstr "Состояние"
 
-#: models.py:44 models.py:86
+#: models.py:58 models.py:129 models.py:197
 msgid "Error"
 msgstr "Ошибка"
 
-#: models.py:45
+#: models.py:59
 msgid "Cancel requested"
 msgstr "Запрошена остановка"
 
-#: models.py:46
+#: models.py:60
 msgid "Celery task id"
 msgstr "ID задачи Celery"
 
-#: models.py:47
+#: models.py:61
 msgid "Work folder on the GPU host"
 msgstr "Рабочая папка на GPU-сервере"
 
-#: models.py:48 models.py:84
+#: models.py:62 models.py:127
 msgid "Started"
 msgstr "Начато"
 
-#: models.py:49 models.py:85
+#: models.py:63 models.py:128
 msgid "Finished"
 msgstr "Завершено"
 
-#: models.py:50 models.py:129
+#: models.py:64 models.py:231
 msgid "Video length, s"
 msgstr "Длина видео, с"
 
-#: models.py:52
+#: models.py:66
 msgid "Work files on the GPU host, bytes"
 msgstr "Рабочие файлы на GPU-сервере, байт"
 
-#: models.py:52
+#: models.py:66
 msgid "Measured after every step"
 msgstr "Измеряется после каждого шага"
 
-#: models.py:54
+#: models.py:68
 msgid "Uploaded original in the storage, bytes"
 msgstr "Загруженный исходник в хранилище, байт"
 
-#: models.py:56
+#: models.py:70
 msgid "Automatic resumes"
 msgstr "Автоматические возобновления"
 
-#: models.py:56
+#: models.py:70
 msgid "Times the watchdog put the job back after its worker died"
 msgstr "Сколько раз сторож вернул задачу в очередь после падения воркера"
 
-#: models.py:60
+#: models.py:73
+msgid "Text from the video's captions"
+msgstr "Текст из субтитров видео"
+
+#: models.py:75
+msgid ""
+"The lines' text comes from the site's captions (YouTube) instead of our "
+"speech recognition"
+msgstr ""
+"Текст реплик берётся из субтитров сайта (YouTube), а не из нашего "
+"распознавания"
+
+#: models.py:78
+msgid "Also a version by the YouTube captions"
+msgstr "Ещё версия по субтитрам YouTube"
+
+#: models.py:81
+msgid ""
+"When the job is done, a version with the lines' text from the video's YouTube"
+" captions is made next to it"
+msgstr ""
+"Когда задача готова, рядом создаётся её версия с текстом реплик из субтитров "
+"YouTube"
+
+#: models.py:90
+msgid "Version of"
+msgstr "Версия задачи"
+
+#: models.py:91
+msgid ""
+"The job this one redoes in another way; its work (audio, recognition, "
+"speakers) is reused"
+msgstr ""
+"Задача, которую эта переделывает иначе; её работа (звук, распознавание, "
+"говорящие) используется повторно"
+
+#: models.py:95
 msgid "Dubbing job"
 msgstr "Задача дубляжа"
 
-#: models.py:61
+#: models.py:96
 msgid "Dubbing jobs"
 msgstr "Задачи дубляжа"
 
-#: models.py:73
+#: models.py:116
 msgid "Pending"
 msgstr "Ожидает"
 
-#: models.py:79 models.py:108
+#: models.py:122 models.py:151 models.py:178
 msgid "Job"
 msgstr "Задача"
 
-#: models.py:80
+#: models.py:123
 msgid "Key"
 msgstr "Ключ"
 
-#: models.py:82
+#: models.py:125
 msgid "Order"
 msgstr "Порядок"
 
-#: models.py:88 templates/dubbing/studio.html:73
+#: models.py:131 templates/dubbing/studio.html:83
 #: templates/dubbing/usage.html:53
 msgid "Total"
 msgstr "Всего"
 
-#: models.py:89
+#: models.py:132
 msgid "Log tail"
 msgstr "Конец лога"
 
-#: models.py:93
+#: models.py:136
 msgid "Job step"
 msgstr "Шаг задачи"
 
-#: models.py:94
+#: models.py:137
 msgid "Job steps"
 msgstr "Шаги задачи"
 
-#: models.py:103
+#: models.py:146 templates/dubbing/editor.html:160
 msgid "Video"
 msgstr "Видео"
 
-#: models.py:104
+#: models.py:147
 msgid "Audio"
 msgstr "Аудио"
 
-#: models.py:105
+#: models.py:148
 msgid "Subtitles"
 msgstr "Субтитры"
 
-#: models.py:106
+#: models.py:149
 msgid "Translation table"
 msgstr "Таблица перевода"
 
-#: models.py:109 models.py:134
+#: models.py:152 models.py:179 models.py:236
 msgid "Language"
 msgstr "Язык"
 
-#: models.py:110
+#: models.py:153
 msgid "Kind"
 msgstr "Тип"
 
-#: models.py:111 templates/dubbing/studio.html:36
+#: models.py:154 templates/dubbing/studio.html:36
 msgid "File"
 msgstr "Файл"
 
-#: models.py:112
+#: models.py:155
 msgid "Size, bytes"
 msgstr "Размер, байт"
 
-#: models.py:115
+#: models.py:158
 msgid "Job output"
 msgstr "Результат задачи"
 
-#: models.py:116
+#: models.py:159
 msgid "Job outputs"
 msgstr "Результаты задачи"
 
-#: models.py:127
-msgid "Job uid"
-msgstr "UID задачи"
+#: models.py:173
+msgid "Not prepared"
+msgstr "Не подготовлен"
 
-#: models.py:128
-msgid "Job title"
-msgstr "Название задачи"
+#: models.py:174
+msgid "Being prepared"
+msgstr "Готовится"
 
-#: models.py:133
-msgid "Step"
-msgstr "Шаг"
+#: models.py:175
+msgid "Ready"
+msgstr "Готов"
 
-#: models.py:135
-msgid "Model"
-msgstr "Модель"
+#: models.py:182
+msgid "Changes"
+msgstr "Правки"
 
-#: models.py:136 templates/dubbing/usage.html:41
+#: models.py:182
+msgid "What the person changed (gpu/scripts/dub_edits.py)"
+msgstr "Что изменил пользователь (gpu/scripts/dub_edits.py)"
+
+#: models.py:184
+msgid "Revision of the changes"
+msgstr "Номер правок"
+
+#: models.py:186
+msgid "Version of the files"
+msgstr "Версия файлов"
+
+#: models.py:186
+msgid "Grows every time the GPU host renews the editor's files"
+msgstr "Растёт каждый раз, когда сервер обновляет файлы редактора"
+
+#: models.py:189
+msgid "Not in the video yet"
+msgstr "Ещё не в видео"
+
+#: models.py:191
+msgid "Something was changed or voiced again since the video was last built"
+msgstr "После последней сборки видео что-то изменили или переозвучили"
+
+#: models.py:194 models.py:238 templates/dubbing/usage.html:41
 msgid "Requests"
 msgstr "Запросы"
 
-#: models.py:137 templates/dubbing/usage.html:41
+#: models.py:194
+msgid "Waiting and running requests to the GPU host, in order"
+msgstr "Запросы к серверу: ожидающие и выполняемый, по порядку"
+
+#: models.py:196
+msgid "Progress"
+msgstr "Ход работы"
+
+#: models.py:199
+msgid "Last result"
+msgstr "Последний результат"
+
+#: models.py:202
+msgid ""
+"What the last request to the GPU host did: its steps and how many lines each "
+"changed"
+msgstr ""
+"Что сделал последний запрос к серверу: его шаги и сколько реплик изменил "
+"каждый"
+
+#: models.py:206 templates/dubbing/editor.html:8
+msgid "Editor"
+msgstr "Редактор"
+
+#: models.py:207
+msgid "Editors"
+msgstr "Редакторы"
+
+#: models.py:229
+msgid "Job uid"
+msgstr "UID задачи"
+
+#: models.py:230
+msgid "Job title"
+msgstr "Название задачи"
+
+#: models.py:235
+msgid "Step"
+msgstr "Шаг"
+
+#: models.py:237
+msgid "Model"
+msgstr "Модель"
+
+#: models.py:239 templates/dubbing/usage.html:41
 msgid "Prompt tokens"
 msgstr "Токены запроса"
 
-#: models.py:138 templates/dubbing/usage.html:42
+#: models.py:240 templates/dubbing/usage.html:42
 msgid "Completion tokens"
 msgstr "Токены ответа"
 
-#: models.py:140
+#: models.py:242
 msgid "Reasoning tokens"
 msgstr "Токены рассуждения"
 
-#: models.py:140
+#: models.py:242
 msgid "part of completion"
 msgstr "часть токенов ответа"
 
-#: models.py:144 models.py:145 templates/dubbing/studio.html:27
-#: templates/dubbing/studio.html:71 templates/dubbing/usage.html:7
+#: models.py:246 models.py:247 templates/dubbing/studio.html:27
+#: templates/dubbing/studio.html:81 templates/dubbing/usage.html:7
 #: templates/dubbing/usage.html:17 templates/dubbing/usage.html:23
 msgid "LLM usage"
 msgstr "Расход LLM"
 
-#: serializers.py:151
+#: serializers.py:188
 msgid "Give either a video link or an uploaded file."
 msgstr "Нужна либо ссылка на видео, либо загруженный файл."
 
-#: serializers.py:153
+#: serializers.py:191 views.py:247
+msgid "Captions can be used for YouTube links only."
+msgstr "Субтитры доступны только для ссылок YouTube."
+
+#: serializers.py:193
 msgid "The link must start with http:// or https://"
 msgstr "Ссылка должна начинаться с http:// или https://"
 
-#: serializers.py:155
+#: serializers.py:195
 msgid "The uploaded file was not found; upload it again."
 msgstr "Загруженный файл не найден, загрузите его ещё раз."
 
-#: serializers.py:158
+#: serializers.py:198
 msgid "A target language must differ from the source."
 msgstr "Язык перевода должен отличаться от языка оригинала."
 
-#: serializers.py:170
+#: serializers.py:203
+msgid "Give every target language its part of the load, 100 % in all."
+msgstr "Укажите долю нагрузки для каждого языка, вместе 100 %."
+
+#: serializers.py:215
 msgid "Unsupported file type."
 msgstr "Неподдерживаемый формат файла."
 
-#: serializers.py:176
+#: serializers.py:221
 #, python-format
 msgid "The file is larger than %(gb)s GB."
 msgstr "Файл больше %(gb)s ГБ."
+
+#: serializers.py:285
+msgid "The changes must be an object."
+msgstr "Правки должны быть объектом."
 
 #: steps.py:11
 msgid "Fetch the video"
@@ -341,12 +1255,12 @@ msgid "Who speaks when (3D-Speaker)"
 msgstr "Кто когда говорит (3D-Speaker)"
 
 #: steps.py:15
-msgid "Lines and emotions"
-msgstr "Реплики и эмоции"
-
-#: steps.py:16
 msgid "Who is who (GLM)"
 msgstr "Кто есть кто (GLM)"
+
+#: steps.py:16
+msgid "Lines and emotions"
+msgstr "Реплики и эмоции"
 
 #: steps.py:20
 #, python-format
@@ -367,12 +1281,300 @@ msgstr "Сведение и видео %(lang)s"
 msgid "Translation table and files"
 msgstr "Таблица перевода и файлы"
 
+#: templates/dubbing/editor.html:9
+msgid ""
+"Hear any line of the dub against the original, change its words, its "
+"character or its voice, and build the video again"
+msgstr ""
+"Сравните любую реплику дубляжа с оригиналом, поправьте текст, героя или голос"
+" и соберите видео заново"
+
+#: templates/dubbing/editor.html:15
+msgid "Dubbing Studio: back to the jobs"
+msgstr "Студия дубляжа: назад к задачам"
+
+#: templates/dubbing/editor.html:16
+msgid "Workspace"
+msgstr "Рабочая область"
+
+#: templates/dubbing/editor.html:17
+msgid "Import"
+msgstr "Импорт"
+
+#: templates/dubbing/editor.html:18
+msgid "Editing"
+msgstr "Редактор"
+
+#: templates/dubbing/editor.html:19
+msgid "Export"
+msgstr "Экспорт"
+
+#: templates/dubbing/editor.html:23
+msgid "Language of the dub"
+msgstr "Язык дубляжа"
+
+#: templates/dubbing/editor.html:24
+msgid "Undo"
+msgstr "Отменить"
+
+#: templates/dubbing/editor.html:25
+msgid "Redo"
+msgstr "Вернуть"
+
+#: templates/dubbing/editor.html:31
+msgid "Build the video"
+msgstr "Собрать видео"
+
+#: templates/dubbing/editor.html:34
+msgid "Files of this language"
+msgstr "Файлы этого языка"
+
+#: templates/dubbing/editor.html:46 templates/dubbing/editor.html:48
+msgid "Source"
+msgstr "Источник"
+
+#: templates/dubbing/editor.html:49 templates/dubbing/editor.html:139
+msgid "Voice sample"
+msgstr "Образец голоса"
+
+#: templates/dubbing/editor.html:50
+msgid "Takes"
+msgstr "Дубли"
+
+#: templates/dubbing/editor.html:51
+msgid "Details"
+msgstr "Сведения"
+
+#: templates/dubbing/editor.html:56 templates/dubbing/editor.html:57
+msgid "Program"
+msgstr "Программа"
+
+#: templates/dubbing/editor.html:65
+msgid "What is heard"
+msgstr "Что звучит"
+
+#: templates/dubbing/editor.html:69
+msgid "Repeat"
+msgstr "Повтор"
+
+#: templates/dubbing/editor.html:74
+msgid "Playback"
+msgstr "Воспроизведение"
+
+#: templates/dubbing/editor.html:75
+msgid "Start of the stretch here"
+msgstr "Начало отрезка здесь"
+
+#: templates/dubbing/editor.html:76
+msgid "End of the stretch here"
+msgstr "Конец отрезка здесь"
+
+#: templates/dubbing/editor.html:77
+msgid "Clear the stretch"
+msgstr "Снять выделение"
+
+#: templates/dubbing/editor.html:79
+msgid "To the start of the stretch"
+msgstr "К началу отрезка"
+
+#: templates/dubbing/editor.html:80
+msgid "Previous line"
+msgstr "Предыдущая реплика"
+
+#: templates/dubbing/editor.html:81
+msgid "A second back"
+msgstr "На секунду назад"
+
+#: templates/dubbing/editor.html:83
+msgid "A second on"
+msgstr "На секунду вперёд"
+
+#: templates/dubbing/editor.html:84
+msgid "Next line"
+msgstr "Следующая реплика"
+
+#: templates/dubbing/editor.html:85
+msgid "To the end of the stretch"
+msgstr "К концу отрезка"
+
+#: templates/dubbing/editor.html:87
+msgid "Play the stretch or the line"
+msgstr "Проиграть отрезок или реплику"
+
+#: templates/dubbing/editor.html:88
+msgid "Switch the original and the dub"
+msgstr "Переключить оригинал и дубляж"
+
+#: templates/dubbing/editor.html:92 templates/dubbing/editor.html:94
+msgid "Properties"
+msgstr "Свойства"
+
+#: templates/dubbing/editor.html:95 templates/dubbing/editor.html:137
+msgid "Stretch"
+msgstr "Отрезок"
+
+#: templates/dubbing/editor.html:102
+msgid "Project"
+msgstr "Проект"
+
+#: templates/dubbing/editor.html:104
+msgid "Lines"
+msgstr "Реплики"
+
+#: templates/dubbing/editor.html:105
+msgid "Characters"
+msgstr "Герои"
+
+#: templates/dubbing/editor.html:110
+msgid "Search the words"
+msgstr "Поиск по тексту"
+
+#: templates/dubbing/editor.html:111
+msgid "Character"
+msgstr "Герой"
+
+#: templates/dubbing/editor.html:113 templates/dubbing/usage.html:33
+msgid "Show"
+msgstr "Показать"
+
+#: templates/dubbing/editor.html:114
+msgid "all lines"
+msgstr "все реплики"
+
+#: templates/dubbing/editor.html:115
+msgid "to voice again"
+msgstr "нужно переозвучить"
+
+#: templates/dubbing/editor.html:118
+msgid "not dubbed"
+msgstr "без дубляжа"
+
+#: templates/dubbing/editor.html:127
+msgid "A character the cast missed"
+msgstr "Герой, которого нет в списке"
+
+#: templates/dubbing/editor.html:128
+msgid "Name"
+msgstr "Имя"
+
+#: templates/dubbing/editor.html:129
+msgid "Voice"
+msgstr "Голос"
+
+#: templates/dubbing/editor.html:129
+msgid "a child or unknown"
+msgstr "ребёнок или неизвестно"
+
+#: templates/dubbing/editor.html:130
+msgid "Add the character"
+msgstr "Добавить героя"
+
+#: templates/dubbing/editor.html:135
+msgid "Tools"
+msgstr "Инструменты"
+
+#: templates/dubbing/editor.html:136
+msgid "Selection: pick a line, drag it or its end"
+msgstr "Выделение: выбрать реплику, перетащить её или её край"
+
+#: templates/dubbing/editor.html:136
+msgid "Selection"
+msgstr "Выделение"
+
+#: templates/dubbing/editor.html:137
+msgid "Stretch: drag over the timeline to mark any part of the video"
+msgstr "Отрезок: протянуть по таймлайну и выделить любую часть видео"
+
+#: templates/dubbing/editor.html:138
+msgid "Razor: cut a line in two where you click"
+msgstr "Бритва: разрезать реплику на две в месте клика"
+
+#: templates/dubbing/editor.html:138
+msgid "Razor"
+msgstr "Бритва"
+
+#: templates/dubbing/editor.html:139
+msgid ""
+"Voice sample: click a line or drag a stretch, and the picked line is cloned "
+"from it"
+msgstr ""
+"Образец голоса: кликнуть по реплике или протянуть отрезок, с него клонируется"
+" выбранная реплика"
+
+#: templates/dubbing/editor.html:140
+msgid "New line: drag on a character's track where nobody was recognised"
+msgstr "Новая реплика: протянуть по дорожке героя там, где речь не распознана"
+
+#: templates/dubbing/editor.html:140
+msgid "New line"
+msgstr "Новая реплика"
+
+#: templates/dubbing/editor.html:141
+msgid "Hand: drag the timeline"
+msgstr "Рука: двигать таймлайн"
+
+#: templates/dubbing/editor.html:141
+msgid "Hand"
+msgstr "Рука"
+
+#: templates/dubbing/editor.html:142
+msgid "Zoom: click to come closer, Alt and click to step back"
+msgstr "Масштаб: клик приближает, клик с Alt отдаляет"
+
+#: templates/dubbing/editor.html:142
+msgid "Zoom"
+msgstr "Масштаб"
+
+#: templates/dubbing/editor.html:143
+msgid "Text: click a line to write its words"
+msgstr "Текст: кликнуть по реплике и написать её слова"
+
+#: templates/dubbing/editor.html:143
+msgid "Text"
+msgstr "Текст"
+
+#: templates/dubbing/editor.html:146
+msgid "Timeline"
+msgstr "Таймлайн"
+
+#: templates/dubbing/editor.html:148
+msgid "Sequence"
+msgstr "Монтаж"
+
+#: templates/dubbing/editor.html:150
+msgid "Follow the playback"
+msgstr "Следить за воспроизведением"
+
+#: templates/dubbing/editor.html:153
+msgid "Zoom out"
+msgstr "Мельче"
+
+#: templates/dubbing/editor.html:154
+msgid "Zoom in"
+msgstr "Крупнее"
+
+#: templates/dubbing/editor.html:155
+msgid "Whole video"
+msgstr "Всё видео"
+
+#: templates/dubbing/editor.html:161
+msgid "Original voice"
+msgstr "Голос оригинала"
+
+#: templates/dubbing/editor.html:164
+msgid "Music and effects"
+msgstr "Музыка и шумы"
+
+#: templates/dubbing/editor.html:170
+msgid "Level"
+msgstr "Уровень"
+
 #: templates/dubbing/studio.html:7 templates/dubbing/studio.html:14
 #: templates/dubbing/usage.html:7 templates/dubbing/usage.html:14
 msgid "Dubbing Studio"
 msgstr "Студия дубляжа"
 
-#: templates/dubbing/studio.html:8 templates/dubbing/studio.html:51
+#: templates/dubbing/studio.html:8 templates/dubbing/studio.html:61
 msgid "Pick a job on the left or start a new one"
 msgstr "Выберите задачу слева или создайте новую"
 
@@ -392,216 +1594,291 @@ msgstr "Ссылка"
 msgid "Video link (YouTube and others)"
 msgstr "Ссылка на видео (YouTube и др.)"
 
+#: templates/dubbing/studio.html:38
+msgid "Text of the lines"
+msgstr "Текст реплик"
+
 #: templates/dubbing/studio.html:39
+msgid "Our speech recognition"
+msgstr "Наше распознавание речи"
+
+#: templates/dubbing/studio.html:40
+msgid "The video's YouTube captions"
+msgstr "Субтитры YouTube"
+
+#: templates/dubbing/studio.html:41
+msgid ""
+"Both: two versions next to each other; the captions one is made when ours is "
+"done and reuses its work."
+msgstr ""
+"Оба варианта — две версии рядом; версия по субтитрам создаётся, когда наша "
+"готова, и берёт её готовую работу."
+
+#: templates/dubbing/studio.html:44
 msgid "Original language"
 msgstr "Язык оригинала"
 
-#: templates/dubbing/studio.html:40
+#: templates/dubbing/studio.html:45
 msgid "Translate into"
 msgstr "Перевести на"
 
-#: templates/dubbing/studio.html:41 templates/dubbing/studio.html:67
+#: templates/dubbing/studio.html:46
+msgid "Translation load"
+msgstr "Нагрузка на перевод"
+
+#: templates/dubbing/studio.html:48
+#, python-format
+msgid ""
+"A bigger part is translated faster. One language up, the others down; "
+"together 100 %%."
+msgstr ""
+"Чем больше доля, тем быстрее перевод. Один язык вверх, остальные вниз, вместе"
+" 100 %%."
+
+#: templates/dubbing/studio.html:49
+msgid "Equal parts"
+msgstr "Поровну"
+
+#: templates/dubbing/studio.html:51 templates/dubbing/studio.html:77
 msgid "Start the full cycle"
 msgstr "Запустить полный цикл"
 
-#: templates/dubbing/studio.html:45 templates/dubbing/usage.html:40
+#: templates/dubbing/studio.html:55 templates/dubbing/usage.html:40
 msgid "Jobs"
 msgstr "Задачи"
 
-#: templates/dubbing/studio.html:46 templates/dubbing/studio.html:64
+#: templates/dubbing/studio.html:56 templates/dubbing/studio.html:74
 msgid "none yet"
 msgstr "пока нет"
 
-#: templates/dubbing/studio.html:52
+#: templates/dubbing/studio.html:62
 msgid ""
 "Steps: fetch → voice apart from the background → speech recognition → who "
 "speaks when → lines and emotions → who is who → translation → voicing with "
 "the characters' voices → video with the dub. Independent steps and two jobs "
 "run side by side; a failed or stopped job resumes where it stopped."
 msgstr ""
-"Шаги: загрузка → голос отдельно от фона → распознавание → кто когда говорит "
-"→ реплики и эмоции → кто есть кто → перевод → озвучка голосами персонажей → "
+"Шаги: загрузка → голос отдельно от фона → распознавание → кто когда говорит →"
+" реплики и эмоции → кто есть кто → перевод → озвучка голосами персонажей → "
 "видео с дубляжом. Независимые шаги и две задачи идут одновременно; упавшую "
 "или остановленную задачу можно продолжить с того же места."
 
-#: templates/dubbing/studio.html:62
+#: templates/dubbing/studio.html:72
 msgid "queued"
 msgstr "в очереди"
 
-#: templates/dubbing/studio.html:62
+#: templates/dubbing/studio.html:72
 msgid "running"
 msgstr "идёт"
 
-#: templates/dubbing/studio.html:62
+#: templates/dubbing/studio.html:72
 msgid "done"
 msgstr "готово"
 
-#: templates/dubbing/studio.html:63
+#: templates/dubbing/studio.html:73
 msgid "failed"
 msgstr "ошибка"
 
-#: templates/dubbing/studio.html:63
+#: templates/dubbing/studio.html:73
 msgid "stopped"
 msgstr "остановлено"
 
-#: templates/dubbing/studio.html:63
+#: templates/dubbing/studio.html:73
 msgid "waiting"
 msgstr "ждёт"
 
-#: templates/dubbing/studio.html:64
+#: templates/dubbing/studio.html:74
 msgid "step"
 msgstr "шаг"
 
-#: templates/dubbing/studio.html:64
-msgid "of"
-msgstr "из"
-
-#: templates/dubbing/studio.html:64
+#: templates/dubbing/studio.html:74
 msgid "lines"
 msgstr "реплик"
 
-#: templates/dubbing/studio.html:65
+#: templates/dubbing/studio.html:75
 msgid "Stop"
 msgstr "Остановить"
 
-#: templates/dubbing/studio.html:65
+#: templates/dubbing/studio.html:75
 msgid "Resume where it stopped"
 msgstr "Продолжить с места остановки"
 
-#: templates/dubbing/studio.html:65
+#: templates/dubbing/studio.html:75
 msgid "Delete"
 msgstr "Удалить"
 
-#: templates/dubbing/studio.html:66
+#: templates/dubbing/studio.html:76
 msgid "Delete the job and its files?"
 msgstr "Удалить задачу и все её файлы?"
 
-#: templates/dubbing/studio.html:66
+#: templates/dubbing/studio.html:76
 msgid "Deleted"
 msgstr "Удалено"
 
-#: templates/dubbing/studio.html:67
+#: templates/dubbing/studio.html:77
 msgid "created"
 msgstr "создана"
 
-#: templates/dubbing/studio.html:67
+#: templates/dubbing/studio.html:77
 msgid "work"
 msgstr "работа"
 
-#: templates/dubbing/studio.html:68
+#: templates/dubbing/studio.html:78
 msgid "Uploading"
 msgstr "Загрузка"
 
-#: templates/dubbing/studio.html:68
+#: templates/dubbing/studio.html:78
 msgid "Creating…"
 msgstr "Создаю…"
 
-#: templates/dubbing/studio.html:68
+#: templates/dubbing/studio.html:78
 msgid "waiting in the queue…"
 msgstr "ждёт очереди…"
 
-#: templates/dubbing/studio.html:69
+#: templates/dubbing/studio.html:79
 msgid "Speech recognition"
 msgstr "Распознавание"
 
-#: templates/dubbing/studio.html:69
+#: templates/dubbing/studio.html:79
 msgid "Video or audio, up to"
 msgstr "Видео или аудио, до"
 
-#: templates/dubbing/studio.html:69
+#: templates/dubbing/studio.html:79
 msgid "GB"
 msgstr "ГБ"
 
-#: templates/dubbing/studio.html:70
+#: templates/dubbing/studio.html:80
 msgid "translation table"
 msgstr "таблица перевода"
 
-#: templates/dubbing/studio.html:70
+#: templates/dubbing/studio.html:80
 msgid "h"
 msgstr "ч"
 
-#: templates/dubbing/studio.html:70
+#: templates/dubbing/studio.html:80
 msgid "min"
 msgstr "мин"
 
-#: templates/dubbing/studio.html:70
-msgid "s"
-msgstr "с"
-
-#: templates/dubbing/studio.html:71
+#: templates/dubbing/studio.html:81
 msgid "requests"
 msgstr "запросы"
 
-#: templates/dubbing/studio.html:71
+#: templates/dubbing/studio.html:81
 msgid "prompt tokens"
 msgstr "токены запроса"
 
-#: templates/dubbing/studio.html:72
+#: templates/dubbing/studio.html:82
 msgid "completion tokens"
 msgstr "токены ответа"
 
-#: templates/dubbing/studio.html:72 templates/dubbing/usage.html:42
+#: templates/dubbing/studio.html:82 templates/dubbing/usage.html:42
 msgid "of them reasoning"
 msgstr "из них рассуждение"
 
-#: templates/dubbing/studio.html:72
+#: templates/dubbing/studio.html:82
 msgid "cost"
 msgstr "стоимость"
 
-#: templates/dubbing/studio.html:73
+#: templates/dubbing/studio.html:83
 msgid "Who is who"
 msgstr "Кто есть кто"
 
-#: templates/dubbing/studio.html:73
-msgid "Translation"
-msgstr "Перевод"
-
-#: templates/dubbing/studio.html:74
+#: templates/dubbing/studio.html:84
 msgid "Disk"
 msgstr "Диск"
 
-#: templates/dubbing/studio.html:74
+#: templates/dubbing/studio.html:84
 msgid "free"
 msgstr "свободно"
 
-#: templates/dubbing/studio.html:74
+#: templates/dubbing/studio.html:84
 msgid "results"
 msgstr "результаты"
 
-#: templates/dubbing/studio.html:75
+#: templates/dubbing/studio.html:85
 msgid "work files"
 msgstr "рабочие файлы"
 
-#: templates/dubbing/studio.html:75
+#: templates/dubbing/studio.html:85
 msgid "uploaded original"
 msgstr "исходник"
 
+#: templates/dubbing/studio.html:86
+msgid "YouTube captions"
+msgstr "субтитры YouTube"
+
+#: templates/dubbing/studio.html:86
+msgid "our recognition"
+msgstr "наше распознавание"
+
+#: templates/dubbing/studio.html:87
+msgid "Make a version by the YouTube captions"
+msgstr "Сделать версию по субтитрам YouTube"
+
+#: templates/dubbing/studio.html:88
+msgid "Text of the lines: from the YouTube captions"
+msgstr "Текст реплик: из субтитров YouTube"
+
+#: templates/dubbing/studio.html:89
+msgid "Text of the lines: our speech recognition"
+msgstr "Текст реплик: наше распознавание речи"
+
+#: templates/dubbing/studio.html:90
+msgid "Go to the version by the YouTube captions"
+msgstr "Перейти к версии по субтитрам YouTube"
+
+#: templates/dubbing/studio.html:91
+msgid "Go to the version with our speech recognition"
+msgstr "Перейти к версии с нашим распознаванием"
+
+#: templates/dubbing/studio.html:92
+msgid "Pick at least one: our speech recognition or the YouTube captions."
+msgstr ""
+"Выберите хотя бы один вариант: наше распознавание или субтитры YouTube."
+
+#: templates/dubbing/studio.html:93
+msgid "A version by the YouTube captions will be made when this job is done"
+msgstr "Версия по субтитрам YouTube будет создана, когда задача закончится"
+
+#: templates/dubbing/studio.html:94
 msgid "original"
 msgstr "оригинал"
 
-#: templates/dubbing/studio.html:76
+#: templates/dubbing/studio.html:94
+msgid "load"
+msgstr "нагрузка"
+
+#: templates/dubbing/studio.html:94
+msgid "requests at once"
+msgstr "запросов"
+
+#: templates/dubbing/studio.html:95
 msgid "KB"
 msgstr "КБ"
 
-#: templates/dubbing/studio.html:76
+#: templates/dubbing/studio.html:95
 msgid "MB"
 msgstr "МБ"
 
-#: templates/dubbing/studio.html:76
+#: templates/dubbing/studio.html:95
 msgid "TB"
 msgstr "ТБ"
 
-#: templates/dubbing/studio.html:77
+#: templates/dubbing/studio.html:96
 msgid "dubbing jobs"
 msgstr "задачи студии"
 
-#: templates/dubbing/studio.html:77
+#: templates/dubbing/studio.html:96
 msgid "left by deleted jobs"
 msgstr "от удалённых задач"
 
-#: templates/dubbing/studio.html:77
+#: templates/dubbing/studio.html:96
 msgid "other"
 msgstr "прочее"
+
+#: templates/dubbing/studio.html:97
+msgid "Open the editor"
+msgstr "Открыть редактор"
 
 #: templates/dubbing/usage.html:8 templates/dubbing/usage.html:62
 msgid ""
@@ -630,10 +1907,6 @@ msgstr "С"
 #: templates/dubbing/usage.html:32
 msgid "To"
 msgstr "По"
-
-#: templates/dubbing/usage.html:33
-msgid "Show"
-msgstr "Показать"
 
 #: templates/dubbing/usage.html:34
 msgid "Download CSV"
@@ -667,108 +1940,55 @@ msgstr "За этот период расхода LLM нет."
 msgid "To show the cost, set the prices per million tokens in"
 msgstr "Чтобы видеть стоимость, задайте цены за миллион токенов в"
 
-#: views.py:84
+#: views.py:116
 msgid "Stop the job first."
 msgstr "Сначала остановите задачу."
 
-#: views.py:97
-msgid "cancelled"
-msgstr "остановлено"
-
-#: views.py:108
-msgid "The job is already queued or running."
-msgstr "Задача уже в очереди или выполняется."
-
-#: views.py:110
-msgid "The job is finished."
-msgstr "Задача уже завершена."
-
-msgid "YouTube captions"
-msgstr "субтитры YouTube"
-
-msgid "Text from the video's captions"
-msgstr "Текст из субтитров видео"
-
-msgid "The lines' text comes from the site's captions (YouTube) instead of our speech recognition"
-msgstr "Текст реплик берётся из субтитров сайта (YouTube), а не из нашего распознавания"
-
-msgid "Version of"
-msgstr "Версия задачи"
-
-msgid "The job this one redoes in another way; its work (audio, recognition, speakers) is reused"
-msgstr "Задача, которую эта переделывает иначе; её работа (звук, распознавание, говорящие) используется повторно"
-
-msgid "Captions can be used for YouTube links only."
-msgstr "Субтитры доступны только для ссылок YouTube."
-
+#: views.py:133 views.py:249
 msgid "Wait until the job is finished."
 msgstr "Дождитесь окончания задачи."
 
-msgid "Also a version by the YouTube captions"
-msgstr "Ещё версия по субтитрам YouTube"
+#: views.py:145
+msgid "Name the steps."
+msgstr "Укажите шаги."
 
-msgid "When the job is done, a version with the lines' text from the video's YouTube captions is made next to it"
-msgstr "Когда задача готова, рядом создаётся её версия с текстом реплик из субтитров YouTube"
+#: views.py:150
+msgid "Speech is recognised in a stretch of the timeline, not in lines."
+msgstr "Речь распознаётся на отрезке таймлайна, а не в репликах."
 
-msgid "A version by the YouTube captions will be made when this job is done"
-msgstr "Версия по субтитрам YouTube будет создана, когда задача закончится"
+#: views.py:152 views.py:154 views.py:213 views.py:215
+msgid "Name the lines."
+msgstr "Укажите реплики."
 
+#: views.py:159 views.py:161
+msgid "Mark the stretch."
+msgstr "Выделите отрезок."
+
+#: views.py:163
+#, python-format
+msgid "Speech is recognised again in at most %(n)s minutes at once."
+msgstr "За один раз речь распознаётся заново не более чем на %(n)s мин."
+
+#: views.py:209
+msgid "The editor is not ready yet."
+msgstr "Редактор ещё не готов."
+
+#: views.py:222
+msgid "Name the line and its take."
+msgstr "Укажите реплику и её дубль."
+
+#: views.py:233
+msgid "cancelled"
+msgstr "остановлено"
+
+#: views.py:251
 msgid "A version by the YouTube captions already exists."
 msgstr "Версия по субтитрам YouTube уже есть."
 
-msgid "Text of the lines"
-msgstr "Текст реплик"
+#: views.py:259
+msgid "The job is already queued or running."
+msgstr "Задача уже в очереди или выполняется."
 
-msgid "Our speech recognition"
-msgstr "Наше распознавание речи"
-
-msgid "The video's YouTube captions"
-msgstr "Субтитры YouTube"
-
-msgid "Both: two versions next to each other; the captions one is made when ours is done and reuses its work."
-msgstr "Оба варианта — две версии рядом; версия по субтитрам создаётся, когда наша готова, и берёт её готовую работу."
-
-msgid "our recognition"
-msgstr "наше распознавание"
-
-msgid "Make a version by the YouTube captions"
-msgstr "Сделать версию по субтитрам YouTube"
-
-msgid "Text of the lines: from the YouTube captions"
-msgstr "Текст реплик: из субтитров YouTube"
-
-msgid "Text of the lines: our speech recognition"
-msgstr "Текст реплик: наше распознавание речи"
-
-msgid "Go to the version by the YouTube captions"
-msgstr "Перейти к версии по субтитрам YouTube"
-
-msgid "Go to the version with our speech recognition"
-msgstr "Перейти к версии с нашим распознаванием"
-
-msgid "Pick at least one: our speech recognition or the YouTube captions."
-msgstr "Выберите хотя бы один вариант: наше распознавание или субтитры YouTube."
-
-msgid "Translation load"
-msgstr "Нагрузка на перевод"
-
-msgid "A bigger part is translated faster. One language up, the others down; together 100 %%."
-msgstr "Чем больше доля, тем быстрее перевод. Один язык вверх, остальные вниз, вместе 100 %%."
-
-msgid "Equal parts"
-msgstr "Поровну"
-
-msgid "load"
-msgstr "нагрузка"
-
-msgid "requests at once"
-msgstr "запросов"
-
-msgid "Translation load by language, %"
-msgstr "Нагрузка на перевод по языкам, %"
-
-msgid "Each target language's part of the LLM requests, 100 in all; empty: equal parts"
-msgstr "Доля каждого языка в запросах к ИИ, всего 100; пусто — поровну"
-
-msgid "Give every target language its part of the load, 100 % in all."
-msgstr "Укажите долю нагрузки для каждого языка, вместе 100 %."
+#: views.py:261
+msgid "The job is finished."
+msgstr "Задача уже завершена."

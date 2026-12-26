@@ -5,28 +5,33 @@ from pathlib import Path
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
-from django.shortcuts import render
+from django.http import Http404
+from django.shortcuts import get_object_or_404, render
 from django.utils.translation import gettext as _
 
 import boto3
 from botocore.config import Config
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from . import host
+from . import editing, host
+from .editor_texts import TEXTS
 from .languages import SOURCE_LANGUAGES, TARGET_LANGUAGES, asr_for
-from .models import Job, JobStep
+from .models import Editor, Job, JobStep
 from .realtime import notify
 from .runner import ensure_steps
 from .serializers import (
+    LINE_ID,
     UPLOAD_PREFIX,
+    EditorSerializer,
     JobCreateSerializer,
     JobDetailSerializer,
     JobListSerializer,
     UploadRequestSerializer,
+    clean_edits,
 )
 from .tasks import enqueue
 from .versions import captions_child, make_captions_version
@@ -42,6 +47,27 @@ def studio(request):
         "extensions": settings.DUBBING_UPLOAD_EXTENSIONS,
     }
     return render(request, "dubbing/studio.html", {"studio_config": langs})
+
+
+@login_required
+def editor_page(request, uid, lang):
+    """The editor of one language of a finished job: a timeline of who says what, the voice each line was cloned
+    from, and the tools to change them (templates/dubbing/editor.html; the data comes over the API)."""
+    jobs = Job.objects.all() if request.user.is_staff else Job.objects.filter(owner=request.user)
+    job = get_object_or_404(jobs, uid=uid)
+    if lang not in job.target_langs:
+        raise Http404
+    names = dict(TARGET_LANGUAGES)
+    config = {
+        "uid": str(job.uid),
+        "lang": lang,
+        "lang_name": str(names.get(lang, lang)),
+        "src_lang": job.src_lang,
+        "title": job.title or job.source_url or str(job.uid),
+        "langs": [{"code": c, "name": str(names.get(c, c))} for c in job.target_langs],
+    }
+    texts = {k: str(v) for k, v in TEXTS.items()}
+    return render(request, "dubbing/editor.html", {"editor_config": config, "editor_texts": texts})
 
 
 class JobViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.DestroyModelMixin, viewsets.GenericViewSet):
@@ -92,8 +118,112 @@ class JobViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Destro
             out.file.delete(save=False)
         if instance.source_file:
             instance.source_file.delete(save=False)
+        if instance.editors.exists():
+            editing.delete_files(instance)
         notify(instance, deleted=True)
         instance.delete()  # the GPU worker removes the job's work folder on the host within a minute (host.py)
+
+    # ------------------------------------------------------------------ the editor of a finished dub
+    def _editor(self, lang, create=False):
+        job = self.get_object()
+        if lang not in job.target_langs:
+            raise NotFound
+        if create:
+            if job.state != Job.State.DONE:
+                raise ValidationError(_("Wait until the job is finished."))
+            return Editor.objects.select_related("job").get_or_create(job=job, lang=lang)[0]
+        editor = Editor.objects.select_related("job").filter(job=job, lang=lang).first()
+        if editor is None:
+            raise NotFound
+        return editor
+
+    @staticmethod
+    def _redo(data) -> dict:
+        """What a `redo` request names, checked: the steps in the studio's order and the part they are for."""
+        steps = data.get("steps")
+        if not isinstance(steps, list) or not steps or not set(steps) <= set(editing.REDO):
+            raise ValidationError({"steps": _("Name the steps.")})
+        steps = [s for s in editing.REDO if s in steps]
+        lines = data.get("lines")
+        if lines is not None:
+            if "hear" in steps:
+                raise ValidationError({"steps": _("Speech is recognised in a stretch of the timeline, not in lines.")})
+            if not isinstance(lines, list) or not lines or len(lines) > editing.MAX_LINES:
+                raise ValidationError({"lines": _("Name the lines.")})
+            if not all(isinstance(i, str) and LINE_ID.match(i) for i in lines):
+                raise ValidationError({"lines": _("Name the lines.")})
+            return {"steps": steps, "lines": list(dict.fromkeys(lines))}
+        try:
+            start, end = round(float(data["start"]), 2), round(float(data["end"]), 2)
+        except (KeyError, TypeError, ValueError):
+            raise ValidationError({"start": _("Mark the stretch.")}) from None
+        if start < 0 or end - start < 0.3:
+            raise ValidationError({"start": _("Mark the stretch.")})
+        if "hear" in steps and end - start > editing.HEAR_MAX_S:
+            limit = _("Speech is recognised again in at most %(n)s minutes at once.")
+            raise ValidationError({"start": limit % {"n": editing.HEAR_MAX_S // 60}})
+        return {"steps": steps, "start": start, "end": end}
+
+    @action(detail=True, methods=["get", "patch"], url_path=r"editor/(?P<lang>[a-z]{2,3})")
+    def editor(self, request, uid=None, lang=None):
+        """GET: the editor of this language. PATCH {"edits": {...}, "revision": n}: save what the person changed
+        (n = the revision the page has; another tab saved meanwhile: 409 with the editor as it is now)."""
+        editor = self._editor(lang)
+        if request.method == "PATCH":
+            edits = clean_edits(request.data.get("edits"))
+            with transaction.atomic():
+                e = Editor.objects.select_for_update().get(pk=editor.pk)
+                if request.data.get("revision") is not None and request.data["revision"] != e.revision:
+                    editor.refresh_from_db()
+                    return Response(EditorSerializer(editor).data, status=status.HTTP_409_CONFLICT)
+                e.edits, e.revision, e.dirty = edits, e.revision + 1, True
+                e.save(update_fields=["edits", "revision", "dirty", "updated_at"])
+            editor.refresh_from_db()
+            editing.notify_editor(editor)
+        return Response(EditorSerializer(editor).data)
+
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path=r"editor/(?P<lang>[a-z]{2,3})/(?P<verb>open|prepare|voice|place|take|redo|build)",
+    )
+    def editor_do(self, request, uid=None, lang=None, verb=None):
+        """What the person asks the GPU host to do (editing.py):
+        open - the editor, made ready on first use; prepare - its files again; voice {"lines": [...]} - these lines
+        voiced again with the changes; place {"lines": [...]} - put in the mix again (moved, louder);
+        take {"line": "L012", "n": 2} - the line back to an earlier take; build - the video with all of it;
+        redo {"steps": ["hear", "who", "translate", "voice"], "start": 61.2, "end": 75.0} (or "lines": [...]) - the
+        studio's own steps again for a stretch of the timeline or the lines named: recognise the speech there (a
+        stretch only), find who says each line by the voice, translate, voice."""
+        editor = self._editor(lang, create=True)
+        waiting = {q["action"] for q in editor.queue}
+        if verb == "open":
+            if editor.state in (Editor.State.NEW, Editor.State.FAILED) and "prepare" not in waiting:
+                editor = editing.ask(editor, "prepare")
+            return Response(EditorSerializer(editor).data)
+        if verb == "prepare":
+            if "prepare" not in waiting:
+                editor = editing.ask(editor, "prepare")
+            return Response(EditorSerializer(editor).data)
+        if editor.state != Editor.State.READY:
+            raise ValidationError(_("The editor is not ready yet."))
+        if verb in ("voice", "place"):
+            lines = request.data.get("lines")
+            if not isinstance(lines, list) or not lines or len(lines) > editing.MAX_LINES:
+                raise ValidationError({"lines": _("Name the lines.")})
+            if not all(isinstance(i, str) and LINE_ID.match(i) for i in lines):
+                raise ValidationError({"lines": _("Name the lines.")})
+            editor = editing.ask(editor, verb, lines=list(dict.fromkeys(lines)))
+        elif verb == "redo":
+            editor = editing.ask(editor, "redo", **self._redo(request.data))
+        elif verb == "take":
+            line, n = request.data.get("line"), request.data.get("n")
+            if not isinstance(line, str) or not LINE_ID.match(line) or not isinstance(n, int) or not 1 <= n <= 999:
+                raise ValidationError({"line": _("Name the line and its take.")})
+            editor = editing.ask(editor, "take", line=line, n=n)
+        elif "build" not in {q["action"] for q in editor.queue if not q.get("running")}:
+            editor = editing.ask(editor, "build")
+        return Response(EditorSerializer(editor).data)
 
     @action(detail=True, methods=["post"])
     def cancel(self, request, uid=None):

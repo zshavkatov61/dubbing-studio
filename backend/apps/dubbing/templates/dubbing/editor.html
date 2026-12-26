@@ -1,0 +1,185 @@
+{% load i18n %}<!doctype html>
+{% get_current_language as LANG %}
+<html lang="{{ LANG }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="csrf" content="{{ csrf_token }}">
+<title>{% translate "Editor" %}: {{ editor_config.title }}</title>
+<meta name="description" content="{% translate "Hear any line of the dub against the original, change its words, its character or its voice, and build the video again" %}">
+{% include "dubbing/_editor_styles.html" %}
+</head>
+<body>
+<div class="app" id="app">
+  <header class="top">
+    <a class="top__home" href="{% url 'dubbing:studio' %}#{{ editor_config.uid }}" title="{% translate "Dubbing Studio: back to the jobs" %}"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M3 9.5 10 3l7 6.5V17h-4.5v-5h-5v5H3z" fill="currentColor"/></svg><span class="visually-hidden">{% translate "Dubbing Studio: back to the jobs" %}</span></a>
+    <nav class="top__tabs" aria-label="{% translate "Workspace" %}">
+      <a class="top__tab" href="{% url 'dubbing:studio' %}">{% translate "Import" %}</a>
+      <span class="top__tab is-on" aria-current="page">{% translate "Editing" %}</span>
+      <button class="top__tab" id="bExport" type="button" aria-expanded="false" aria-controls="export">{% translate "Export" %}</button>
+    </nav>
+    <h1 class="top__title" title="{{ editor_config.title }}">{{ editor_config.title }}</h1>
+    <div class="top__right">
+      <nav class="tabs2" aria-label="{% translate "Language of the dub" %}">{% for l in editor_config.langs %}<a href="{% url 'dubbing:editor' uid=editor_config.uid lang=l.code %}"{% if l.code == editor_config.lang %} class="is-on" aria-current="page"{% endif %}>{{ l.name }}</a>{% endfor %}</nav>
+      <button class="tb" id="bUndo" type="button" title="{% translate "Undo" %} (Ctrl+Z)"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M7 5 3.5 8.5 7 12M4 8.5h7.5a4 4 0 0 1 0 8H8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="visually-hidden">{% translate "Undo" %}</span></button>
+      <button class="tb" id="bRedo" type="button" title="{% translate "Redo" %} (Ctrl+Shift+Z)"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M13 5l3.5 3.5L13 12M16 8.5H8.5a4 4 0 0 0 0 8H12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="visually-hidden">{% translate "Redo" %}</span></button>
+      <span class="top__user">{{ request.user.get_username }}</span>
+    </div>
+    <div class="pop" id="export" hidden>
+      <p class="said" id="buildNote"></p>
+      <div class="row2">
+        <button class="btn2 btn2--main" id="bBuild" type="button" disabled>{% translate "Build the video" %}</button>
+        <button class="btn2" id="bVoiceAll" type="button" disabled>{% translate "Voice the changed lines" %}</button>
+      </div>
+      <h2 class="sec__h">{% translate "Files of this language" %}</h2>
+      <ul id="outs"></ul>
+    </div>
+  </header>
+
+  <section class="gate" id="gate" aria-live="polite">
+    <p class="gate__head">{% translate "Preparing the editor" %}</p>
+    <div class="skel" aria-hidden="true"><span></span><span></span><span></span></div>
+  </section>
+
+  <main class="ws" id="work" hidden>
+    <div class="ws__top">
+      <section class="panel" aria-label="{% translate "Source" %}">
+        <div class="tabs2" role="tablist" id="srcTabs">
+          <button type="button" role="tab" data-tab="orig" aria-selected="true">{% translate "Source" %}</button>
+          <button type="button" role="tab" data-tab="sample" aria-selected="false">{% translate "Voice sample" %}</button>
+          <button type="button" role="tab" data-tab="takes" aria-selected="false">{% translate "Takes" %}</button>
+          <button type="button" role="tab" data-tab="meta" aria-selected="false">{% translate "Details" %}</button>
+        </div>
+        <div class="body2" id="srcBody"></div>
+      </section>
+      <div class="split split--v" data-split="left" role="separator" aria-orientation="vertical"></div>
+      <section class="panel" aria-label="{% translate "Program" %}">
+        <div class="tabs2"><span class="is-on">{% translate "Program" %}: {{ editor_config.lang_name }}</span></div>
+        <div class="monitor" id="monitor">
+          <video id="vid" playsinline preload="metadata" muted></video>
+          <audio id="aBg" preload="auto" crossorigin="anonymous"></audio>
+          <audio id="aVo" preload="auto" crossorigin="anonymous"></audio>
+        </div>
+        <div class="mon__bar">
+          <span class="tc" id="tc">00:00.0</span>
+          <div class="seg2" id="prog" role="group" aria-label="{% translate "What is heard" %}">
+            <button type="button" data-p="dub" class="on" aria-pressed="true">{% translate "Dub" %}</button>
+            <button type="button" data-p="orig" aria-pressed="false">{% translate "Original" %}</button>
+          </div>
+          <label class="chk"><input type="checkbox" id="loop"> {% translate "Repeat" %}</label>
+          <span class="grow"></span>
+          <span class="tc tc--dur" id="tcDur">00:00</span>
+        </div>
+        <div class="scrub"><canvas id="cScrub" aria-hidden="true"></canvas></div>
+        <div class="transport" role="group" aria-label="{% translate "Playback" %}">
+          <button class="tb" id="bIn" type="button" title="{% translate "Start of the stretch here" %} (I)"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M12 3.5c-2 0-3 .8-3 2.5v2c0 1.200-.7 2-2 2 1.300 0 2 .8 2 2v2c0 1.700 1 2.500 3 2.500" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span class="visually-hidden">{% translate "Start of the stretch here" %}</span></button>
+          <button class="tb" id="bOut" type="button" title="{% translate "End of the stretch here" %} (O)"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M8 3.5c2 0 3 .8 3 2.5v2c0 1.200.7 2 2 2-1.300 0-2 .8-2 2v2c0 1.700-1 2.500-3 2.500" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span class="visually-hidden">{% translate "End of the stretch here" %}</span></button>
+          <button class="tb" id="bClear" type="button" title="{% translate "Clear the stretch" %} (X)"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M6 6l8 8M14 6l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span class="visually-hidden">{% translate "Clear the stretch" %}</span></button>
+          <i class="tb__sep"></i>
+          <button class="tb" id="bToIn" type="button" title="{% translate "To the start of the stretch" %}"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M5 4h1.800v12H5zM15 4 8 10l7 6z" fill="currentColor"/></svg><span class="visually-hidden">{% translate "To the start of the stretch" %}</span></button>
+          <button class="tb" id="bPrev" type="button" title="{% translate "Previous line" %} (↑)"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M10 4 3 10l7 6zM17 4l-7 6 7 6z" fill="currentColor"/></svg><span class="visually-hidden">{% translate "Previous line" %}</span></button>
+          <button class="tb" id="bBack" type="button" title="{% translate "A second back" %} (←)"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M13 4 6 10l7 6zM14.200 4H16v12h-1.800z" fill="currentColor"/></svg><span class="visually-hidden">{% translate "A second back" %}</span></button>
+          <button class="tb tb--play" id="bPlay" type="button"></button>
+          <button class="tb" id="bFwd" type="button" title="{% translate "A second on" %} (→)"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M7 4l7 6-7 6zM4 4h1.800v12H4z" fill="currentColor"/></svg><span class="visually-hidden">{% translate "A second on" %}</span></button>
+          <button class="tb" id="bNext" type="button" title="{% translate "Next line" %} (↓)"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M3 4l7 6-7 6zM10 4l7 6-7 6z" fill="currentColor"/></svg><span class="visually-hidden">{% translate "Next line" %}</span></button>
+          <button class="tb" id="bToOut" type="button" title="{% translate "To the end of the stretch" %}"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M13.200 4H15v12h-1.800zM5 4l7 6-7 6z" fill="currentColor"/></svg><span class="visually-hidden">{% translate "To the end of the stretch" %}</span></button>
+          <i class="tb__sep"></i>
+          <button class="tb" id="bPlayRange" type="button" title="{% translate "Play the stretch or the line" %} (Enter)"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M5 4H3v12h2M15 4h2v12h-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 6.500l5.500 3.500L8 13.500z" fill="currentColor"/></svg><span class="visually-hidden">{% translate "Play the stretch or the line" %}</span></button>
+          <button class="tb" id="bAB" type="button" title="{% translate "Switch the original and the dub" %} (B)"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M3 15l3-10 3 10M4.200 11.500h3.600M12 5v10h2.500a2.500 2.500 0 0 0 0-5H12h2a2.500 2.500 0 0 0 0-5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="visually-hidden">{% translate "Switch the original and the dub" %}</span></button>
+        </div>
+      </section>
+      <div class="split split--v" data-split="right" role="separator" aria-orientation="vertical"></div>
+      <section class="panel" aria-label="{% translate "Properties" %}">
+        <div class="tabs2" role="tablist" id="propTabs">
+          <button type="button" role="tab" data-tab="line" aria-selected="true">{% translate "Properties" %}</button>
+          <button type="button" role="tab" data-tab="range" aria-selected="false">{% translate "Stretch" %}</button>
+        </div>
+        <div class="body2" id="propBody"></div>
+      </section>
+    </div>
+    <div class="split split--h" data-split="top" role="separator" aria-orientation="horizontal"></div>
+    <div class="ws__low">
+      <section class="panel" aria-label="{% translate "Project" %}">
+        <div class="tabs2" role="tablist" id="projTabs">
+          <button type="button" role="tab" data-tab="lines" aria-selected="true">{% translate "Lines" %}</button>
+          <button type="button" role="tab" data-tab="cast" aria-selected="false">{% translate "Characters" %}</button>
+          <button type="button" role="tab" data-tab="notes" aria-selected="false" id="tabNotes">{% translate "To check" %}</button>
+        </div>
+        <div class="body2" id="paneLines">
+          <div class="sift2">
+            <input class="in" id="fText" name="q" type="search" autocomplete="off" placeholder="{% translate "Search the words" %}" aria-label="{% translate "Search the words" %}">
+            <select class="in" id="fWho" name="who" aria-label="{% translate "Character" %}"></select>
+            <div class="sift2__count"><span id="fCount"></span>
+              <select class="in" id="fWhat" name="what" aria-label="{% translate "Show" %}">
+                <option value="">{% translate "all lines" %}</option>
+                <option value="stale">{% translate "to voice again" %}</option>
+                <option value="unclear">{% translate "unclear" %}</option>
+                <option value="edited">{% translate "edited" %}</option>
+                <option value="kept">{% translate "not dubbed" %}</option>
+              </select></div>
+          </div>
+          <div class="rows2" id="rows"></div>
+        </div>
+        <div class="body2" id="paneCast" hidden>
+          <div class="bins" id="bins"></div>
+          <div id="castOne"></div>
+          <form class="sec" id="newCast">
+            <h2 class="sec__h">{% translate "A character the cast missed" %}</h2>
+            <input class="in" id="ncName" name="name" type="text" autocomplete="off" maxlength="60" placeholder="{% translate "Name" %}" aria-label="{% translate "Name" %}">
+            <div class="row2"><select class="in grow" id="ncGender" name="gender" aria-label="{% translate "Voice" %}"><option value="man">{% translate "a man" %}</option><option value="woman">{% translate "a woman" %}</option><option value="">{% translate "a child or unknown" %}</option></select>
+              <button class="btn2" type="submit">{% translate "Add the character" %}</button></div>
+          </form>
+        </div>
+      </section>
+      <div class="split split--v" data-split="proj" role="separator" aria-orientation="vertical"></div>
+      <div class="panel p-tools" id="tools" role="toolbar" aria-orientation="vertical" aria-label="{% translate "Tools" %}">
+        <button class="tool" type="button" data-tool="select" aria-pressed="true" title="{% translate "Selection: pick a line, drag it or its end" %} (V)"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M5 2.500v13l3.300-3 2.200 5 2-.900-2.200-4.900H15z" fill="currentColor"/></svg><span class="visually-hidden">{% translate "Selection" %}</span></button>
+        <button class="tool" type="button" data-tool="range" aria-pressed="false" title="{% translate "Stretch: drag over the timeline to mark any part of the video" %} (R)"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M6 4H3.500v12H6M14 4h2.500v12H14M7.500 10h5M10.500 8l2 2-2 2M9.500 8l-2 2 2 2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="visually-hidden">{% translate "Stretch" %}</span></button>
+        <button class="tool" type="button" data-tool="razor" aria-pressed="false" title="{% translate "Razor: cut a line in two where you click" %} (C)"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M3.500 13.500 12 5l3 3-8.500 8.500h-3zM10 7l3 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg><span class="visually-hidden">{% translate "Razor" %}</span></button>
+        <button class="tool" type="button" data-tool="pick" aria-pressed="false" title="{% translate "Voice sample: click a line or drag a stretch, and the picked line is cloned from it" %} (E)"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M12.500 4.500 15.500 7.500M11 6l3 3-6.500 6.500-3.500 1 1-3.500zM13.500 3.500a1.400 1.400 0 0 1 2-0l1 1a1.400 1.400 0 0 1 0 2L15 8l-3-3z" fill="none" stroke="currentColor" stroke-width="1.400" stroke-linejoin="round"/></svg><span class="visually-hidden">{% translate "Voice sample" %}</span></button>
+        <button class="tool" type="button" data-tool="add" aria-pressed="false" title="{% translate "New line: drag on a character's track where nobody was recognised" %} (P)"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M3 6.500h14v7H3zM10 8.200v3.600M8.200 10h3.600" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="visually-hidden">{% translate "New line" %}</span></button>
+        <button class="tool" type="button" data-tool="hand" aria-pressed="false" title="{% translate "Hand: drag the timeline" %} (H)"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M7 10.500V5.200a1.200 1.200 0 0 1 2.400 0V9.500V4.200a1.200 1.200 0 0 1 2.400 0V9.500V5.200a1.200 1.200 0 0 1 2.400 0v6.300c0 3.200-2 5.500-5 5.500-2.400 0-3.800-1.300-5-3.700L3 10.800c-.500-1.200 1.100-2 1.900-.900L7 12.500" fill="none" stroke="currentColor" stroke-width="1.400" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="visually-hidden">{% translate "Hand" %}</span></button>
+        <button class="tool" type="button" data-tool="zoom" aria-pressed="false" title="{% translate "Zoom: click to come closer, Alt and click to step back" %} (Z)"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="8.500" cy="8.500" r="5" fill="none" stroke="currentColor" stroke-width="1.600"/><path d="M12.300 12.300 17 17" stroke="currentColor" stroke-width="1.800" stroke-linecap="round"/></svg><span class="visually-hidden">{% translate "Zoom" %}</span></button>
+        <button class="tool" type="button" data-tool="text" aria-pressed="false" title="{% translate "Text: click a line to write its words" %} (T)"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M4.500 6.500v-2h11v2M10 4.500v11M7.500 15.500h5" fill="none" stroke="currentColor" stroke-width="1.600" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="visually-hidden">{% translate "Text" %}</span></button>
+      </div>
+      <i class="split split--gap"></i>
+      <section class="panel tl" id="tl" data-tool="select" aria-label="{% translate "Timeline" %}">
+        <div class="tl__bar">
+          <span class="tabs2"><span class="is-on">{% translate "Sequence" %}: {{ editor_config.lang_name }}</span></span>
+          <span class="tc" id="tcTl">00:00.0</span>
+          <label class="chk"><input type="checkbox" id="follow" checked> {% translate "Follow the playback" %}</label>
+          <span class="tl__note" id="tlNote" role="status"></span>
+          <span class="grow"></span>
+          <button class="tb" id="zoomOut" type="button" title="{% translate "Zoom out" %} (−)"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="8.500" cy="8.500" r="5" fill="none" stroke="currentColor" stroke-width="1.600"/><path d="M12.300 12.300 17 17M6.500 8.500h4" stroke="currentColor" stroke-width="1.600" stroke-linecap="round"/></svg><span class="visually-hidden">{% translate "Zoom out" %}</span></button>
+          <button class="tb" id="zoomIn" type="button" title="{% translate "Zoom in" %} (+)"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="8.500" cy="8.500" r="5" fill="none" stroke="currentColor" stroke-width="1.600"/><path d="M12.300 12.300 17 17M6.500 8.500h4M8.500 6.500v4" stroke="currentColor" stroke-width="1.600" stroke-linecap="round"/></svg><span class="visually-hidden">{% translate "Zoom in" %}</span></button>
+          <button class="btn2" id="zoomFit" type="button">{% translate "Whole video" %}</button>
+        </div>
+        <div class="tl__scroll" id="tlScroll" tabindex="0">
+          <div class="tl__inner" id="tlInner">
+            <div class="tl__row tl__row--ruler"><div class="th"><span class="th__id"></span><span class="th__name" id="tlCount"></span></div><div class="tl__lane"><canvas id="cRuler"></canvas></div></div>
+            <div class="tl__row tl__row--video"><div class="th"><span class="th__id">V1</span><span class="th__name">{% translate "Video" %}</span></div><div class="tl__lane"><div class="bed bed--video" id="vClip"></div><div class="tl__range" hidden></div></div></div>
+            <div class="tl__row tl__row--wave is-o" data-track="orig"><div class="th"><span class="th__id">A1</span><span class="th__name">{% translate "Original voice" %}</span><span class="th__ms"><button type="button" data-ms="m" aria-pressed="false" title="{% translate "Mute this track while listening" %}">M</button></span></div><div class="tl__lane"><canvas id="cOrig"></canvas><div class="tl__range" hidden></div></div></div>
+            <div class="tl__row tl__row--wave is-d" data-track="dub"><div class="th"><span class="th__id">A2</span><span class="th__name">{% translate "Dub" %}</span><span class="th__ms"><button type="button" data-ms="m" aria-pressed="false" title="{% translate "Mute this track while listening" %}">M</button></span></div><div class="tl__lane"><canvas id="cDub"></canvas><div class="tl__range" hidden></div></div></div>
+            <div id="tlRows"></div>
+            <div class="tl__row tl__row--bed" data-track="bed"><div class="th"><span class="th__id">A3</span><span class="th__name">{% translate "Music and effects" %}</span><span class="th__ms"><button type="button" data-ms="m" aria-pressed="false" title="{% translate "Mute this track while listening" %}">M</button></span></div><div class="tl__lane"><div class="bed">{% translate "Music and effects" %}</div><div class="tl__range" hidden></div></div></div>
+            <div class="tl__playhead" id="ph"></div>
+          </div>
+        </div>
+      </section>
+      <i class="split split--gap"></i>
+      <section class="panel p-meters" aria-label="{% translate "Level" %}"><canvas id="cMeter" aria-hidden="true"></canvas></section>
+    </div>
+  </main>
+
+  <footer class="status2">
+    <span id="hint"></span>
+    <span class="grow"></span>
+    <span id="saved"></span>
+    <span id="status" role="status" aria-live="polite"></span>
+  </footer>
+</div>
+{{ editor_config|json_script:"cfg" }}
+{{ editor_texts|json_script:"i18n" }}
+<script>{% include "dubbing/js/editor.js" %}</script>
+</body>
+</html>

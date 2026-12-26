@@ -69,7 +69,7 @@ a.wordmark:hover { text-decoration: underline; text-decoration-color: var(--colo
 .btn--small { min-height: 32px; margin-top: var(--space-sm); padding: 0 var(--space-sm); font-size: var(--text-sm); }
 .job__caps { color: var(--color-accent); }
 .job__ours { color: var(--color-ink-2); }
-.kind { display: inline-block; margin: 0 0 var(--space-xs); padding: 2px var(--space-xs); border-radius: 4px; font-size: var(--text-sm); color: var(--color-ink-2); background: color-mix(in oklch, var(--color-ink-2) 14%, transparent); }
+.kind { display: inline-block; margin: 0 0 var(--space-xs); padding: var(--space-3xs) var(--space-xs); border-radius: 4px; font-size: var(--text-sm); color: var(--color-ink-2); background: color-mix(in oklch, var(--color-ink-2) 14%, transparent); }
 .kind--caps { color: var(--color-accent-ink); background: var(--color-accent); }
 
 /* buttons */

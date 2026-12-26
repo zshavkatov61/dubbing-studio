@@ -94,7 +94,9 @@ const T = {
   source: "{% translate 'original' %}", load: "{% translate 'load' %}", atOnce: "{% translate 'requests at once' %}",
   kb: "{% translate 'KB' %}", mb: "{% translate 'MB' %}", tb: "{% translate 'TB' %}",
   studioData: "{% translate 'dubbing jobs' %}", orphans: "{% translate 'left by deleted jobs' %}", other: "{% translate 'other' %}",
+  editor: "{% translate 'Open the editor' %}",
 };
+const EDITOR = "{% url 'dubbing:editor' uid='00000000-0000-0000-0000-000000000000' lang='xx' %}";  // the editor of a finished dub
 // step state marks: one small square-cut set, hidden from screen readers (the state is read as a word beside it)
 const SVG = d => `<svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">${d}</svg>`;
 const ICON = {
@@ -359,7 +361,9 @@ function drawDetail(j){
   const other = j.captions_child || (j.use_captions ? j.parent : null);  // the other version of the same video
   const ak = `${j.state}|${other}|${j.can_captions}`;
   if(D.dataset.ak !== ak){ D.dataset.ak = ak;  // buttons re-drawn only when they change
-    $("#dAct").innerHTML = (other ? `<button class="btn btn--primary" id="bOther" type="button">${j.use_captions ? T.toOurs : T.toCaps}</button>` : "")
+    // a finished dub opens in the editor: hear any line against the original, change it, voice it again
+    const edit = j.state === "done" ? j.target_langs.map(l => `<a class="btn" href="${EDITOR.replace("00000000-0000-0000-0000-000000000000", id).replace("/xx/", `/${encodeURIComponent(l)}/`)}">${T.editor}${j.target_langs.length > 1 ? ` (${esc(l)})` : ""}</a>`).join("") : "";
+    $("#dAct").innerHTML = edit + (other ? `<button class="btn btn--primary" id="bOther" type="button">${j.use_captions ? T.toOurs : T.toCaps}</button>` : "")
       + (active ? `<button class="btn" id="bStop" type="button">${T.stop}</button>` : "")
       + (["failed", "cancelled"].includes(j.state) ? `<button class="btn" id="bResume" type="button">${T.resume}</button>` : "")
       + (j.can_captions ? `<button class="btn" id="bCaps" type="button">${T.capsMake}</button>` : "")

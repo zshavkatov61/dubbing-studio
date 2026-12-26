@@ -9,8 +9,10 @@ import librosa
 import numpy as np
 
 SR = 16000
-OFF = 1.12          # a take further than this from the pitch its line asks for is brought to it ...
-SHIFT = 1.3         # ... by this much at most: beyond it the timbre goes, another take is tried first
+OFF = 1.15          # a take further than this from the pitch its line asks for is brought back inside it ...
+INSIDE = 0.8        # ... to this much of the tolerance (in octaves), not to the pitch itself: the smallest move ...
+SHIFT = 1.3         # ... and by this much at most: beyond it the timbre goes, another take is tried first
+FOLLOW = 0.5        # of a line's rise or fall against its character's speaking pitch (in octaves) is asked of the take
 CEIL = 1.35         # above this many times the character's speaking pitch a synthetic voice chirps, also where the
 SPEAKS = {"man": 150.0, "woman": 250.0}  # actor cries at twice that; a speaking pitch is not above these, Hz
 
@@ -41,6 +43,30 @@ def wanted(original, usual, gender=None):
         return original
     base = min(usual, SPEAKS[gender]) if gender in SPEAKS else usual
     return float(min(max(original or usual, 0.75 * base), CEIL * base))
+
+
+def aimed(original, usual, gender=None):
+    """The pitch a take is asked to have: FOLLOW of the way from the character's speaking pitch to where the actor
+    says the line (wanted). 2026-12-26, the episode listened to a third time ("the tone changes sharply, it becomes too
+    thin"): asked for the actor's own pitch within 12 %, every second take had to be moved, a third of them by more
+    than 20 % - a calm clone raised by a quarter is thin. Cloned from one sample a character's takes are 0.07-0.18
+    octaves apart by themselves (the actor's lines 0.12-0.31); asked for half of the actor's rise within 15 %, with
+    the sample tuned to the speaking pitch (dub_episode_tts.py), 65 of 564 takes are moved by more than 12 % (196
+    before) and 29 by more than 20 % (112)."""
+    if not usual:
+        return original
+    base = wanted(None, usual, gender)
+    return float(base * (wanted(original, usual, gender) / base) ** FOLLOW)
+
+
+def step_to(hz, target, tol=OFF, most=SHIFT):
+    """How many times to move a take at `hz` for the pitch `target`: 1.0 within the tolerance, else the smallest move
+    that brings it INSIDE of the tolerance, `most` at most."""
+    r = target / hz
+    if 1 / tol <= r <= tol:
+        return 1.0
+    inside = tol ** INSIDE
+    return float(min(most, max(1 / most, r / inside if r > 1 else r * inside)))
 
 
 JUMP = 1.35         # one half of a take this many times the other, beyond what the original line does: another voice

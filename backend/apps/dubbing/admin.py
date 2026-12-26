@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.utils.translation import gettext_lazy as _
 
-from .models import Job, JobOutput, JobStep, LLMUsage
+from .models import Editor, Job, JobOutput, JobStep, LLMUsage
 
 
 class JobStepInline(admin.TabularInline):
@@ -60,3 +60,11 @@ class LLMUsageAdmin(admin.ModelAdmin):
 
     def has_add_permission(self, request):
         return False
+
+
+@admin.register(Editor)
+class EditorAdmin(admin.ModelAdmin):
+    list_display = ("job", "lang", "state", "revision", "dirty", "version", "updated_at")
+    list_filter = ("state", "lang")
+    search_fields = ("job__title", "job__uid")
+    readonly_fields = ("job", "lang", "version", "created_at", "updated_at")

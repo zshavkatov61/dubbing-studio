@@ -18,8 +18,12 @@ reasoning+answer tokens (per line: a + b x target syllables, scaled by what earl
 write to ~N words; our code counts and sends misses back with exact counts), none (no numbers in the first request at
 all, only the duration: "about as long as the Uzbek"; exact counts only for the lines that miss) - GLM counts syllables
 whenever it sees a syllable number (even when told not to), and that counting is most of the reasoning tokens.
+The studio's editor translates a part of a finished episode again: --only <ids> names the lines (the script still
+shows the whole episode, only these are marked), --edits lays the person's changes over the lines first (dub_edits.py:
+the original words as corrected, lines added or recognised again, who says them, where the dub sits); with its own
+--tag the episode's translation stays as it is.
 Usage: dub_translate_scene.py <set dir> [--batch 8|0|auto] [--langs ru,en] [--workers 4] [--tag glm_scene] [--url local]
-       [--episode-script speaker_words_ovoz.json] [--count exact|quick|free]
+       [--episode-script speaker_words_ovoz.json] [--count exact|quick|free] [--edits edits_ru.json --only L012,R003]
 Writes translate_<tag>_log.json + translations_<tag>.json in dub_translate.py's format."""
 import argparse
 import json
@@ -29,6 +33,7 @@ import threading
 import time
 from pathlib import Path
 
+import dub_edits
 from dub_text import (ADDRESS, GENDER, LANG, ROLE_EN, SRC_LANG, as_question, ctx_lines, episode_script,  # noqa: E501
                       heard_gender, is_question, mmss,
                       src_text, target_range, units)
@@ -77,12 +82,18 @@ ap.add_argument("--fallback-at", type=int, default=2,
 ap.add_argument("--fix", default="counts", choices=["counts", "versions"],
                 help="lines outside the range: counts = send the exact count and range back; versions = ask for 3 "
                      "versions about N%% shorter/longer (no syllable numbers) and pick the one in range")
+ap.add_argument("--edits", default="", help="edits_<lang>.json of the studio's editor (dub_edits.py)")
+ap.add_argument("--only", default="", help="translate these lines only (ids, comma-separated)")
 args = ap.parse_args()
+EDITS = dub_edits.load(args.edits) if args.edits else None
+ONLY = {i for i in args.only.split(",") if i}
 LABEL = ROLE_EN                                          # how a speaker is named in the script and the line list
 CAST = ""
 if args.roles:                                           # this episode's cast (dub_line_cast.py): full descriptions once
     ROLE_EN.clear()                                      # in a cast block, short "Name [gender]" labels everywhere else
     ROLE_EN.update(json.loads(Path(args.roles).read_text()))
+    if EDITS:                                            # characters the editor added
+        ROLE_EN.update(dub_edits.roles({}, EDITS))
     LABEL = {}
     voices = json.loads((Path(args.set_dir) / "manifest.json").read_text()).get("speakers", {})
     for k, desc in list(ROLE_EN.items()):
@@ -107,8 +118,14 @@ if args.quick_count:
     args.count = "quick"
 D = Path(args.set_dir)
 m = json.loads((D / "manifest.json").read_text())
-LINES = sorted((x for x in m["lines"][: args.limit or None] if not x.get("song")),  # a song stays as it is
-               key=lambda x: x["start"])
+ROWS = m["lines"][: args.limit or None]
+if EDITS:
+    ROWS, _ = dub_edits.apply(ROWS, {}, EDITS, untranslated=True)
+    for x in ROWS:
+        x["dur"] = round(x["until"] - x["at"], 2)        # the slot the dub has on the timeline
+        x.update({k: x.get(k) or v for k, v in (("emotion", "neutral"), ("context_before", ""), ("context_after", ""))})
+LINES = sorted((x for x in ROWS if not x.get("hidden") and (not x.get("song") or x["id"] in ONLY)),
+               key=lambda x: x["start"])                 # a song stays as it is, unless it is asked for by name
 
 SRC = SRC_LANG[args.src]
 SYSTEM = ("You are a professional dubbing adapter for a TV docu-drama. You turn " + SRC + " dialogue into natural spoken "
@@ -134,6 +151,12 @@ def unit_name(lang):
     return "characters" if lang == "zh" else "syllables"
 
 
+def by_hand(x, indent=""):
+    """A note for a line whose original words a person corrected in the studio's editor: they are not guesswork."""
+    return (f"\n{indent}(a person corrected the words of this line: they are what is said, translate exactly them)"
+            if x.get("src_edited") else "")
+
+
 def line_block(x, lang):
     rng = target_range(lang, x["dur"])
     length = (f"must have {rng[0]}-{rng[1]} {unit_name(lang)} (aim ~{round(sum(rng) / 2)})" if rng else
@@ -141,7 +164,7 @@ def line_block(x, lang):
     return (f"### {x['id']} - speaker: {ROLE_EN.get(x['speaker'], x['speaker'])}; emotion heard: {x['emotion']}; "
             f"duration {x['dur']:.1f} s; {length}\n"
             f"Context before:\n{ctx_lines(x['context_before'][-400:])}\n"
-            f"{SRC}: {src_text(x)}\n"
+            f"{SRC}: {src_text(x)}{by_hand(x)}\n"
             + (f"(Unclear audio: another speech recognizer heard \"{x['text_alt']}\". Translate the version that makes "
                f"sense in this scene.)\n" if x.get("text_alt") else "")
             + f"Context after:\n{ctx_lines(x['context_after'][:200])}")
@@ -175,6 +198,7 @@ def line_item(x, lang):
         length = f"{rng[0]}-{rng[1]} {unit_name(lang)} (aim ~{round(sum(rng) / 2)})"
     return (f"- {x['id']} at {mmss(x['start'])} | {LABEL.get(x['speaker'], x['speaker'])} | emotion heard: "
             f"{x['emotion']} | {x['dur']:.1f} s | {length}\n  {SRC}: {src_text(x)}"
+            + by_hand(x, "  ")
             + (f"\n  (unclear audio - another recognizer heard: {x['text_alt']}; translate the version that fits the scene)"
                if x.get("text_alt") else ""))
 
@@ -216,7 +240,7 @@ class Planner:
     tokens stay within fill x max_tokens; predictions are rescaled from the requests that came back."""
 
     def __init__(self, langs):
-        self.todo = {lang: list(LINES) for lang in langs}
+        self.todo = {lang: [x for x in LINES if not ONLY or x["id"] in ONLY] for lang in langs}
         self.lock = threading.Lock()
         self.calibrated = threading.Event()
         self.rates, self.ratios = [], []
@@ -427,7 +451,8 @@ def worker(k):
                 f.write(json.dumps(dict(results=out, calls=cs), ensure_ascii=False) + "\n")
 
 
-SCRIPT = episode_script(args.episode_script, LINES, LABEL) if args.episode_script else ""
+SCRIPT = (episode_script(args.episode_script, [x for x in LINES if not ONLY or x["id"] in ONLY], LABEL)
+          if args.episode_script else "")
 langs = args.langs.split(",")
 PARTIAL = D / f"translate_{args.tag}_partial.jsonl"
 STOP = D / f"translate_{args.tag}.stop"                   # touch it to stop after the requests in flight

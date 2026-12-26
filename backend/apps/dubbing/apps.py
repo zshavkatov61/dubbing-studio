@@ -8,5 +8,7 @@ class DubbingConfig(AppConfig):
     verbose_name = _("Dubbing")
 
     def ready(self):
-        # Registers the Celery worker_ready handler that marks jobs interrupted by a GPU worker restart.
-        from . import signals  # noqa: F401
+        # Registers the Celery worker_ready handler that marks jobs interrupted by a GPU worker restart, and the
+        # editor's task (dubbing.edit is in editing.py, which Celery's search for tasks.py modules does not see:
+        # a worker must know the task before the first request comes, whatever else it happens to import).
+        from . import editing, signals  # noqa: F401

@@ -162,6 +162,65 @@ class JobOutput(TimestampMixin):
         return self.file.name
 
 
+class Editor(TimestampMixin):
+    """One language of a finished job, open in the editor: what a person changed in the dub (other words, another
+    character, another voice sample, a line moved or left as the original) and the state of the editor's files in the
+    storage. The GPU host makes those files (gpu/scripts/dub_editor.py) and runs what the person asks for - voice
+    these lines again, recognise or translate a stretch again, use that take, build the video - one request after
+    another (editing.py)."""
+
+    class State(models.TextChoices):
+        NEW = "new", _("Not prepared")
+        PREPARING = "preparing", _("Being prepared")
+        READY = "ready", _("Ready")
+        FAILED = "failed", _("Failed")
+
+    job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name="editors", verbose_name=_("Job"))
+    lang = models.CharField(_("Language"), max_length=5)
+    state = models.CharField(_("State"), max_length=12, choices=State.choices, default=State.NEW)
+    edits = models.JSONField(
+        _("Changes"), default=dict, blank=True, help_text=_("What the person changed (gpu/scripts/dub_edits.py)")
+    )
+    revision = models.PositiveIntegerField(_("Revision of the changes"), default=0)
+    version = models.PositiveIntegerField(
+        _("Version of the files"), default=0, help_text=_("Grows every time the GPU host renews the editor's files")
+    )
+    dirty = models.BooleanField(
+        _("Not in the video yet"),
+        default=False,
+        help_text=_("Something was changed or voiced again since the video was last built"),
+    )
+    queue = models.JSONField(
+        _("Requests"), default=list, blank=True, help_text=_("Waiting and running requests to the GPU host, in order")
+    )
+    progress = models.TextField(_("Progress"), blank=True)
+    error = models.TextField(_("Error"), blank=True)
+    result = models.JSONField(
+        _("Last result"),
+        default=dict,
+        blank=True,
+        help_text=_("What the last request to the GPU host did: its steps and how many lines each changed"),
+    )
+
+    class Meta(TimestampMixin.Meta):
+        verbose_name = _("Editor")
+        verbose_name_plural = _("Editors")
+        constraints = [models.UniqueConstraint(fields=("job", "lang"), name="dubbing_editor_unique_lang")]
+
+    def __str__(self):
+        return f"{self.job_id}:{self.lang}"
+
+    @property
+    def prefix(self) -> str:
+        """Where the editor's files are in the storage (all languages of the job share the original sound)."""
+        return f"dubbing/{self.job.uid}/editor/"
+
+    @property
+    def running(self) -> dict | None:
+        """The request the GPU host is working on now."""
+        return next((q for q in self.queue if q.get("running")), None)
+
+
 class LLMUsage(TimestampMixin):
     """LLM requests and tokens of one job step (cast list, translation to one language). Kept when the job is deleted:
     the job's uid, title, owner and video length are copied here, so usage reports stay complete."""

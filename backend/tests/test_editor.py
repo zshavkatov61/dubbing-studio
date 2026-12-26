@@ -1,0 +1,966 @@
+"""The editor of a finished dub: what a person changes is laid over the pipeline's lines (gpu/scripts/dub_edits.py),
+the API keeps it and queues requests for the GPU host, and the host runs them one after another (dubbing/editing.py).
+Also the two rules of 2026-12-26 for a voice that does not change from line to line: one colour (dub_tone.py) and a
+pitch that is nudged, not pulled (dub_pitch.aimed / step_to)."""
+
+import importlib
+import json
+from pathlib import Path
+from unittest import mock
+
+from django.core.files.storage import default_storage
+from django.test import override_settings
+
+import pytest
+from rest_framework.test import APIClient
+
+from dubbing import editing
+from dubbing.models import Editor, Job, JobOutput
+from dubbing.serializers import clean_edits
+
+
+def gpu_script(name, monkeypatch):
+    scripts = Path(__file__).resolve().parents[2] / "gpu/scripts"
+    if not scripts.is_dir():
+        pytest.skip("gpu/scripts is not in this checkout (backend-only image)")
+    monkeypatch.syspath_prepend(str(scripts))
+    return importlib.import_module(name)
+
+
+@pytest.fixture
+def api(user):
+    c = APIClient()
+    c.force_authenticate(user)
+    return c
+
+
+@pytest.fixture
+def done_job(user):
+    return Job.objects.create(
+        owner=user, src_lang="uz", target_langs=["ru", "tr"], source_url="https://example.com/v", state=Job.State.DONE
+    )
+
+
+@pytest.fixture
+def sent():
+    """Requests that would go to the GPU host's queue."""
+    with mock.patch("dubbing.editing.send") as send:
+        yield send
+
+
+def url(job, lang="ru", verb=""):
+    return f"/api/v1/dubbing/jobs/{job.uid}/editor/{lang}/{verb + '/' if verb else ''}"
+
+
+# --- the edits over the lines -------------------------------------------------------------------------------------
+
+
+LINES = [
+    {"id": "L001", "speaker": "CHR_01", "start": 1.0, "end": 3.0, "dur": 2.0, "text_src": "salom"},
+    {"id": "L002", "speaker": "CHR_02", "start": 3.4, "end": 5.0, "dur": 1.6, "text_src": "xayr", "song": True},
+    {"id": "L003", "speaker": "CHR_01", "start": 6.0, "end": 6.15, "dur": 0.15, "text_src": "ha"},
+]
+
+
+def test_lines_without_edits_stay_as_the_pipeline_made_them(monkeypatch):
+    edits = gpu_script("dub_edits", monkeypatch)
+    lines, words = edits.apply(LINES, {"L001": "привет"}, edits.load(""))
+    assert [(x["at"], x["until"], x["mode"], x["force"]) for x in lines] == [
+        (1.0, 3.0, None, False),
+        (3.4, 5.0, None, False),
+        (6.0, 6.15, None, False),  # a line of 0.15 s keeps its own end: nothing is rounded up
+    ]
+    assert words == {"L001": "привет"} and LINES[0].get("at") is None  # the manifest's lines are not touched
+
+
+def test_edits_change_words_speaker_place_and_mode(monkeypatch, tmp_path):
+    edits = gpu_script("dub_edits", monkeypatch)
+    f = tmp_path / "edits_ru.json"
+    f.write_text(
+        json.dumps(
+            {
+                "lines": {
+                    "L001": {"text": " здравствуй ", "speaker": "CHR_02", "at": 1.5, "gain": 3, "pitch": 0.94},
+                    "L002": {"mode": "dub", "text": "пока"},
+                    "L003": {"mode": "mute"},
+                },
+                "added": {
+                    "N001": {"start": 8.0, "end": 9.5, "speaker": "NEW_1", "text": "ещё"},
+                    "N002": {"start": 9.0, "end": 9.1, "text": "мало"},  # too short to be a line
+                    "N003": {"start": 10.0, "end": 12.0, "text": " "},  # no words
+                },
+                "characters": {"CHR_02": {"sample": {"line": "L003"}}},
+                "roles": {"NEW_1": "Guard, a man"},
+            }
+        )
+    )
+    e = edits.load(f)
+    lines, words = edits.apply(LINES, {"L001": "привет"}, e)
+    by = {x["id"]: x for x in lines}
+    assert list(by) == ["L001", "L002", "L003", "N001"]
+    assert (by["L001"]["speaker"], by["L001"]["at"], by["L001"]["until"]) == ("CHR_02", 1.5, 3.5)  # moved, as long
+    assert (by["L001"]["start"], by["L001"]["end"]) == (1.0, 3.0)  # where its original words are: unchanged
+    assert words["L001"] == "здравствуй" and words["L002"] == "пока" and words["N001"] == "ещё"
+    assert by["L002"]["force"] and by["L002"]["mode"] is None  # a song the person wants dubbed
+    assert by["L003"]["mode"] == "mute"
+    assert by["N001"]["added"] and by["N001"]["dur"] == 1.5 and by["N001"]["force"]
+    assert edits.roles({"CHR_01": "Aziz, a man"}, e) == {"CHR_01": "Aziz, a man", "NEW_1": "Guard, a man"}
+    assert edits.picked(by["L001"], e) == {"line": "L003"}  # his character's sample (the speaker is CHR_02 now)
+    assert edits.picked(by["L003"], e) is None
+    assert edits.tuning(by["L001"], e) == (3.0, 0.94) and edits.tuning(by["L003"], e) == (0.0, 1.0)
+    was = edits.recipe(by["L001"], words["L001"], edits.picked(by["L001"], e), 0.94)
+    assert was == {"text": "здравствуй", "speaker": "CHR_02", "sample": {"line": "L003"}, "pitch": 0.94}
+
+
+def test_only_what_the_scripts_understand_is_kept():
+    got = clean_edits(
+        {
+            "lines": {
+                "L001": {
+                    "text": "да",
+                    "speaker": "CHR_02",
+                    "mode": "mute",
+                    "gain": 30,
+                    "pitch": 1.1,
+                    "at": "2.5",
+                    "x": 1,
+                },
+                "L002": {"sample": {"start": 10, "end": 10.2}, "gain": 0, "pitch": 1},  # nothing valid left
+                "L003": {"sample": {"start": 10, "end": 14.123, "text": "words"}},
+                "../etc": {"text": "no"},
+            },
+            "added": {
+                "N001": {"start": 1, "end": 3, "text": "новая", "speaker": "NEW_1"},
+                "N002": {"start": 1, "end": 3},
+            },
+            "characters": {"CHR_01": {"sample": {"line": "L009"}}, "CHR_02": {"sample": {"line": "nope"}}},
+            "roles": {"NEW_1": " Guard, a man ", "bad label!": "x"},
+            "junk": 1,
+        }
+    )
+    assert got == {
+        "lines": {
+            "L001": {"text": "да", "speaker": "CHR_02", "mode": "mute", "at": 2.5, "pitch": 1.1},
+            "L003": {"sample": {"start": 10.0, "end": 14.12, "text": "words"}},
+        },
+        "added": {"N001": {"text": "новая", "speaker": "NEW_1", "start": 1.0, "end": 3.0}},
+        "characters": {"CHR_01": {"sample": {"line": "L009"}}},
+        "roles": {"NEW_1": "Guard, a man"},
+    }
+
+
+# --- the API ------------------------------------------------------------------------------------------------------
+
+
+def test_opening_the_editor_prepares_it_once(api, done_job, sent, django_capture_on_commit_callbacks):
+    with django_capture_on_commit_callbacks(execute=True):
+        r = api.post(url(done_job, verb="open"))
+    assert r.status_code == 200 and r.data["state"] == "preparing" and r.data["lang"] == "ru"
+    assert [q["action"] for q in r.data["queue"]] == ["prepare"] and sent.call_count == 1
+    with django_capture_on_commit_callbacks(execute=True):
+        again = api.post(url(done_job, verb="open"))
+    assert len(again.data["queue"]) == 1 and sent.call_count == 1  # a second window does not prepare it twice
+    assert api.get(url(done_job)).data["job"] == str(done_job.uid)
+    assert r.data["files"].endswith(f"dubbing/{done_job.uid}/editor/") and r.data["state_url"] is None  # not ready yet
+    assert api.get(url(done_job, lang="tr")).status_code == 404  # that language was never opened
+    assert api.post(url(done_job, lang="en", verb="open")).status_code == 404  # not a language of the job
+
+
+def test_the_editor_is_for_finished_jobs_of_the_user(api, user, superuser, done_job):
+    running = Job.objects.create(owner=user, src_lang="uz", target_langs=["ru"], state=Job.State.RUNNING)
+    assert api.post(url(running, verb="open")).status_code == 400
+    theirs = Job.objects.create(owner=superuser, src_lang="uz", target_langs=["ru"], state=Job.State.DONE)
+    assert api.post(url(theirs, verb="open")).status_code == 404
+    assert APIClient().get(url(done_job)).status_code in (401, 403)
+
+
+def test_changes_are_saved_and_a_stale_page_is_told(api, done_job):
+    e = Editor.objects.create(job=done_job, lang="ru", state=Editor.State.READY)
+    r = api.patch(url(done_job), {"edits": {"lines": {"L001": {"text": "да"}}}, "revision": 0}, format="json")
+    assert r.status_code == 200 and r.data["revision"] == 1 and r.data["dirty"]
+    assert r.data["edits"]["lines"] == {"L001": {"text": "да"}}
+    late = api.patch(url(done_job), {"edits": {"lines": {}}, "revision": 0}, format="json")  # another window, older
+    assert late.status_code == 409 and late.data["revision"] == 1
+    e.refresh_from_db()
+    assert e.edits["lines"] == {"L001": {"text": "да"}}
+    assert api.patch(url(done_job), {"edits": "nonsense", "revision": 1}, format="json").status_code == 400
+
+
+def test_requests_are_checked_and_queued_in_order(api, done_job, sent, django_capture_on_commit_callbacks):
+    e = Editor.objects.create(job=done_job, lang="ru")
+    assert api.post(url(done_job, verb="voice"), {"lines": ["L001"]}, format="json").status_code == 400  # not ready
+    Editor.objects.filter(pk=e.pk).update(state=Editor.State.READY)
+    for body in ({}, {"lines": []}, {"lines": ["../x"]}, {"lines": "L001"}):
+        assert api.post(url(done_job, verb="voice"), body, format="json").status_code == 400
+    assert api.post(url(done_job, verb="take"), {"line": "L001", "n": "2"}, format="json").status_code == 400
+    with django_capture_on_commit_callbacks(execute=True):
+        api.post(url(done_job, verb="voice"), {"lines": ["L002", "L001", "L002"]}, format="json")
+        api.post(url(done_job, verb="take"), {"line": "L001", "n": 2}, format="json")
+        api.post(url(done_job, verb="build"))
+        r = api.post(url(done_job, verb="build"))  # one build waiting is enough
+    assert [(q["action"], q.get("lines"), q.get("n")) for q in r.data["queue"]] == [
+        ("voice", ["L002", "L001"], None),
+        ("take", None, 2),
+        ("build", None, None),
+    ]
+    assert sent.call_count == 3
+
+
+def test_the_editor_page_needs_the_jobs_owner(client, user, superuser, done_job):
+    path = f"/en/studio/{done_job.uid}/editor/ru/"
+    assert client.get(path).status_code == 302  # to the login
+    client.force_login(user)
+    page = client.get(path)
+    assert page.status_code == 200 and b'id="tlScroll"' in page.content and b"{% verbatim %}" not in page.content
+    assert client.get(f"/en/studio/{done_job.uid}/editor/en/").status_code == 404
+    theirs = Job.objects.create(owner=superuser, src_lang="uz", target_langs=["ru"], state=Job.State.DONE)
+    assert client.get(f"/en/studio/{theirs.uid}/editor/ru/").status_code == 404
+
+
+def test_deleting_a_job_removes_the_editors_files(api, done_job):
+    Editor.objects.create(job=done_job, lang="ru", state=Editor.State.READY)
+    e = Editor.objects.get(job=done_job)
+    for name in ("voice.m4a", "ru/state.json", "ru/clips/L001.0a.flac"):
+        default_storage.save(f"{e.prefix}{name}", __import__("io").BytesIO(b"x"))
+    assert api.delete(f"/api/v1/dubbing/jobs/{done_job.uid}/").status_code == 204
+    assert not default_storage.exists(f"{e.prefix}ru/clips/L001.0a.flac")
+    assert not default_storage.exists(f"{e.prefix}voice.m4a")
+
+
+# --- the GPU host's side ------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def session(done_job, tmp_path):
+    """An editor of a finished job on a host whose scripts are not run: every command is only written down."""
+    e = Editor.objects.create(
+        job=done_job, lang="ru", state=Editor.State.READY, edits={"lines": {"L001": {"text": "да"}}}
+    )
+    with override_settings(DUBBING_BENCH_DIR=str(tmp_path), DUBBING_SCRIPTS_DIR="/scripts"):
+        s = editing.Session(e)
+        s.DUB.mkdir(parents=True)
+        s.ran = []
+        s.sh = lambda cmd, env=None: s.ran.append([Path(str(c)).name if "/" in str(c) else str(c) for c in cmd])
+        s.r.media = lambda: "source.mp4"
+        yield s
+
+
+def queue(editor, *items):
+    editor.queue = [{"id": f"q{n}", **item} for n, item in enumerate(items)]
+    editor.save()
+    return [q["id"] for q in editor.queue]
+
+
+def test_voicing_runs_the_pipelines_own_scripts_for_those_lines(session):
+    ids = queue(session.e, {"action": "voice", "lines": ["L001", "L007"]})
+    with mock.patch("dubbing.editing.resources") as res, mock.patch("dubbing.editing.notify_editor"):
+        assert session.run(ids[0]) == "done"
+    names = [cmd[1] for cmd in session.ran]
+    assert names == ["dub_episode_tts.py", "dub_mix.py", "dub_editor.py"]
+    tts, mix, state = session.ran
+    assert tts[tts.index("--only") + 1] == "L001,L007" and "--edits" in tts and tts[0] == "python"
+    assert mix[mix.index("--only") + 1] == "L001,L007" and "--editor" in mix and "--no-outputs" not in mix
+    assert state[2] == "state"
+    assert res.acquire.call_args[0][:2] == ("gpu", 10) and res.release.called  # the GPU, through the jobs' ledger
+    assert json.loads(session.edits.read_text()) == {"lines": {"L001": {"text": "да"}}}
+    e = Editor.objects.get(pk=session.e.pk)
+    assert (e.queue, e.version, e.dirty, e.error) == ([], 1, True, "")
+
+
+def test_waiting_voicing_requests_are_run_as_one(session):
+    ids = queue(
+        session.e,
+        {"action": "voice", "lines": ["L001"]},
+        {"action": "take", "line": "L004", "n": 1},
+        {"action": "voice", "lines": ["L002", "L001"]},
+    )
+    with mock.patch("dubbing.editing.resources"), mock.patch("dubbing.editing.notify_editor"):
+        assert session.run(ids[0]) == "done"
+        assert session.ran[0][session.ran[0].index("--only") + 1] == "L001,L002"
+        assert [q["action"] for q in Editor.objects.get(pk=session.e.pk).queue] == ["take"]
+        assert editing.Session(session.e).run(ids[2]) == "gone"  # its lines went with the first one
+
+
+def test_a_failed_request_says_why_and_the_next_one_runs(session):
+    ids = queue(session.e, {"action": "voice", "lines": ["L001"]}, {"action": "take", "line": "L001", "n": 1})
+
+    def boom(cmd, env=None):
+        raise editing.StepError("exit code 1\nCUDA out of memory")
+
+    session.sh = boom
+    with mock.patch("dubbing.editing.resources"), mock.patch("dubbing.editing.notify_editor"):
+        assert session.run(ids[0]) == "failed"
+    e = Editor.objects.get(pk=session.e.pk)
+    assert "CUDA out of memory" in e.error and e.version == 0 and [q["action"] for q in e.queue] == ["take"]
+    assert e.state == Editor.State.READY  # what was there still plays
+
+
+def test_preparing_and_building(session, done_job):
+    Editor.objects.filter(pk=session.e.pk).update(state=Editor.State.PREPARING, revision=3, dirty=True)
+    ids = queue(Editor.objects.get(pk=session.e.pk), {"action": "prepare"}, {"action": "build"})
+    published = []
+    session.r.publish_outputs = lambda only=None: published.append(only)
+    with (
+        mock.patch("dubbing.editing.resources"),
+        mock.patch("dubbing.editing.notify_editor"),
+        mock.patch("dubbing.editing.notify") as told,
+    ):
+        assert session.run(ids[0]) == "done"
+        mix, state = session.ran
+        assert "--no-outputs" in mix and state[2] == "prepare"
+        e = Editor.objects.get(pk=session.e.pk)
+        assert e.state == Editor.State.READY and e.dirty  # preparing changes nothing in the video
+        session.ran.clear()
+        assert session.run(ids[1]) == "done"
+    assert [cmd[1] for cmd in session.ran] == ["dub_mix.py", "dub_episode_page.py", "dub_editor.py"]
+    assert "--no-outputs" not in session.ran[0] and "--only" not in session.ran[0]
+    assert published == ["ru"] and told.called  # only this language's files are replaced; the studio page is told
+    e = Editor.objects.get(pk=session.e.pk)
+    assert not e.dirty and e.version == 2
+
+
+def test_a_change_made_while_the_video_is_built_is_still_owed(session):
+    Editor.objects.filter(pk=session.e.pk).update(revision=3, dirty=True)
+    ids = queue(Editor.objects.get(pk=session.e.pk), {"action": "build"})
+    session.r.publish_outputs = lambda only=None: Editor.objects.filter(pk=session.e.pk).update(revision=4)
+    with (
+        mock.patch("dubbing.editing.resources"),
+        mock.patch("dubbing.editing.notify_editor"),
+        mock.patch("dubbing.editing.notify"),
+    ):
+        session.run(ids[0])
+    assert Editor.objects.get(pk=session.e.pk).dirty
+
+
+def test_files_are_sent_once_and_the_state_every_time(session):
+    ed = session.ED
+    (ed / "ru/clips").mkdir(parents=True)
+    (ed / "voice.m4a").write_bytes(b"voice")
+    (ed / "ru/clips/L001.0a1b.flac").write_bytes(b"clip")
+    (ed / "ru/state.json").write_text('{"v": 1}')
+    (ed / "ru/placed.json").write_text("{}")  # the host's own notes
+    (ed / "voice.part.m4a").write_bytes(b"half")  # still being written
+    assert session.upload() == 3
+    prefix = session.e.prefix
+    assert default_storage.open(f"{prefix}ru/clips/L001.0a1b.flac").read() == b"clip"
+    assert not default_storage.exists(f"{prefix}ru/placed.json") and not default_storage.exists(
+        f"{prefix}voice.part.m4a"
+    )
+    (ed / "ru/state.json").write_text('{"v": 2}')
+    (ed / "ru/clips/L002.ffff.flac").write_bytes(b"new")
+    assert session.upload() == 2  # the new clip and the state; the rest is there already
+    assert default_storage.open(f"{prefix}ru/state.json").read() == b'{"v": 2}'
+
+
+def test_requests_cut_off_by_a_restart_are_sent_again(done_job, sent):
+    e = Editor.objects.create(job=done_job, lang="ru", state=Editor.State.READY)
+    e.queue = [{"id": "a", "action": "voice", "lines": ["L001"], "running": True}, {"id": "b", "action": "build"}]
+    e.save()
+    assert editing.requeue_waiting() == 2
+    assert [c.args for c in sent.call_args_list] == [(e.pk, "a"), (e.pk, "b")]
+    assert not any(q.get("running") for q in Editor.objects.get(pk=e.pk).queue)
+
+
+def test_only_one_languages_files_are_replaced(done_job, tmp_path):
+    from dubbing import runner as runner_mod
+
+    with override_settings(DUBBING_BENCH_DIR=str(tmp_path)):
+        r = runner_mod.Runner(done_job)
+        r.DUB.mkdir(parents=True)
+        done_job.title = "ep"
+        for lang in ("ru", "tr"):
+            (r.DUB / f"dub_{lang}.m4a").write_bytes(lang.encode())
+        r.publish_outputs()
+        (r.DUB / "dub_ru.m4a").write_bytes(b"ru again")
+        before = {o.lang: o.pk for o in JobOutput.objects.filter(job=done_job)}
+        r.publish_outputs("ru")
+    after = {o.lang: o for o in JobOutput.objects.filter(job=done_job)}
+    assert after["tr"].pk == before["tr"] and after["ru"].pk != before["ru"]
+    assert after["ru"].file.read() == b"ru again"
+
+
+def test_the_editor_page_is_told_live(user, done_job):
+    from asgiref.sync import async_to_sync, sync_to_async
+    from channels.testing import WebsocketCommunicator
+
+    from dubbing.consumers import JobsConsumer
+    from dubbing.realtime import notify_editor
+
+    e = Editor.objects.create(job=done_job, lang="ru", state=Editor.State.READY)
+
+    async def scenario():
+        comm = WebsocketCommunicator(JobsConsumer.as_asgi(), "/ws/dubbing/")
+        comm.scope["user"] = user
+        assert (await comm.connect())[0]
+        await comm.receive_json_from()  # the job list
+        await comm.receive_json_from()  # the host
+        await comm.send_json_to({"edit": {"uid": str(done_job.uid), "lang": "ru"}})
+        first = await comm.receive_json_from()
+        assert first["type"] == "editor" and first["editor"]["state"] == "ready"
+        await sync_to_async(Editor.objects.filter(pk=e.pk).update)(progress="voicing 1/2", version=5)
+        await sync_to_async(notify_editor)(e)
+        m = await comm.receive_json_from()
+        assert m["editor"]["progress"] == "voicing 1/2" and m["editor"]["version"] == 5
+        await comm.send_json_to({"edit": {"uid": str(done_job.uid), "lang": "tr"}})  # not opened: nothing comes
+        await sync_to_async(notify_editor)(e)
+        assert await comm.receive_nothing(timeout=0.3)
+        await comm.disconnect()
+
+    async_to_sync(scenario)()
+
+
+# --- the mix: a line in its place ---------------------------------------------------------------------------------
+
+
+def test_a_take_longer_than_its_window_is_sped_up_then_cut(monkeypatch):
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("soxr")
+    place = gpu_script("dub_place", monkeypatch)
+    sr = 24000
+    y = (0.1 * np.sin(2 * np.pi * 200 * np.arange(2 * sr) / sr)).astype(np.float32)  # 2 s
+    monkeypatch.setattr(place, "speed_up", lambda y, rate, sr: y[: int(len(y) / rate)])  # no ffmpeg in the tests
+    clip, note = place.place(y, sr, 44100, window_s=3.0, loud=0.2)
+    assert note == {"speed": 1.0, "cut_s": 0.0, "gain_db": pytest.approx(9.0, abs=0.2)} and len(clip) == 2 * 44100
+    assert place.rms(clip) == pytest.approx(0.2, rel=0.03)  # as loud as the original line
+    clip, note = place.place(y, sr, 44100, window_s=1.8, loud=0.0)
+    assert note["speed"] == pytest.approx(1.111, abs=0.001) and note["cut_s"] == 0 and note["gain_db"] is None
+    clip, note = place.place(y, sr, 44100, window_s=1.0, loud=0.0, extra_db=-6)
+    assert note["speed"] == 1.15 and note["cut_s"] == pytest.approx(2 / 1.15 - 1.3, abs=0.02)
+    assert len(clip) == int(1.3 * 44100)  # its window and the 0.3 s it may run into the next line
+    lines = [{"at": 1.0, "until": 2.0}, {"at": 2.4, "until": 3.0, "mode": "mute"}, {"at": 4.0, "until": 5.0}]
+    assert place.window_end(lines[0], lines) == 3.95  # a silenced line is nothing to run into
+    assert place.window_end(lines[2], lines) == pytest.approx(14.95)
+    assert place.outline(np.ones(480, np.float32) * 0.25, 24000) == [127]
+
+
+# --- one voice from line to line: its colour and its pitch --------------------------------------------------------
+
+
+def test_a_clip_is_brought_to_its_characters_colour(monkeypatch):
+    np = pytest.importorskip("numpy")
+    tone = gpu_script("dub_tone", monkeypatch)
+    sr = 24000
+    t = np.arange(3 * sr) / sr
+
+    def voice(lows, highs):  # harmonics of 120 Hz, the low ones and the high ones at their own levels
+        return sum(
+            (lows if k * 120 < 500 else highs) * np.sin(2 * np.pi * 120 * k * t) / k for k in range(1, 50)
+        ).astype(np.float32)
+
+    full, thin = voice(1.0, 0.3) * 0.05, voice(0.2, 0.6) * 0.05
+    target, now = tone.colour(full, sr), tone.colour(thin, sr)
+    assert target[0] - target[4] > now[0] - now[4] + 10  # the thin one has 10 dB less of the lows
+    fixed = tone.recolour(thin, sr, target)
+    assert len(fixed) == len(thin) and tone.apart(tone.colour(fixed, sr), target) < 0.4 * tone.apart(now, target)
+    part = tone.recolour(thin, sr, target, share=0.5, most=5.0)  # a take: part of the way, a few dB an octave
+    assert (
+        tone.apart(tone.colour(fixed, sr), target) < tone.apart(tone.colour(part, sr), target) < tone.apart(now, target)
+    )
+    assert tone.colour(thin[:1000], sr) is None and tone.recolour(thin[:1000], sr, target) is not None
+    assert tone.recolour(thin, sr, None) is thin and tone.apart(None, target) is None
+    assert tone.colour(thin, 8000) is None  # a rate that does not reach the top octave
+
+
+def test_the_pitch_is_nudged_not_pulled(monkeypatch):
+    pytest.importorskip("librosa")
+    pitch = gpu_script("dub_pitch", monkeypatch)
+    # half of the actor's rise or fall against the character's speaking pitch is asked of the take
+    assert pitch.aimed(230, 230, "woman") == 230
+    assert pitch.aimed(290, 226, "woman") == pytest.approx(226 * (290 / 226) ** 0.5)
+    assert pitch.aimed(590, 398, "woman") == pytest.approx(1.35 * 250)  # she only cries: still not above a voice
+    assert pitch.aimed(None, 230, "woman") == 230 and pitch.aimed(300, None) == 300
+    # a take within 15 % stays; another is brought back inside, not to the pitch itself
+    assert pitch.step_to(220, 240) == 1.0 and pitch.step_to(240, 215) == 1.0
+    up = pitch.step_to(200, 250)
+    assert 1.0 < up < 250 / 200 and 250 / (200 * up) < pitch.OFF
+    down = pitch.step_to(300, 230)
+    assert 230 / 300 < down < 1.0 and (300 * down) / 230 < pitch.OFF
+    assert pitch.step_to(100, 200) == pitch.SHIFT and pitch.step_to(400, 200) == pytest.approx(1 / pitch.SHIFT)
+
+
+# --- the editor's files, made by the pipeline's own scripts on a film of three lines ------------------------------
+
+
+def test_the_scripts_make_what_the_editor_plays(tmp_path):
+    """dub_mix.py --editor and dub_editor.py on a made-up set: every dubbed line as a clip, where the original voice
+    is silent, and the state the page reads; then a line moved and reworded in the editor."""
+    import subprocess
+    import sys
+
+    np = pytest.importorskip("numpy")
+    sf = pytest.importorskip("soundfile")
+    pytest.importorskip("soxr")
+    scripts = Path(__file__).resolve().parents[2] / "gpu/scripts"
+    if not scripts.is_dir():
+        pytest.skip("gpu/scripts is not in this checkout (backend-only image)")
+    d = tmp_path / "dub"
+    (d / "stems").mkdir(parents=True)
+    (d / "tts/ru").mkdir(parents=True)
+    (d / "tts/refs").mkdir()
+
+    def tone(hz, seconds, sr):
+        return (0.2 * np.sin(2 * np.pi * hz * np.arange(int(seconds * sr)) / sr)).astype(np.float32)
+
+    voice = np.zeros(9 * 44100, np.float32)
+    lines = [("L001", "CHR_01", 1.0, 3.0), ("L002", "CHR_02", 4.0, 5.0), ("L003", "CHR_01", 6.0, 7.5)]
+    for _, _, a, b in lines:
+        voice[int(a * 44100) : int(b * 44100)] = tone(150, b - a, 44100)
+    sf.write(d / "stems/vocals_44k.wav", voice, 44100)
+    sf.write(d / "stems/vocals_16k.wav", voice[:: 44100 // 16000][: 9 * 16000], 16000)
+    sf.write(d / "stems/background_44k.wav", np.stack([tone(60, 9, 44100) * 0.1] * 2, 1), 44100)
+    words = [{"word": f"w{n}", "start": a, "end": b} for n, (_, _, a, b) in enumerate(lines)]
+    (tmp_path / "words.json").write_text(json.dumps(words))
+    manifest = {
+        "name": "film",
+        "lang": "uz",
+        "source": {"episode": "Film", "transcript": str(tmp_path / "words.json")},
+        "lines": [
+            {"id": i, "speaker": s, "start": a, "end": b, "dur": b - a, "text_src": f"soz {i}", "song": i == "L002"}
+            for i, s, a, b in lines
+        ],
+    }
+    (d / "manifest.json").write_text(json.dumps(manifest))
+    (d / "roles.json").write_text(json.dumps({"CHR_01": "Aziz, a businessman, a man", "CHR_02": "Singer, a woman"}))
+    log = {"results": [{"id": i, "lang": "ru", "text": f"слова {i}"} for i in ("L001", "L003")]}
+    (d / "translate_glm_ru_log.json").write_text(json.dumps(log))
+    for i in ("L001", "L003"):
+        sf.write(d / f"tts/ru/{i}.wav", tone(140, 1.2, 24000), 24000)
+    sf.write(d / "tts/refs/L001.wav", tone(150, 2.0, 44100), 44100)
+    run = {"ref": "mid:L001", "cer": 0.0, "edge_misses": 0, "heard": "слова", "audio_s": 1.2, "error": None}
+    runs = {
+        "translations": "translate_glm_ru_log.json",
+        "max_cer": 0.15,
+        "kept_original": ["L002"],
+        "samples": {"aziz": {"mid": ["L001"]}},
+        "runs": [{"id": "L001", **run}, {"id": "L003", **run, "cer": 0.4}],
+    }
+    (d / "tts/ru/runs.json").write_text(json.dumps(runs))
+
+    def script(name, *args):
+        out = subprocess.run(
+            [sys.executable, str(scripts / name), *map(str, args)], capture_output=True, text=True, cwd=scripts
+        )
+        assert out.returncode == 0, out.stderr[-2000:]
+
+    script(
+        "dub_mix.py", d, "ru", "none.mp4", "--translations", d / "translate_glm_ru_log.json", "--editor", "--no-outputs"
+    )
+    placed = json.loads((d / "editor/ru/placed.json").read_text())
+    assert set(placed["lines"]) == {"L001", "L003"} and not (d / "dub_ru.wav").exists()  # the video is not touched
+    assert placed["lines"]["L001"]["at"] == 1.0 and placed["lines"]["L001"]["dur"] == pytest.approx(1.2, abs=0.1)
+    assert (d / "editor/ru" / placed["lines"]["L001"]["file"]).exists() and len(placed["lines"]["L001"]["peaks"]) > 40
+    assert len(placed["mutes"]) == 2 and placed["mutes"][0][0] < 1.0 and placed["mutes"][0][1] > 2.5
+    assert not any(a <= 4.5 <= b for a, b in placed["mutes"])  # the song keeps its original voice
+    assert placed["typical"] > 0.05  # how loud a line is: for a line added later
+
+    script("dub_editor.py", "state", d, "ru")
+    state = json.loads((d / "editor/ru/state.json").read_text())
+    rows = {r["id"]: r for r in state["lines"]}
+    assert [c["name"] for c in state["characters"]] == ["Aziz", "Singer"] and state["labels"] == {
+        "CHR_01": "CHR_01",
+        "CHR_02": "CHR_02",
+    }
+    assert state["characters"][0]["gender"] == "man" and state["characters"][0]["about"] == "a businessman"
+    assert state["characters"][0]["samples"] == ["mid:L001"] and state["samples"]["mid:L001"]["kind"] == "mid"
+    assert (d / "editor/ru" / state["samples"]["mid:L001"]["file"]).exists()
+    assert (rows["L002"]["state"], rows["L002"]["why"], rows["L002"]["auto"], rows["L002"]["muted"]) == (
+        "original",
+        "song",
+        "original",
+        False,
+    )
+    assert rows["L001"]["state"] == "dub" and rows["L001"]["muted"] and rows["L001"]["clip"]["at"] == 1.0
+    assert rows["L001"]["take"]["recipe"] == {"text": "слова L001", "speaker": "CHR_01", "sample": None, "pitch": 1.0}
+    assert rows["L003"]["take"]["unclear"] and not rows["L001"]["take"]["unclear"]
+    assert state["counts"] == {"lines": 3, "dubbed": 2, "todo": 0, "unclear": 1}
+
+    edits = {
+        "lines": {"L003": {"at": 6.6, "until": 8.1, "text": "другие слова", "speaker": "NEW_1"}},
+        "roles": {"NEW_1": "Guard, a man"},
+    }
+    (d / "edits_ru.json").write_text(json.dumps(edits))
+    args = (d, "ru", "none.mp4", "--translations", d / "translate_glm_ru_log.json", "--edits", d / "edits_ru.json")
+    script("dub_mix.py", *args, "--editor", "--only", "L003")
+    again = json.loads((d / "editor/ru/placed.json").read_text())
+    assert again["lines"]["L003"]["at"] == 6.6 and again["lines"]["L001"]["file"] == placed["lines"]["L001"]["file"]
+    script("dub_editor.py", "state", d, "ru", "--edits", d / "edits_ru.json")
+    rows = {r["id"]: r for r in json.loads((d / "editor/ru/state.json").read_text())["lines"]}
+    assert (rows["L003"]["text"], rows["L003"]["base"], rows["L003"]["at"]) == ("другие слова", "слова L003", 6.6)
+    assert (rows["L003"]["label"], rows["L003"]["label0"], rows["L003"]["speaker"]) == ("NEW_1", "CHR_01", "NEW_1")
+    assert (
+        rows["L003"]["take"]["recipe"]["text"] == "слова L003"
+    )  # the take still says the old words: the page marks it
+
+
+# --- the studio's steps again, for a part of the episode ---------------------------------------------------------
+
+
+def test_corrected_words_hidden_lines_and_lines_that_wait_for_a_translation(monkeypatch):
+    edits = gpu_script("dub_edits", monkeypatch)
+    e = edits.load("")
+    e["lines"] = {"L001": {"src": " assalomu alaykum "}, "L003": {"mode": "mute", "hidden": True}}
+    e["added"] = {"R001": {"start": 6.0, "end": 6.4, "speaker": "CHR_02", "text": "", "text_src": "ha"}}
+    lines, words = edits.apply(LINES, {"L001": "привет"}, e)
+    by = {x["id"]: x for x in lines}
+    assert list(by) == ["L001", "L002", "L003"]  # R001 has no words in this language yet: nothing to voice
+    assert by["L001"]["text_src"] == "assalomu alaykum" and by["L001"]["src_edited"] and by["L003"]["hidden"]
+    assert LINES[0]["text_src"] == "salom"
+    lines, words = edits.apply(LINES, {"L001": "привет"}, e, untranslated=True)  # what the translation is asked for
+    assert [x["id"] for x in lines] == ["L001", "L002", "L003", "R001"] and "R001" not in words
+    assert [x["id"] for x in edits.inside(lines, 0.5, 5.5)] == ["L001", "L002"]
+    assert [x["id"] for x in edits.inside(lines, 5.5, 7.0)] == ["R001"]  # a hidden line is nobody's
+    assert edits.fresh_id("R", {"R001", "R007", "N012", "L003"}) == "R008" and edits.fresh_id("N", set()) == "N001"
+    people, of = edits.cast(lines, {"CHR_01": "Aziz, a man", "CHR_02": "Aziz", "NEW_1": "Guard, a man"})
+    assert of == {"CHR_01": "aziz", "CHR_02": "aziz", "NEW_1": "guard"}  # two labels of one name are one character
+    assert people["aziz"]["labels"] == ["CHR_01", "CHR_02"] and people["aziz"]["id"] == "CHR_01"
+
+
+def test_what_a_step_found_is_laid_over_the_edits():
+    before = {
+        "lines": {"L001": {"text": "да", "speaker": "CHR_02"}},
+        "added": {"N001": {"start": 1, "end": 2, "text": "эй"}},
+    }
+    delta = {
+        "lines": {"L001": {"speaker": None, "text": "нет"}, "L002": {"mode": "mute", "hidden": True}},
+        "added": {"N001": None, "R001": {"start": 3, "end": 4, "text": "", "text_src": "ha"}, "R002": {"text": "ой"}},
+    }
+    got = editing.merge_edits(before, delta)
+    assert got["lines"] == {"L001": {"text": "нет"}, "L002": {"mode": "mute", "hidden": True}}
+    assert got["added"] == {"R001": {"start": 3, "end": 4, "text": "", "text_src": "ha"}, "R002": {"text": "ой"}}
+    assert before["lines"]["L001"] == {"text": "да", "speaker": "CHR_02"} and "N001" in before["added"]
+    # a line that waits for its translation is a line; words for a line that is gone meanwhile are nothing
+    assert set(clean_edits(got)["added"]) == {"R001"}
+    kept = clean_edits({"lines": {"L001": {"src": " to'g'ri "}}, "added": {"N001": {"start": 1, "end": 2, "text": ""}}})
+    assert kept["lines"] == {"L001": {"src": "to'g'ri"}}
+    assert kept["added"] == {"N001": {"text": "", "start": 1.0, "end": 2.0}}
+
+
+def test_steps_are_asked_for_a_stretch_or_for_lines(api, done_job, sent, django_capture_on_commit_callbacks):
+    Editor.objects.create(job=done_job, lang="ru", state=Editor.State.READY)
+    bad = (
+        {},
+        {"steps": ["voice"]},  # for what?
+        {"steps": ["sing"], "start": 1, "end": 5},
+        {"steps": [], "start": 1, "end": 5},
+        {"steps": ["hear"], "lines": ["L001"]},  # speech is recognised in a stretch
+        {"steps": ["hear"], "start": 0, "end": 3600},  # a whole episode is a job, not an edit
+        {"steps": ["voice"], "start": 5, "end": 5.1},
+        {"steps": ["voice"], "lines": ["../x"]},
+    )
+    for body in bad:
+        assert api.post(url(done_job, verb="redo"), body, format="json").status_code == 400, body
+    with django_capture_on_commit_callbacks(execute=True):
+        body = {"steps": ["voice", "hear", "translate"], "start": 61.234, "end": 75}
+        api.post(url(done_job, verb="redo"), body, format="json")
+        r = api.post(url(done_job, verb="redo"), {"steps": ["who"], "lines": ["L002", "L002", "R001"]}, format="json")
+    assert [(q["action"], q["steps"], q.get("start"), q.get("end"), q.get("lines")) for q in r.data["queue"]] == [
+        ("redo", ["hear", "translate", "voice"], 61.23, 75.0, None),  # in the order the studio does them
+        ("redo", ["who"], None, None, ["L002", "R001"]),
+    ]
+    assert sent.call_count == 2 and r.data["result"] == {}
+
+
+def redo_host(session, heard=((), ("P000",))):
+    """The scripts of a `redo` request, written down and answered: what each would leave in the work folder."""
+    (session.r.C).mkdir(parents=True)
+    (session.r.C / "audio_16k.wav").write_bytes(b"")
+    (session.DUB / "stems").mkdir()
+    (session.DUB / "stems/vocals_16k.wav").write_bytes(b"")
+    tries = iter(heard)
+    new = {"start": 11.0, "end": 12.5, "speaker": "CHR_01", "text": "", "text_src": "ha"}
+    answers = {
+        "lines": {
+            "lines": {"L001": {"src": "salom"}},
+            "added": {"R001": new},
+            "counts": {"heard": 1, "reworded": 1, "same": 0, "unheard": 0},
+        },
+        "who": {"added": {"R001": {"speaker": "CHR_02"}}, "counts": {"checked": 1, "moved": 1}},
+        "texts": {"added": {"R001": {"text": "да"}}, "counts": {"translated": 1, "untranslated": 0}},
+    }
+
+    def sh(cmd, env=None):
+        names = [Path(str(c)).name if "/" in str(c) else str(c) for c in cmd]
+        session.ran.append(names)
+        calls = {"call_log": [{"prompt_tokens": 100, "tokens": 20, "reasoning_tokens": 5}]}
+        if names[1] == "dub_translate_scene.py":
+            (session.DUB / "translate_editor_ru_log.json").write_text(json.dumps(calls))
+        if names[1] == "dub_who.py":  # the LLM reads the script and names the speakers
+            work = Path(str(cmd[4]))
+            work.mkdir(parents=True, exist_ok=True)
+            (work / "delta.json").write_text(json.dumps(answers["who"]))
+            (work / "who_log.json").write_text(json.dumps(calls))
+        if names[1] != "dub_redo.py":
+            return
+        work = Path(str(cmd[5]))
+        work.mkdir(parents=True, exist_ok=True)
+        if names[2] == "heard":
+            (work / "phrases.json").write_text(json.dumps({"phrases": list(next(tries))}))
+        elif names[2] == "target":
+            (work / "target.json").write_text(json.dumps(["R001"]))
+        elif names[2] in answers:
+            (work / "delta.json").write_text(json.dumps(answers[names[2]]))
+
+    session.sh = sh
+
+
+def test_the_steps_run_the_pipelines_scripts_and_change_the_edits(session):
+    from dubbing.models import LLMUsage
+
+    steps = ["hear", "who", "translate", "voice"]
+    ids = queue(session.e, {"action": "redo", "steps": steps, "start": 10.0, "end": 20.0})
+    redo_host(session)
+    with (
+        mock.patch("dubbing.editing.resources") as res,
+        mock.patch("dubbing.editing.notify_editor"),
+        mock.patch("dubbing.editing.llm_up", return_value=True),
+    ):
+        assert session.run(ids[0]) == "done"
+    ran = [(c[1], c[2]) if c[1] == "dub_redo.py" else c[1] for c in session.ran]
+    assert ran == [
+        ("dub_redo.py", "cut"),  # the sound of the video, as the job heard it: nothing there
+        "asr_words.py",
+        ("dub_redo.py", "heard"),
+        ("dub_redo.py", "cut"),  # the voice stem
+        "asr_words.py",
+        ("dub_redo.py", "heard"),
+        ("dub_redo.py", "lines"),
+        "dub_who.py",  # who says what, from the script
+        ("dub_redo.py", "target"),
+        "dub_translate_scene.py",
+        ("dub_redo.py", "texts"),
+        ("dub_redo.py", "target"),
+        "dub_episode_tts.py",
+        "dub_mix.py",
+        "dub_editor.py",
+    ]
+    cuts = [c for c in session.ran if c[1:3] == ["dub_redo.py", "cut"]]
+    assert [c[c.index("--audio") + 1] for c in cuts] == ["audio_16k.wav", "vocals_16k.wav"]
+    assert cuts[0][cuts[0].index("--start") + 1 :][:3] == ["10.0", "--end", "20.0"]
+    translate = next(c for c in session.ran if c[1] == "dub_translate_scene.py")
+    assert translate[translate.index("--only") + 1] == "R001" and translate[translate.index("--tag") + 1] == "editor_ru"
+    voice = next(c for c in session.ran if c[1] == "dub_episode_tts.py")
+    assert voice[voice.index("--only") + 1] == "R001"
+    assert [c[0][:2] for c in res.acquire.call_args_list] == [("gpu", 8), ("gpu", 8), ("gpu", 10)]
+    e = Editor.objects.get(pk=session.e.pk)
+    assert e.edits["lines"] == {"L001": {"text": "да", "src": "salom"}}  # the person's own edit stays
+    new = {"start": 11.0, "end": 12.5, "speaker": "CHR_02", "text": "да", "text_src": "ha"}
+    assert e.edits["added"] == {"R001": new}
+    assert (e.revision, e.version, e.dirty, e.error, e.queue) == (3, 1, True, "", [])  # a revision a step
+    assert e.result["steps"] == steps and not e.result["error"] and e.result["id"] == ids[0]
+    assert e.result["counts"] == {
+        **{"heard": 1, "reworded": 1, "same": 0, "unheard": 0, "checked": 1, "moved": 1},
+        **{"translated": 1, "untranslated": 0, "voiced": 1},
+    }
+    assert json.loads(session.edits.read_text())["added"]["R001"]["text"] == "да"  # what the voicing read
+    assert not list((session.DUB / "redo").iterdir())
+    spent = LLMUsage.objects.get(job_uid=session.job.uid, step="editor:ru")
+    assert (spent.requests, spent.prompt_tokens, spent.completion_tokens) == (2, 200, 40)  # who speaks, the words
+
+
+def test_nothing_heard_changes_nothing(session):
+    ids = queue(session.e, {"action": "redo", "steps": ["hear"], "start": 10.0, "end": 20.0})
+    redo_host(session, heard=((), ()))
+    with mock.patch("dubbing.editing.resources"), mock.patch("dubbing.editing.notify_editor"):
+        assert session.run(ids[0]) == "done"
+    e = Editor.objects.get(pk=session.e.pk)
+    assert e.result["counts"] == {"heard": 0} and e.revision == 0 and e.edits == {"lines": {"L001": {"text": "да"}}}
+    assert not any(c[1:3] == ["dub_redo.py", "lines"] for c in session.ran)
+
+
+def test_a_failed_step_keeps_what_the_steps_before_it_did(session):
+    waits = {"start": 11.0, "end": 12.5, "speaker": "CHR_01", "text": "", "text_src": "ha"}
+    Editor.objects.filter(pk=session.e.pk).update(edits={"added": {"R001": waits}})
+    ids = queue(
+        Editor.objects.get(pk=session.e.pk), {"action": "redo", "steps": ["who", "translate"], "lines": ["R001"]}
+    )
+    redo_host(session)
+    with (
+        mock.patch("dubbing.editing.resources"),
+        mock.patch("dubbing.editing.notify_editor"),
+        mock.patch("dubbing.editing.llm_up", side_effect=[True, False]),  # the LLM server goes away in between
+    ):
+        assert session.run(ids[0]) == "failed"
+    e = Editor.objects.get(pk=session.e.pk)
+    assert "LLM" in e.error and e.version == 0  # the files are as they were
+    assert e.result["error"] and e.result["counts"] == {"checked": 1, "moved": 1}
+    assert e.revision == 1 and e.edits["added"]["R001"] == {**waits, "speaker": "CHR_02"}  # who speaks was found
+    assert not any(c[1] == "dub_translate_scene.py" for c in session.ran)
+    part = next(c for c in session.ran if c[1] == "dub_who.py")
+    assert part[part.index("--lines") + 1] == "R001" and "--start" not in part
+
+
+def test_a_stretch_is_heard_again_and_makes_lines(tmp_path):
+    """dub_redo.py on a made-up set, with the recognition's words written by hand: the stretch grows to the ends of
+    the lines that give way, a word of a line that stays is not heard twice, the new line is said by whoever said
+    the line that stood there; then what is asked about who speaks, what a step is for, and the new words."""
+    import subprocess
+    import sys
+
+    np = pytest.importorskip("numpy")
+    sf = pytest.importorskip("soundfile")
+    scripts = Path(__file__).resolve().parents[2] / "gpu/scripts"
+    if not scripts.is_dir():
+        pytest.skip("gpu/scripts is not in this checkout (backend-only image)")
+    d, w = tmp_path / "dub", tmp_path / "dub/redo/x"
+    (d / "stems").mkdir(parents=True)
+    sf.write(d / "stems/vocals_16k.wav", np.zeros(10 * 16000, np.float32), 16000)
+    lines = [
+        ("L001", "CHR_01", 1.0, 3.0),
+        ("L002", "CHR_01", 4.0, 5.0),
+        ("L003", "CHR_02", 6.0, 7.5),
+        ("L004", "CHR_02", 8.0, 9.0),
+    ]
+    rows = [{"id": i, "speaker": s, "start": a, "end": b, "dur": b - a, "text_src": f"soz {i}"} for i, s, a, b in lines]
+    (d / "manifest.json").write_text(json.dumps({"name": "film", "lang": "uz", "source": {}, "lines": rows}))
+    (d / "roles.json").write_text(json.dumps({"CHR_01": "Aziz, a man", "CHR_02": "Barno, a woman"}))
+    log = {"results": [{"id": i, "lang": "ru", "text": f"слова {i}"} for i in ("L001", "L002", "L003")]}
+    (d / "translate_glm_ru_log.json").write_text(json.dumps(log))
+    (d / "edits_ru.json").write_text("{}")
+    common = ["--edits", str(d / "edits_ru.json"), "--translations", str(d / "translate_glm_ru_log.json")]
+
+    def run(script, *args):
+        cmd = [sys.executable, str(scripts / script), *map(str, args), *common]
+        out = subprocess.run(cmd, capture_output=True, text=True, cwd=scripts)
+        assert out.returncode == 0, out.stderr[-2000:]
+        return out.stdout
+
+    def redo(action, *args):
+        return run("dub_redo.py", action, d, "ru", w, *args)
+
+    def left(name):
+        return json.loads((w / name).read_text())
+
+    # the stretch 2.2-4.8: L002 has its middle in it and gives way (heard whole, to 5.0); L001 stays
+    redo("cut", "--start", 2.2, "--end", 4.8, "--audio", d / "stems/vocals_16k.wav")
+    cut = left("cut.json")
+    assert (cut["start"], cut["end"], cut["offset"]) == (2.2, 5.0, 1.95) and len(left("segments.json")) == 1
+    assert sf.info(str(w / "audio_16k.wav")).duration == pytest.approx(3.3, abs=0.01)
+    heard = [("eski", 2.4, 2.8), ("yangi", 3.2, 3.5), ("gap.", 3.55, 3.8), ("Qoshiq", 4.1, 4.9)]
+    words = [{"word": x, "start": a - cut["offset"], "end": b - cut["offset"]} for x, a, b in heard]
+    (w / "words_ovoz.json").write_text(json.dumps(words))
+    redo("heard", "--start", 2.2, "--end", 4.8)
+    pieces = left("phrases.json")["phrases"]
+    said = [(p["line"], " ".join(x["word"] for x in p["words"])) for p in pieces]
+    assert said == [(None, "yangi gap."), ("L002", "Qoshiq")]  # "eski" is L001's, and L001 stays
+    redo("lines", "--start", 2.2, "--end", 4.8)
+    delta = left("delta.json")
+    assert delta["lines"] == {"L002": {"src": "Qoshiq"}}  # the line keeps its place and its takes: other words
+    new = {"start": 3.2, "end": 3.8, "speaker": "CHR_01", "text": "", "text_src": "yangi gap."}
+    assert delta["added"] == {"R001": new}  # where nobody was recognised: a line, said by whoever speaks next
+    assert delta["counts"] == {"heard": 1, "reworded": 1, "same": 0, "unheard": 0}
+    # heard as it was (punctuation and capitals are no change), heard with another word, not heard this time (a
+    # second hearing takes no line away)
+    for said, change, counts in (
+        (["Soz", "L002!"], {}, {"same": 1}),
+        (["Soz", "L0O2"], {"L002": {"src": "Soz L0O2"}}, {"reworded": 1}),
+        ([], {}, {"unheard": 1}),
+    ):
+        again = [{"word": x, "start": 2.1 + 0.45 * n, "end": 2.5 + 0.45 * n} for n, x in enumerate(said)]
+        (w / "words_ovoz.json").write_text(json.dumps(again))
+        redo("heard", "--start", 2.2, "--end", 4.8)
+        redo("lines", "--start", 2.2, "--end", 4.8)
+        counts = {"heard": 0, "reworded": 0, "same": 0, "unheard": 0, **counts}
+        assert left("delta.json") == {"lines": change, "added": {}, "counts": counts}
+
+    # who speaks is asked of the LLM that reads the script (dub_who.py): what it is sent for a stretch
+    edits = {
+        "added": {"R001": {"start": 3.2, "end": 3.9, "speaker": "CHR_01", "text": "", "text_src": "yangi gap."}},
+        "lines": {"L004": {"mode": "mute", "hidden": True}},
+    }
+    (d / "edits_ru.json").write_text(json.dumps(edits))
+    asked = run("dub_who.py", d, "ru", w, "--start", 2.5, "--end", 7, "--dry-run")
+    assert "- CHR_01: Aziz, a man" in asked and "- CHR_02: Barno, a woman" in asked
+    assert "00:01 CHR_01 Aziz: soz L001" in asked  # the script around the part
+    for row in ("00:03 [?R001] CHR_01 Aziz: yangi gap.", "00:04 [?L002] CHR_01 Aziz: soz L002", "[?L003] CHR_02 Barno"):
+        assert row in asked
+    assert "L004" not in asked and "3 line(s) in doubt, 1 block(s) x 3 answers" in asked  # a hidden line is nobody's
+
+    # what a step is for: the translation takes a line with original words, the voicing a line with words to say
+    edits["lines"] = {"L001": {"mode": "original"}, "L003": {"at": 0.2, "until": 1.7}}
+    (d / "edits_ru.json").write_text(json.dumps(edits))
+    redo("target", "--start", 0, "--end", 5.5, "--for", "translate")
+    assert left("target.json") == ["R001", "L002", "L003"]  # L003's dub was moved into the stretch; L001 is not dubbed
+    redo("target", "--start", 0, "--end", 5.5, "--for", "voice")
+    assert left("target.json") == ["L002", "L003"]  # R001 has nothing to say yet
+    redo("target", "--lines", "L004,R001", "--for", "translate")
+    assert left("target.json") == ["R001", "L004"]
+    new = {"R001": {"ru": " новая реплика "}, "L004": {"ru": ""}}
+    (d / "translations_editor_ru.json").write_text(json.dumps(new))
+    redo("texts", "--new", d / "translations_editor_ru.json")
+    delta = left("delta.json")
+    assert delta["added"] == {"R001": {"text": "новая реплика"}} and delta["lines"] == {}
+    assert delta["counts"] == {"translated": 1, "untranslated": 1}
+
+
+def test_the_translation_of_named_lines_reads_the_edits(tmp_path):
+    """dub_translate_scene.py --only --edits, up to the first request (--dry-run): only the named lines are asked for,
+    with the original words as a person corrected them."""
+    import subprocess
+    import sys
+
+    scripts = Path(__file__).resolve().parents[2] / "gpu/scripts"
+    if not scripts.is_dir():
+        pytest.skip("gpu/scripts is not in this checkout (backend-only image)")
+    d = tmp_path / "dub"
+    d.mkdir()
+    rows = [
+        {
+            "id": f"L00{n}",
+            "speaker": "CHR_01",
+            "start": 2.0 * n,
+            "end": 2.0 * n + 1.5,
+            "dur": 1.5,
+            "text_src": f"soz {n}",
+            "emotion": "neutral",
+            "context_before": "",
+            "context_after": "",
+        }
+        for n in (1, 2, 3)
+    ]
+    (d / "manifest.json").write_text(json.dumps({"name": "film", "lang": "uz", "speakers": {}, "lines": rows}))
+    (d / "roles.json").write_text(json.dumps({"CHR_01": "Aziz, a man"}))
+    words = [{"word": f"soz{n}", "start": 2.0 * n + 0.1, "end": 2.0 * n + 1.0, "speaker": "CHR_01"} for n in (1, 2, 3)]
+    (d / "words.json").write_text(json.dumps(words))
+    edits = {
+        "lines": {"L002": {"src": "togri soz", "speaker": "NEW_1"}},
+        "added": {"R001": {"start": 9.0, "end": 10.0, "speaker": "CHR_01", "text": "", "text_src": "yangi gap"}},
+        "roles": {"NEW_1": "Guard, a man"},
+    }
+    (d / "edits_ru.json").write_text(json.dumps(edits))
+    cmd = [sys.executable, str(scripts / "dub_translate_scene.py"), str(d), "--src", "uz", "--langs", "ru"]
+    cmd += ["--episode-script", str(d / "words.json"), "--roles", str(d / "roles.json"), "--count", "none"]
+    cmd += ["--tag", "editor_ru", "--edits", str(d / "edits_ru.json"), "--only", "L002,R001", "--dry-run"]
+    out = subprocess.run(cmd, capture_output=True, text=True, cwd=scripts)
+    assert out.returncode == 0, out.stderr[-2000:]
+    asked = out.stdout.split("=== Translate these")[1]
+    assert asked.startswith(" 2 marked lines into Russian")
+    assert "- L002 at 00:04 | Guard [man]" in asked and "Uzbek: togri soz" in asked and "a person corrected" in asked
+    assert "- R001 at 00:09 | Aziz [man]" in asked and "Uzbek: yangi gap" in asked
+    assert "- L001" not in asked and "- L003" not in asked and "first request: 2 lines" in out.stdout
+    assert not list(d.glob("translate_editor_ru*"))  # a dry run leaves nothing behind
+
+
+def test_who_says_a_new_line_is_asked_at_once(session):
+    """Words heard where no line stood: the new line's speaker is decided from the script right away; with the LLM
+    server away the line keeps the speaker next to it and the request is still done."""
+    ids = queue(
+        session.e,
+        {"action": "redo", "steps": ["hear"], "start": 10.0, "end": 20.0},
+        {"action": "redo", "steps": ["hear"], "start": 10.0, "end": 20.0},
+    )
+    redo_host(session, heard=(("P000",), ("P000",)))
+    with (
+        mock.patch("dubbing.editing.resources"),
+        mock.patch("dubbing.editing.notify_editor"),
+        mock.patch("dubbing.editing.llm_up", side_effect=[True, False]),
+    ):
+        assert session.run(ids[0]) == "done"
+        who = [c for c in session.ran if c[1] == "dub_who.py"]
+        assert len(who) == 1 and who[0][who[0].index("--lines") + 1] == "R001" and "--start" not in who[0]
+        e = Editor.objects.get(pk=session.e.pk)
+        assert e.edits["added"]["R001"]["speaker"] == "CHR_02" and e.result["counts"]["moved"] == 1
+        again = editing.Session(e)
+        again.ran, again.sh, again.r.media = [], session.sh, lambda: "source.mp4"
+        assert again.run(ids[1]) == "done"  # the LLM server is away: the recognition is not held up by it
+    e = Editor.objects.get(pk=session.e.pk)
+    assert e.error == "" and "moved" not in e.result["counts"] and e.result["counts"]["heard"] == 1

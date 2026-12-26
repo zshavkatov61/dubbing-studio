@@ -1,12 +1,15 @@
 """Read-through page of a whole-episode translation: every line in time order with speaker (cast name), emotion heard,
 the original (source language) and the translation, its length vs the slot (syllables in range or not); cast list and run numbers
 (time, requests, tokens) on top. Filters: one speaker, only lines outside the range.
-Usage: dub_episode_page.py <set dir> <tag> [lang]   (reads manifest.json, roles.json, translate_<tag>_log.json)
--> <set>/translation_<tag>_<lang>.html"""
+Usage: dub_episode_page.py <set dir> <tag> [lang] [edits_<lang>.json]
+(reads manifest.json, roles.json, translate_<tag>_log.json; with the editor's edits the page shows the lines as the
+person left them: their words, who says them, the lines added) -> <set>/translation_<tag>_<lang>.html"""
 import html
 import json
 import sys
 from pathlib import Path
+
+import dub_edits
 
 D, TAG = Path(sys.argv[1]), sys.argv[2]
 LANG = sys.argv[3] if len(sys.argv) > 3 else "ru"
@@ -14,6 +17,12 @@ m = json.loads((D / "manifest.json").read_text())
 roles = json.loads((D / "roles.json").read_text()) if (D / "roles.json").exists() else {}
 log = json.loads((D / f"translate_{TAG}_log.json").read_text())
 res = {r["id"]: r for r in log["results"] if r["lang"] == LANG}
+EDITS = dub_edits.load(sys.argv[4] if len(sys.argv) > 4 else "")
+roles = dub_edits.roles(roles, EDITS)
+m["lines"], _said = dub_edits.apply(m["lines"], {i: r.get("text") for i, r in res.items()}, EDITS)
+for _i, _text in _said.items():                               # words changed in the editor: no longer the measured ones
+    if _text != (res.get(_i) or {}).get("text"):
+        res[_i] = {"text": _text}
 e = html.escape
 SRC_RU = {"uz": "узбекский", "ru": "русский", "en": "английский", "zh": "китайский", "ar": "арабский",
           "fr": "французский", "es": "испанский"}
@@ -38,7 +47,7 @@ for x in m["lines"]:
         f"<tr data-spk='{e(x['speaker'])}' class='{'' if fits else 'miss'}'><td class=t>{mmss(x['start'])}<br>"
         f"<span class=muted>{x['dur']:.1f} с</span></td><td class=who><b>{e(x['speaker'])}</b><br>"
         f"<span class=muted>{e(roles.get(x['speaker'], '').split(',')[0])}</span></td>"
-        f"<td class=emo>{e(x['emotion'])}</td><td class=uz>{e(x.get('text_src') or x.get('text_uz', ''))}</td>"
+        f"<td class=emo>{e(x.get('emotion') or '')}</td><td class=uz>{e(x.get('text_src') or x.get('text_uz', ''))}</td>"
         f"<td class=tr>{e(r.get('text') or '—')}</td><td class='num len'>{e(length)}</td></tr>")
 n = len(m["lines"])
 fit = sum(r.get("fits", False) for r in res.values())

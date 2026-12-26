@@ -303,20 +303,24 @@ class Runner:
         db(JobStep.objects.filter(pk=step.pk).update, **fields)
         self.changed()
 
-    def sh(self, cmd, step, logfile, env=None):
-        """Run one command of a step: output to the step log, cancel polled every 2 s, StepError with the log tail."""
-        full_env = {
+    def environ(self, order=0, extra=None):
+        """The environment of a step's script (also of the editor's requests, editing.py)."""
+        return {
             **os.environ,
             "BENCH": str(self.B),
             "HF_HOME": str(self.B / "models/hf"),
             "PYTHONUNBUFFERED": "1",
             "TOKENIZERS_PARALLELISM": "false",
             # who goes first when two runs are equally far from their part of the request slots (GLM_WEIGHT)
-            "GLM_PRIORITY": f"{self.job.created_at.timestamp() + step.order / 1000:.3f}",
+            "GLM_PRIORITY": f"{self.job.created_at.timestamp() + order / 1000:.3f}",
             "GLM_TIMEOUT": str(settings.DUBBING_GLM_TIMEOUT_S),
             "PATH": f"{self.B / 'bin'}:{os.environ.get('PATH', '')}",
-            **(env or {}),
+            **(extra or {}),
         }
+
+    def sh(self, cmd, step, logfile, env=None):
+        """Run one command of a step: output to the step log, cancel polled every 2 s, StepError with the log tail."""
+        full_env = self.environ(step.order, env)
         with open(logfile, "a") as f:
             f.write(f"\n$ {' '.join(map(str, cmd))}\n")
             f.flush()
@@ -883,18 +887,19 @@ class Runner:
             self.sh([self.py("dub"), self.S / "dub_episode_page.py", self.DUB, f"glm_{lang}", lang], step, logfile)
         self.publish_outputs()
 
-    def publish_outputs(self):
-        """Upload the results to the storage (MinIO / S3) as JobOutput rows; replaces an earlier upload."""
+    def publish_outputs(self, only=None):
+        """Upload the results to the storage (MinIO / S3) as JobOutput rows; replaces an earlier upload.
+        only: one language (the editor built its video again), the others stay as they are."""
         name = self.safe_name()
         want = []
-        for lang in self.job.target_langs:
+        for lang in [only] if only else self.job.target_langs:
             want += [
                 (JobOutput.Kind.VIDEO, lang, self.DUB / f"{name}.{lang}.mp4"),
                 (JobOutput.Kind.AUDIO, lang, self.DUB / f"dub_{lang}.m4a"),
                 (JobOutput.Kind.SUBTITLES, lang, self.DUB / f"{name}.{lang}.srt"),
                 (JobOutput.Kind.PAGE, lang, self.DUB / f"translation_glm_{lang}_{lang}.html"),
             ]
-        for old in self.job.outputs.all():
+        for old in self.job.outputs.filter(lang=only) if only else self.job.outputs.all():
             old.file.delete(save=False)
             old.delete()
         for kind, lang, path in want:

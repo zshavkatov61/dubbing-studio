@@ -224,6 +224,7 @@ gpu-cron:
 # Is the GPU worker running? (PID, start time; the watchdog log lists automatic restarts)
 gpu-status:
 	@pgrep -u "$$(id -u)" -af '[c]elery -A config worker -Q' || echo "GPU worker: NOT running (cron starts it within a minute if make gpu-cron was run)"
+	@pgrep -u "$$(id -u)" -f '[c]elery -A config worker -Q .* -n edit@' >/dev/null || echo "The editor's worker: NOT running (cron starts it within a minute)"
 	@tail -n 3 gpu_worker_watchdog.log 2>/dev/null || true
 
 # Restart the GPU worker, e.g. after `git pull`: a warm shutdown (a running job is put back in the queue and
@@ -240,6 +241,6 @@ gpu-check:  ## GPU host: is everything the pipeline steps need in place? (ARGS=-
 # stop and the new worker continues the jobs from what is saved.
 gpu-restart:
 	@if pkill -TERM -u "$$(id -u)" -f '[c]elery -A config worker -Q'; then \
-	  sleep 3; pkill -TERM -u "$$(id -u)" -f '[c]eleryd: gpu@.*ForkPoolWorker' || true; \
-	  echo "Stopping the GPU worker; cron starts it again within a minute, running jobs continue by themselves (make gpu-status)."; \
+	  sleep 3; pkill -TERM -u "$$(id -u)" -f '[c]eleryd: (gpu|edit)@.*ForkPoolWorker' || true; \
+	  echo "Stopping the GPU worker and the editor's worker; cron starts them again within a minute, running jobs and requests continue by themselves (make gpu-status)."; \
 	else echo "No GPU worker was running; cron starts one within a minute."; fi
