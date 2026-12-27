@@ -661,7 +661,7 @@ def test_steps_are_asked_for_a_stretch_or_for_lines(api, done_job, sent, django_
         {"steps": ["voice"]},  # for what?
         {"steps": ["sing"], "start": 1, "end": 5},
         {"steps": [], "start": 1, "end": 5},
-        {"steps": ["hear"], "lines": ["L001"]},  # speech is recognised in a stretch
+        {"steps": ["hear"], "lines": []},
         {"steps": ["hear"], "start": 0, "end": 3600},  # a whole episode is a job, not an edit
         {"steps": ["voice"], "start": 5, "end": 5.1},
         {"steps": ["voice"], "lines": ["../x"]},
@@ -671,12 +671,15 @@ def test_steps_are_asked_for_a_stretch_or_for_lines(api, done_job, sent, django_
     with django_capture_on_commit_callbacks(execute=True):
         body = {"steps": ["voice", "hear", "translate"], "start": 61.234, "end": 75}
         api.post(url(done_job, verb="redo"), body, format="json")
-        r = api.post(url(done_job, verb="redo"), {"steps": ["who"], "lines": ["L002", "L002", "R001"]}, format="json")
+        api.post(url(done_job, verb="redo"), {"steps": ["who"], "lines": ["L002", "L002", "R001"]}, format="json")
+        body = {"steps": ["voice", "translate", "hear"], "lines": ["N001"]}  # a line added where the dub passed
+        r = api.post(url(done_job, verb="redo"), body, format="json")
     assert [(q["action"], q["steps"], q.get("start"), q.get("end"), q.get("lines")) for q in r.data["queue"]] == [
         ("redo", ["hear", "translate", "voice"], 61.23, 75.0, None),  # in the order the studio does them
         ("redo", ["who"], None, None, ["L002", "R001"]),
+        ("redo", ["hear", "translate", "voice"], None, None, ["N001"]),
     ]
-    assert sent.call_count == 2 and r.data["result"] == {}
+    assert sent.call_count == 3 and r.data["result"] == {}
 
 
 def redo_host(session, heard=((), ("P000",))):
@@ -880,6 +883,27 @@ def test_a_stretch_is_heard_again_and_makes_lines(tmp_path):
         redo("lines", "--start", 2.2, "--end", 4.8)
         counts = {"heard": 0, "reworded": 0, "same": 0, "unheard": 0, **counts}
         assert left("delta.json") == {"lines": change, "added": {}, "counts": counts}
+
+    # lines named are heard by themselves: each one's own sound is cut out, a piece after a piece (L001 and L004
+    # are 5 s apart), every word goes back to its moment of the episode, and what is said next to them is nobody's
+    redo("cut", "--lines", "L004,L001", "--audio", d / "stems/vocals_16k.wav", "--most", 600)
+    cut = left("cut.json")
+    assert (cut["start"], cut["end"]) == (1.0, 9.0) and cut["pieces"] == [[0.0, 0.75], [2.5, 7.75]]
+    assert [(c["start"], c["end"]) for c in left("segments.json")] == [(0.0, 2.5), (2.5, 4.0)]
+    assert sf.info(str(w / "audio_16k.wav")).duration == pytest.approx(4.0, abs=0.01)
+    in_cut = [("Birinchi", 0.4, 0.9), ("soz.", 1.0, 1.6), ("Chetda", 2.6, 2.7), ("Oxirgi", 2.9, 3.4), ("gap", 3.5, 3.7)]
+    (w / "words_ovoz.json").write_text(json.dumps([{"word": x, "start": a, "end": b} for x, a, b in in_cut]))
+    redo("heard", "--lines", "L004,L001")
+    said = [(p["line"], p["start"], " ".join(x["word"] for x in p["words"])) for p in left("phrases.json")["phrases"]]
+    assert said == [("L001", 1.15, "Birinchi soz."), ("L004", 8.15, "Oxirgi gap")]  # "Chetda" is before L004 starts
+    redo("lines", "--lines", "L004,L001")
+    delta = left("delta.json")
+    assert delta["lines"] == {"L001": {"src": "Birinchi soz."}, "L004": {"src": "Oxirgi gap"}} and delta["added"] == {}
+    assert delta["counts"] == {"heard": 0, "reworded": 2, "same": 0, "unheard": 0}
+    cmd = [sys.executable, str(scripts / "dub_redo.py"), "cut", str(d), "ru", str(w), "--lines", "L001,L003,L004"]
+    cmd += ["--audio", str(d / "stems/vocals_16k.wav"), "--most", "3", *common]
+    out = subprocess.run(cmd, capture_output=True, text=True, cwd=scripts)
+    assert out.returncode != 0 and "at most 3 s at once" in out.stderr  # an episode is a job, not an edit
 
     # who speaks is asked of the LLM that reads the script (dub_who.py): what it is sent for a stretch
     edits = {

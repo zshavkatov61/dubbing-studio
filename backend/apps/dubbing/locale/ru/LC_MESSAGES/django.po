@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-26 22:11+0500\n"
+"POT-Creation-Date: 2026-12-27 22:40+0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -106,8 +106,8 @@ msgid "Not heard this time and left as they were: {n}."
 msgstr "В этот раз не расслышано и оставлено как было: {n}."
 
 #: editor_texts.py:26
-msgid "No speech was heard in the stretch: nothing changed."
-msgstr "На отрезке речь не распознана: ничего не изменилось."
+msgid "No speech was heard there: nothing changed."
+msgstr "Речь там не распознана: ничего не изменилось."
 
 #: editor_texts.py:27
 #, python-brace-format
@@ -231,8 +231,8 @@ msgstr "Реплика не выбрана"
 
 #: editor_texts.py:59
 msgid ""
-"Pick a line on the timeline to see its original, the voice it was cloned from"
-" and its takes."
+"Pick a line on the timeline to see its original, the voice it was cloned "
+"from and its takes."
 msgstr ""
 "Выберите реплику на таймлайне: здесь будут её оригинал, голос, с которого "
 "сделан клон, и дубли."
@@ -243,8 +243,8 @@ msgstr "Выберите реплику, чтобы увидеть её свой
 
 #: editor_texts.py:61
 msgid ""
-"Click a line on the timeline or in the list: its words, its character and its"
-" place in the mix."
+"Click a line on the timeline or in the list: its words, its character and "
+"its place in the mix."
 msgstr ""
 "Кликните по реплике на таймлайне или в списке: её текст, герой и место в "
 "миксе."
@@ -261,7 +261,7 @@ msgstr "мужчина"
 msgid "a woman"
 msgstr "женщина"
 
-#: editor_texts.py:65 editor_texts.py:159 templates/dubbing/editor.html:67
+#: editor_texts.py:65 editor_texts.py:176 templates/dubbing/editor.html:67
 msgid "Original"
 msgstr "Оригинал"
 
@@ -307,82 +307,142 @@ msgstr "Выбрать на таймлайне"
 
 #: editor_texts.py:76
 msgid ""
-"Click the line whose original voice is the sample, or drag a stretch (Esc to "
-"stop)."
+"Click a line to take the voice it is dubbed with, or drag a stretch of the "
+"original (Esc to stop)."
 msgstr ""
-"Кликните по реплике, чей оригинальный голос станет образцом, или протяните "
-"отрезок (Esc отменяет выбор)."
+"Кликните по реплике, чтобы взять голос, которым она озвучена, или протяните "
+"отрезок оригинала (Esc отменяет выбор)."
 
 #: editor_texts.py:77
-msgid ""
-"Pick a line first, or open a character in Characters: the sample is for one "
-"of them."
-msgstr ""
-"Сначала выберите реплику или откройте героя во вкладке «Герои»: образец нужен"
-" кому-то из них."
-
-#: editor_texts.py:78
 msgid "A voice sample is 0.5 to 30 seconds long."
 msgstr "Образец голоса должен быть от 0,5 до 30 секунд."
 
-#: editor_texts.py:80
+#: editor_texts.py:79
 msgid ""
-"A line is cloned from its character's sample. Pick another clip for this line"
-" alone, here or with the Voice sample tool; for all lines of a character, in "
-"Characters."
+"A line is cloned from its character's sample. Pick another clip for this "
+"line alone, here or with the Voice picker tool; for all lines of a "
+"character, in Characters."
 msgstr ""
 "Реплика клонируется с образца своего героя. Другой отрывок только для этой "
-"реплики выбирается здесь или инструментом «Образец голоса», для всех реплик "
+"реплики выбирается здесь или инструментом «Пипетка голоса», для всех реплик "
 "героя во вкладке «Герои»."
 
+#: editor_texts.py:82
+msgid "The characters' voices, for this line"
+msgstr "Голоса героев для этой реплики"
+
 #: editor_texts.py:83
+#, python-brace-format
+msgid "The characters' voices, for the {n} picked lines"
+msgstr "Голоса героев для выбранных реплик ({n})"
+
+#: editor_texts.py:84 editor_texts.py:172
+msgid "Use"
+msgstr "Взять"
+
+#: editor_texts.py:85
+msgid "The voice taken with the picker"
+msgstr "Голос, взятый пипеткой"
+
+#: editor_texts.py:86
+msgid "Take this voice for other lines"
+msgstr "Взять этот голос для других реплик"
+
+#: editor_texts.py:88
+#, python-brace-format
+msgid ""
+"Voice taken: {voice}. Click the lines to dub with it; Alt and a click takes "
+"another voice, Esc lets it go."
+msgstr ""
+"Взят голос: {voice}. Кликайте по репликам, которые нужно им озвучить. Клик с"
+" Alt берёт другой голос, Esc сбрасывает взятый."
+
+#: editor_texts.py:90
+msgid ""
+"This line has no voice to take: it is not voiced and has no sound of its "
+"own."
+msgstr ""
+"У этой реплики нечего взять: она не озвучена, и своего звука в оригинале у "
+"неё нет."
+
+#: editor_texts.py:92
+msgid ""
+"This voice is made from a description, not cloned from a clip, so another "
+"line cannot take it. Change who says the line instead."
+msgstr ""
+"Этот голос создан по описанию, а не клонирован с отрывка, поэтому передать "
+"его другой реплике нельзя. Вместо этого смените героя, который говорит "
+"реплику."
+
+#: editor_texts.py:95
+msgid "The voice was taken from this line itself."
+msgstr "Голос взят с этой же реплики."
+
+#: editor_texts.py:96
+msgid "The voice is set. The line has no words to voice yet."
+msgstr "Голос назначен. Озвучивать пока нечего: у реплики нет текста."
+
+#: editor_texts.py:97
+msgid "Let the voice go"
+msgstr "Сбросить взятый голос"
+
+#: editor_texts.py:98
+#, python-brace-format
+msgid "Dub with the taken voice: {voice}"
+msgstr "Озвучить взятым голосом: {voice}"
+
+#: editor_texts.py:99
+msgid "Dub with the taken voice"
+msgstr "Озвучить взятым голосом"
+
+#: editor_texts.py:100
 msgid "The character's own voice"
 msgstr "Голос самого героя"
 
-#: editor_texts.py:84
+#: editor_texts.py:101
 msgid "as the studio chose"
 msgstr "как выбрала студия"
 
-#: editor_texts.py:85
+#: editor_texts.py:102
 msgid "this line itself, as it sounds in the original"
 msgstr "сама эта реплика, как она звучит в оригинале"
 
-#: editor_texts.py:86
+#: editor_texts.py:103
 #, python-brace-format
 msgid "calm voice, {hz} Hz"
 msgstr "спокойный голос, {hz} Гц"
 
-#: editor_texts.py:87
+#: editor_texts.py:104
 #, python-brace-format
 msgid "raised voice, {hz} Hz"
 msgstr "повышенный голос, {hz} Гц"
 
-#: editor_texts.py:88
+#: editor_texts.py:105
 #, python-brace-format
 msgid "shout or cry, {hz} Hz"
 msgstr "крик или плач, {hz} Гц"
 
-#: editor_texts.py:89
+#: editor_texts.py:106
 msgid "the character's calm line"
 msgstr "спокойная реплика героя"
 
-#: editor_texts.py:91
+#: editor_texts.py:108
 msgid ""
-"This sample is a shout or a cry: a voice cloned from it comes out as high and"
-" thin. A calm sample gives a natural voice."
+"This sample is a shout or a cry: a voice cloned from it comes out as high "
+"and thin. A calm sample gives a natural voice."
 msgstr ""
-"Этот образец — крик или плач: клон с него выходит таким же высоким и тонким. "
-"Спокойный образец даёт естественный голос."
+"Этот образец — крик или плач: клон с него выходит таким же высоким и тонким."
+" Спокойный образец даёт естественный голос."
 
-#: editor_texts.py:95
+#: editor_texts.py:112
 msgid ""
 "The character's sample is a shout or a cry, so the voice comes out high and "
 "thin. If the list has a calm voice, choose it."
 msgstr ""
-"Образец героя — крик или плач, поэтому голос выходит высоким и тонким. Если в"
-" списке есть спокойный голос, выберите его."
+"Образец героя — крик или плач, поэтому голос выходит высоким и тонким. Если "
+"в списке есть спокойный голос, выберите его."
 
-#: editor_texts.py:99
+#: editor_texts.py:116
 msgid ""
 "This sample is a shout or a cry, so every line of the character comes out "
 "high and thin. The character has a calm line: clone from it for a natural "
@@ -392,127 +452,127 @@ msgstr ""
 "тонкими. У героя есть спокойная реплика: клонируйте с неё, и голос будет "
 "естественным."
 
-#: editor_texts.py:103
+#: editor_texts.py:120
 msgid ""
 "This sample is a shout or a cry, so every line of the character comes out "
-"high and thin. No calm line of this character was found: pick a calm clip on "
-"the timeline if there is one."
+"high and thin. No calm line of this character was found: pick a calm clip on"
+" the timeline if there is one."
 msgstr ""
 "Этот образец — крик или плач, поэтому все реплики героя выходят высокими и "
-"тонкими. Спокойной реплики у этого героя не нашлось: если она есть, выберите "
-"спокойный кусок на таймлайне."
+"тонкими. Спокойной реплики у этого героя не нашлось: если она есть, выберите"
+" спокойный кусок на таймлайне."
 
-#: editor_texts.py:106
+#: editor_texts.py:123
 #, python-brace-format
 msgid "Clone from the calm line, {at}"
 msgstr "Клонировать со спокойной реплики, {at}"
 
-#: editor_texts.py:107
+#: editor_texts.py:124
 msgid "Voices of the other characters"
 msgstr "Голоса других героев"
 
-#: editor_texts.py:108
+#: editor_texts.py:125
 msgid "Chosen by hand"
 msgstr "Выбран вручную"
 
-#: editor_texts.py:109
+#: editor_texts.py:126
 msgid "Hear this sample"
 msgstr "Прослушать этот образец"
 
-#: editor_texts.py:110
+#: editor_texts.py:127
 msgid "Voice with another voice sample"
 msgstr "Озвучить другим образцом голоса"
 
-#: editor_texts.py:111
+#: editor_texts.py:128
 msgid "Edit the words"
 msgstr "Править текст"
 
-#: editor_texts.py:112
+#: editor_texts.py:129
 msgid "Cut here"
 msgstr "Разрезать здесь"
 
-#: editor_texts.py:113
+#: editor_texts.py:130
 msgid "Edit the sound of the dub"
 msgstr "Править звук дубля"
 
-#: editor_texts.py:114
+#: editor_texts.py:131
 msgid "This line has no dubbed take"
 msgstr "У этой реплики нет озвученного дубля"
 
-#: editor_texts.py:115
+#: editor_texts.py:132
 msgid ""
 "Voice the line first: then its sound can be shortened, cut and slowed here."
 msgstr ""
-"Сначала озвучьте реплику: тогда её звук можно будет здесь укоротить, порезать"
-" и замедлить."
+"Сначала озвучьте реплику: тогда её звук можно будет здесь укоротить, "
+"порезать и замедлить."
 
-#: editor_texts.py:116
+#: editor_texts.py:133
 #, python-brace-format
 msgid "{now} s in the mix, the take is {take} s"
 msgstr "в миксе {now} с, дубль целиком {take} с"
 
-#: editor_texts.py:117
+#: editor_texts.py:134
 msgid "Drag over the waveform to select a piece of the take"
 msgstr "Протяните по волне, чтобы выделить кусок дубля"
 
-#: editor_texts.py:118
+#: editor_texts.py:135
 #, python-brace-format
 msgid "Selected: {a} to {b} s of the take, {s} s"
 msgstr "Выделено: с {a} по {b} с дубля, {s} с"
 
-#: editor_texts.py:119
+#: editor_texts.py:136
 msgid "Drag over the waveform to select a piece of the take."
 msgstr "Протяните по волне, чтобы выделить кусок дубля."
 
-#: editor_texts.py:120
+#: editor_texts.py:137
 msgid "Keep only the selection"
 msgstr "Оставить только выделенное"
 
-#: editor_texts.py:121
+#: editor_texts.py:138
 msgid "Cut the selection out"
 msgstr "Вырезать выделенное"
 
-#: editor_texts.py:122
+#: editor_texts.py:139
 msgid "Silence the selection"
 msgstr "Заглушить выделенное"
 
-#: editor_texts.py:123
+#: editor_texts.py:140
 msgid "Play the take"
 msgstr "Проиграть дубль"
 
-#: editor_texts.py:124
+#: editor_texts.py:141
 msgid "The sound as it was voiced"
 msgstr "Вернуть звук как был"
 
-#: editor_texts.py:125
+#: editor_texts.py:142
 msgid "Nearly all of the take was cut, so it plays whole: cut less."
 msgstr "Срезан почти весь дубль, поэтому он звучит целиком: срежьте меньше."
 
-#: editor_texts.py:126
+#: editor_texts.py:143
 msgid "Cut at the start, s"
 msgstr "Срезать в начале, с"
 
-#: editor_texts.py:127
+#: editor_texts.py:144
 msgid "Cut at the end, s"
 msgstr "Срезать в конце, с"
 
-#: editor_texts.py:128
+#: editor_texts.py:145
 msgid "Tempo"
 msgstr "Темп"
 
-#: editor_texts.py:129
+#: editor_texts.py:146
 msgid "fitted"
 msgstr "подогнан"
 
-#: editor_texts.py:130
+#: editor_texts.py:147
 msgid "Fade in, s"
 msgstr "Плавное начало, с"
 
-#: editor_texts.py:131
+#: editor_texts.py:148
 msgid "Fade out, s"
 msgstr "Плавный конец, с"
 
-#: editor_texts.py:133
+#: editor_texts.py:150
 msgid ""
 "The take itself stays as it was voiced: every cut can be taken back. On the "
 "timeline the same is done by dragging the start or the end of the line's "
@@ -524,173 +584,169 @@ msgstr ""
 "дорожке героя или на дорожке «Дубляж»; клип в миксе пересобирается через "
 "несколько секунд после правки."
 
-#: editor_texts.py:137
+#: editor_texts.py:154
 msgid "The marked stretch"
 msgstr "Выделенный отрезок"
 
-#: editor_texts.py:138
+#: editor_texts.py:155
 msgid "The character's own sample"
 msgstr "Образец героя"
 
-#: editor_texts.py:139
+#: editor_texts.py:156
 msgid "the character's main sample"
 msgstr "основной образец героя"
 
-#: editor_texts.py:140
+#: editor_texts.py:157
 msgid "the character's spare sample"
 msgstr "запасной образец героя"
 
-#: editor_texts.py:141
+#: editor_texts.py:158
 msgid "the character's sample for a raised voice"
 msgstr "образец героя для повышенного тона"
 
-#: editor_texts.py:142
+#: editor_texts.py:159
 msgid "the character's sample for a low voice"
 msgstr "образец героя для низкого тона"
 
-#: editor_texts.py:143
+#: editor_texts.py:160
 msgid "a clip chosen by hand"
 msgstr "отрезок, выбранный вручную"
 
-#: editor_texts.py:144
+#: editor_texts.py:161
 msgid "one of the character's dubbed lines"
 msgstr "одна из уже озвученных реплик героя"
 
-#: editor_texts.py:145
+#: editor_texts.py:162
 msgid "a voice made from a description"
 msgstr "голос, созданный по описанию"
 
-#: editor_texts.py:146
+#: editor_texts.py:163
 msgid "the line itself"
 msgstr "сама реплика"
 
-#: editor_texts.py:147
+#: editor_texts.py:164
 msgid "not voiced"
 msgstr "не озвучена"
 
-#: editor_texts.py:148
+#: editor_texts.py:165
 #, python-brace-format
 msgid "the original from {a} to {b}"
 msgstr "оригинал с {a} по {b}"
 
-#: editor_texts.py:149
+#: editor_texts.py:166
 #, python-brace-format
 msgid "the dub at {a}"
 msgstr "дубляж, {a}"
 
-#: editor_texts.py:150
+#: editor_texts.py:167
 #, python-brace-format
 msgid "Marked: from {a} to {b}"
 msgstr "Выделено: с {a} по {b}"
 
-#: editor_texts.py:151
+#: editor_texts.py:168
 msgid "One take so far"
 msgstr "Пока один дубль"
 
-#: editor_texts.py:152
+#: editor_texts.py:169
 msgid ""
-"Every time the line is voiced again its take is kept here: hear them and use "
-"the best."
+"Every time the line is voiced again its take is kept here: hear them and use"
+" the best."
 msgstr ""
-"Каждая новая озвучка реплики остаётся здесь дублем: прослушайте их и возьмите"
-" лучший."
+"Каждая новая озвучка реплики остаётся здесь дублем: прослушайте их и "
+"возьмите лучший."
 
-#: editor_texts.py:153
+#: editor_texts.py:170
 #, python-brace-format
 msgid "Take {n}"
 msgstr "Дубль {n}"
 
-#: editor_texts.py:154
+#: editor_texts.py:171
 msgid "Hear"
 msgstr "Прослушать"
 
-#: editor_texts.py:155
-msgid "Use"
-msgstr "Взять"
-
-#: editor_texts.py:156 editor_texts.py:228
+#: editor_texts.py:173 editor_texts.py:276
 msgid "The check heard"
 msgstr "Проверка услышала"
 
-#: editor_texts.py:157
+#: editor_texts.py:174
 msgid "In the mix"
 msgstr "В миксе"
 
-#: editor_texts.py:158 templates/dubbing/editor.html:66
-#: templates/dubbing/editor.html:163
+#: editor_texts.py:175 templates/dubbing/editor.html:66
+#: templates/dubbing/editor.html:164
 msgid "Dub"
 msgstr "Дубляж"
 
-#: editor_texts.py:160
+#: editor_texts.py:177
 msgid "Silence"
 msgstr "Тишина"
 
-#: editor_texts.py:161
+#: editor_texts.py:178
 msgid "Louder or quieter"
 msgstr "Громче или тише"
 
-#: editor_texts.py:162
+#: editor_texts.py:179
 msgid "dB"
 msgstr "дБ"
 
-#: editor_texts.py:163
+#: editor_texts.py:180
 msgid "Hz"
 msgstr "Гц"
 
-#: editor_texts.py:164 templates/dubbing/studio.html:80
+#: editor_texts.py:181 templates/dubbing/studio.html:80
 msgid "s"
 msgstr "с"
 
-#: editor_texts.py:165
+#: editor_texts.py:182
 msgid "Higher or lower"
 msgstr "Выше или ниже"
 
-#: editor_texts.py:166
+#: editor_texts.py:183
 msgid "semitones"
 msgstr "полутона"
 
-#: editor_texts.py:167
+#: editor_texts.py:184
 msgid "Starts at, s"
 msgstr "Начало, с"
 
-#: editor_texts.py:168
+#: editor_texts.py:185
 msgid "Ends at, s"
 msgstr "Конец, с"
 
-#: editor_texts.py:169
+#: editor_texts.py:186
 msgid "Voice the line"
 msgstr "Озвучить реплику"
 
-#: editor_texts.py:170
+#: editor_texts.py:187
 msgid "Voice it again"
 msgstr "Переозвучить"
 
-#: editor_texts.py:171
+#: editor_texts.py:188
 msgid "Play in place"
 msgstr "Проиграть на месте"
 
-#: editor_texts.py:172
+#: editor_texts.py:189
 msgid "Play the original"
 msgstr "Проиграть оригинал"
 
-#: editor_texts.py:173
+#: editor_texts.py:190
 msgid "Play the dub"
 msgstr "Проиграть дубляж"
 
-#: editor_texts.py:174
+#: editor_texts.py:191
 msgid "The studio's steps for this line"
 msgstr "Шаги студии для этой реплики"
 
-#: editor_texts.py:175
+#: editor_texts.py:192
 msgid "The studio's steps for the stretch"
 msgstr "Шаги студии для отрезка"
 
-#: editor_texts.py:177
+#: editor_texts.py:194
 msgid ""
 "Each step is the studio's own, run for this stretch only. The lines keep "
-"their places: recognition gives them the words heard now and adds lines where"
-" nobody was recognised; who speaks is decided by the LLM that reads the "
-"script, in a few minutes. What a step changes is one step back with Ctrl+Z."
+"their places: recognition gives them the words heard now and adds lines "
+"where nobody was recognised; who speaks is decided by the LLM that reads the"
+" script, in a few minutes. What a step changes is one step back with Ctrl+Z."
 msgstr ""
 "Каждый шаг делает то же, что студия при полной обработке, но только на этом "
 "отрезке. Реплики остаются на своих местах: распознавание даёт им услышанные "
@@ -698,40 +754,158 @@ msgstr ""
 "говорит, решает LLM по сценарию, это несколько минут. Всё, что шаг изменил, "
 "отменяется одним Ctrl+Z."
 
-#: editor_texts.py:181
+#: editor_texts.py:198
 msgid "Recognise the speech again"
 msgstr "Распознать речь заново"
 
-#: editor_texts.py:182
+#: editor_texts.py:199
 msgid "Find who speaks"
 msgstr "Определить, кто говорит"
 
-#: editor_texts.py:183
+#: editor_texts.py:200
 msgid "Translate again"
 msgstr "Перевести заново"
 
-#: editor_texts.py:184
+#: editor_texts.py:201
 msgid "Voice again"
 msgstr "Озвучить заново"
 
-#: editor_texts.py:185
+#: editor_texts.py:202
 msgid "Mix again"
 msgstr "Свести заново"
 
-#: editor_texts.py:186
+#: editor_texts.py:203
 msgid "Recognise, translate and voice again"
 msgstr "Распознать, перевести и озвучить заново"
 
-#: editor_texts.py:187
+#: editor_texts.py:204
+msgid "The studio's steps for the picked lines"
+msgstr "Шаги студии для выбранных реплик"
+
+#: editor_texts.py:206
+msgid ""
+"Each step is the studio's own, run for these lines only. Recognition gives "
+"each of them the words heard in it now and adds nothing next to them; who "
+"speaks is decided by the LLM that reads the script, in a few minutes. What a"
+" step changes is one step back with Ctrl+Z."
+msgstr ""
+"Каждый шаг делает то же, что студия при полной обработке, но только для этих"
+" реплик. Распознавание даёт каждой услышанные в ней сейчас слова и ничего не"
+" добавляет рядом; кто говорит, решает LLM по сценарию, это несколько минут. "
+"Всё, что шаг изменил, отменяется одним Ctrl+Z."
+
+#: editor_texts.py:210
+#, python-brace-format
+msgid ""
+"That is {s} s of sound: speech is recognised again in at most {n} minutes at"
+" once."
+msgstr ""
+"Это {s} с звука: за один раз речь распознаётся заново не более чем на {n} "
+"мин."
+
+#: editor_texts.py:211
+#, python-brace-format
+msgid "Lines picked: {n}"
+msgstr "Выбрано реплик: {n}"
+
+#: editor_texts.py:212
+#, python-brace-format
+msgid "lines picked: {n}"
+msgstr "выбрано реплик: {n}"
+
+#: editor_texts.py:213
+#, python-brace-format
+msgid "For all {n} picked lines"
+msgstr "Для всех выбранных реплик ({n})"
+
+#: editor_texts.py:214
+msgid "Back to one line"
+msgstr "Оставить одну реплику"
+
+#: editor_texts.py:215
+msgid "Mark them as a stretch"
+msgstr "Выделить их как отрезок"
+
+#: editor_texts.py:216
+msgid "Pick these lines"
+msgstr "Выбрать эти реплики"
+
+#: editor_texts.py:217
+#, python-brace-format
+msgid "Remove the picked lines ({n})? Ctrl+Z brings them back."
+msgstr "Убрать выбранные реплики ({n})? Ctrl+Z вернёт их."
+
+#: editor_texts.py:219
+msgid ""
+"This line has no words yet. The studio can hear what is said here in the "
+"original, translate it and voice it. Or write the translation yourself and "
+"voice the line."
+msgstr ""
+"У этой реплики пока нет текста. Студия может распознать, что здесь сказано в"
+" оригинале, перевести и озвучить. Или впишите перевод сами и озвучьте "
+"реплику."
+
+#: editor_texts.py:222
+msgid "This line is not translated yet."
+msgstr "Эта реплика ещё не переведена."
+
+#: editor_texts.py:223
+msgid "Hear, translate and voice it"
+msgstr "Распознать, перевести и озвучить"
+
+#: editor_texts.py:224
+msgid "Translate and voice it"
+msgstr "Перевести и озвучить"
+
+#: editor_texts.py:225
+msgid "Play the original here"
+msgstr "Проиграть оригинал здесь"
+
+#: editor_texts.py:226
+msgid "Dub this place"
+msgstr "Озвучить это место"
+
+#: editor_texts.py:227
+#, python-brace-format
+msgid "Dub this place as {name}"
+msgstr "Озвучить это место: {name}"
+
+#: editor_texts.py:228
+msgid "Add an empty line here"
+msgstr "Добавить сюда пустую реплику"
+
+#: editor_texts.py:229
+msgid "Mark this place as a stretch"
+msgstr "Выделить это место как отрезок"
+
+#: editor_texts.py:230
+msgid ""
+"A voice in the original that nobody dubs. Click to mark it, right-click to "
+"dub it."
+msgstr ""
+"В оригинале здесь звучит голос, а дубляжа нет. Клик выделяет это место, "
+"правый клик предлагает его озвучить."
+
+#: editor_texts.py:232
+msgid ""
+"A voice sounds here in the original and no line stands: the dub passed it "
+"by. The main button below hears it, finds who speaks, translates and voices "
+"it."
+msgstr ""
+"В оригинале здесь звучит голос, а реплики нет: дубляж это место пропустил. "
+"Главная кнопка ниже распознает речь, определит, кто говорит, переведёт и "
+"озвучит."
+
+#: editor_texts.py:235
 #, python-brace-format
 msgid "Translations you wrote yourself ({n}) will be replaced. Go on?"
 msgstr "Переводы, которые вы написали сами ({n}), будут заменены. Продолжить?"
 
-#: editor_texts.py:188
+#: editor_texts.py:236
 msgid "No stretch marked"
 msgstr "Отрезок не выделен"
 
-#: editor_texts.py:190
+#: editor_texts.py:238
 msgid ""
 "Drag over the timeline with the Stretch tool, or set the start and the end "
 "with I and O. Any step of the studio can then be run for that part alone."
@@ -739,199 +913,199 @@ msgstr ""
 "Протяните по таймлайну инструментом «Отрезок» или поставьте начало и конец "
 "клавишами I и O. Для выделенной части можно запустить любой шаг студии."
 
-#: editor_texts.py:193
+#: editor_texts.py:241
 msgid "Mark the picked line"
 msgstr "Выделить выбранную реплику"
 
-#: editor_texts.py:194
+#: editor_texts.py:242
 msgid "Mark the whole video"
 msgstr "Выделить всё видео"
 
-#: editor_texts.py:195
+#: editor_texts.py:243
 #, python-brace-format
 msgid "{s} s, lines: {n}"
 msgstr "{s} с, реплик: {n}"
 
-#: editor_texts.py:196
+#: editor_texts.py:244
 msgid "Clear"
 msgstr "Снять"
 
-#: editor_texts.py:197
+#: editor_texts.py:245
 #, python-brace-format
 msgid "The lines of the stretch: {n}"
 msgstr "Реплики отрезка: {n}"
 
-#: editor_texts.py:198
+#: editor_texts.py:246
 msgid "No line has its middle in the stretch."
 msgstr "В отрезок не попадает середина ни одной реплики."
 
-#: editor_texts.py:199
+#: editor_texts.py:247
 msgid "as it is"
 msgstr "как есть"
 
-#: editor_texts.py:200
+#: editor_texts.py:248
 msgid "Move in time"
 msgstr "Сдвинуть по времени"
 
-#: editor_texts.py:201
+#: editor_texts.py:249
 msgid "0.1 s earlier"
 msgstr "на 0,1 с раньше"
 
-#: editor_texts.py:202
+#: editor_texts.py:250
 msgid "0.1 s later"
 msgstr "на 0,1 с позже"
 
-#: editor_texts.py:203
+#: editor_texts.py:251
 msgid "Back to how the studio made them"
 msgstr "Вернуть как сделала студия"
 
-#: editor_texts.py:204
+#: editor_texts.py:252
 msgid "Remove the lines"
 msgstr "Убрать реплики"
 
-#: editor_texts.py:205
+#: editor_texts.py:253
 #, python-brace-format
 msgid "Remove the lines of the stretch ({n})? Ctrl+Z brings them back."
 msgstr "Убрать реплики отрезка ({n})? Ctrl+Z вернёт их."
 
-#: editor_texts.py:206
+#: editor_texts.py:254
 msgid "Add a line over the stretch"
 msgstr "Добавить реплику на отрезок"
 
-#: editor_texts.py:207
+#: editor_texts.py:255
 msgid "The stretch as the voice sample of"
 msgstr "Отрезок как образец голоса для"
 
-#: editor_texts.py:208
+#: editor_texts.py:256
 msgid "the picked line"
 msgstr "выбранной реплики"
 
-#: editor_texts.py:209
+#: editor_texts.py:257
 msgid "Apply"
 msgstr "Назначить"
 
-#: editor_texts.py:210
+#: editor_texts.py:258
 msgid "everyone"
 msgstr "все"
 
-#: editor_texts.py:211
+#: editor_texts.py:259
 #, python-brace-format
 msgid "{n} of {all} lines"
 msgstr "реплик: {n} из {all}"
 
-#: editor_texts.py:212
+#: editor_texts.py:260
 #, python-brace-format
 msgid "lines: {n}"
 msgstr "реплик: {n}"
 
-#: editor_texts.py:213
+#: editor_texts.py:261
 #, python-brace-format
 msgid "characters: {n}"
 msgstr "героев: {n}"
 
-#: editor_texts.py:214
+#: editor_texts.py:262
 msgid "No line matches. Clear the search or pick another character."
 msgstr "Ничего не найдено. Очистите поиск или выберите другого героя."
 
-#: editor_texts.py:215
+#: editor_texts.py:263
 msgid "Nothing to check: every line is voiced as it is written."
 msgstr "Проверять нечего: все реплики озвучены так, как написаны."
 
-#: editor_texts.py:216
+#: editor_texts.py:264
 msgid ""
 "Pick a character: the voice it is cloned from and what can be done with all "
 "its lines."
 msgstr ""
 "Выберите героя: здесь его образец голоса и действия со всеми его репликами."
 
-#: editor_texts.py:217
+#: editor_texts.py:265
 #, python-brace-format
 msgid "about {hz} Hz"
 msgstr "около {hz} Гц"
 
-#: editor_texts.py:218
+#: editor_texts.py:266
 msgid "Show the lines"
 msgstr "Показать реплики"
 
-#: editor_texts.py:219
+#: editor_texts.py:267
 msgid "Voice all lines again"
 msgstr "Переозвучить все реплики"
 
-#: editor_texts.py:220
+#: editor_texts.py:268
 #, python-brace-format
 msgid "Voice all {n} lines of {name} again?"
 msgstr "Переозвучить все реплики героя {name} ({n})?"
 
-#: editor_texts.py:221 templates/dubbing/editor.html:162
-#: templates/dubbing/editor.html:163 templates/dubbing/editor.html:165
+#: editor_texts.py:269 templates/dubbing/editor.html:163
+#: templates/dubbing/editor.html:164 templates/dubbing/editor.html:166
 msgid "Mute this track while listening"
 msgstr "Выключить дорожку при прослушивании"
 
-#: editor_texts.py:222
+#: editor_texts.py:270
 msgid "Only this track while listening"
 msgstr "Слушать только эту дорожку"
 
-#: editor_texts.py:223
+#: editor_texts.py:271
 msgid "Line"
 msgstr "Реплика"
 
-#: editor_texts.py:224
+#: editor_texts.py:272
 msgid "Its words in the original"
 msgstr "Слова в оригинале"
 
-#: editor_texts.py:225
+#: editor_texts.py:273
 msgid "Its dub on the timeline"
 msgstr "Дубляж на таймлайне"
 
-#: editor_texts.py:226
+#: editor_texts.py:274
 msgid "Pitch of the original"
 msgstr "Высота голоса в оригинале"
 
-#: editor_texts.py:227
+#: editor_texts.py:275
 msgid "Take in use"
 msgstr "Дубль в работе"
 
-#: editor_texts.py:229
+#: editor_texts.py:277
 msgid "Letters heard wrong"
 msgstr "Букв расслышано неверно"
 
-#: editor_texts.py:230
+#: editor_texts.py:278
 msgid "Likeness to the character's voice"
 msgstr "Сходство с голосом героя"
 
-#: editor_texts.py:231
+#: editor_texts.py:279
 msgid "Length in the mix"
 msgstr "Длина в миксе"
 
-#: editor_texts.py:232
+#: editor_texts.py:280
 msgid "Sped up in the mix"
 msgstr "Ускорена в миксе"
 
-#: editor_texts.py:233
+#: editor_texts.py:281
 msgid "Cut at the end"
 msgstr "Обрезано в конце"
 
-#: editor_texts.py:234
+#: editor_texts.py:282
 msgid "Loudness set by the mix"
 msgstr "Громкость от микса"
 
-#: editor_texts.py:235
+#: editor_texts.py:283
 msgid "Sample"
 msgstr "Образец"
 
-#: editor_texts.py:237
+#: editor_texts.py:285
 msgid ""
-"Click a line to pick it: its words and Voice it again are in Properties. "
-"Double click puts the cursor in its words, Enter plays it. Drag a line to "
-"move it, its start or end to shorten its dubbed sound, an empty track to mark"
-" a stretch."
+"Click a line to pick it; Shift and a click, or a box dragged over the "
+"tracks, picks several, and the studio's steps then run for those lines "
+"alone. Double click puts the cursor in a line's words, Enter plays it. Drag "
+"a line to move it, its start or end to shorten its dubbed sound."
 msgstr ""
-"Клик выбирает реплику: её текст и кнопка «Переозвучить» в панели «Свойства». "
-"Двойной клик ставит курсор в текст, Enter проигрывает реплику. Перетаскивание"
-" двигает её, начало или конец клипа укорачивают звук дубля, протяжка по "
-"пустой дорожке выделяет отрезок."
+"Клик выбирает реплику. Клик с Shift или рамка, протянутая по дорожкам, "
+"выбирает несколько: шаги студии тогда выполняются только для них. Двойной "
+"клик ставит курсор в текст, Enter проигрывает реплику. Перетаскивание "
+"двигает её, начало или конец клипа укорачивают звук дубля."
 
-#: editor_texts.py:242
+#: editor_texts.py:290
 msgid ""
 "Drag over the timeline to mark any part of the video; click a line to mark "
 "exactly it. Then choose what to do with it in Stretch."
@@ -939,34 +1113,45 @@ msgstr ""
 "Протяните по таймлайну, чтобы выделить любую часть видео; клик по реплике "
 "выделяет ровно её. Что сделать с отрезком, выбирается в панели «Отрезок»."
 
-#: editor_texts.py:245
+#: editor_texts.py:293
 msgid "Click a line at the moment where it is to be cut in two."
 msgstr "Кликните по реплике в том месте, где её нужно разрезать на две."
 
-#: editor_texts.py:247
+#: editor_texts.py:295
 msgid ""
-"Click a line or drag a stretch of the original: the picked line, or the "
-"character open in Characters, is cloned from it."
+"Click a line to take the voice it is dubbed with, then click the lines to "
+"dub with it. A click on the Original voice track takes a line as it sounds "
+"there, a drag any stretch of the original."
 msgstr ""
-"Кликните по реплике или протяните отрезок оригинала: с него будет клонирована"
-" выбранная реплика или герой, открытый во вкладке «Герои»."
+"Кликните по реплике, чтобы взять голос, которым она озвучена, затем по "
+"репликам, которые нужно им озвучить. Клик по дорожке «Голос оригинала» берёт"
+" реплику так, как она звучит там, протяжка берёт любой отрезок оригинала."
 
-#: editor_texts.py:250
+#: editor_texts.py:299
 msgid ""
-"Drag on a character's track to add a line there; a click adds a short one."
+"Click where a voice is not dubbed (a dashed box on the Dub track) to add a "
+"line there, or drag for a line of any length. Properties then hears, "
+"translates and voices it with one button."
 msgstr ""
-"Протяните по дорожке героя, чтобы добавить там реплику; клик добавляет "
-"короткую."
+"Кликните там, где голос остался без дубляжа (пунктирная рамка на дорожке "
+"«Дубляж»), и там появится реплика; протяжка задаёт реплику любой длины. "
+"Затем одна кнопка в «Свойствах» распознает, переведёт и озвучит её."
 
-#: editor_texts.py:251
+#: editor_texts.py:302
 msgid "Drag the timeline."
 msgstr "Тяните таймлайн."
 
-#: editor_texts.py:252
-msgid "Click to come closer; hold Alt and click to step back."
-msgstr "Клик приближает, клик с Alt отдаляет."
+#: editor_texts.py:304
+msgid ""
+"Click to come closer, Alt and a click to step back, drag over a stretch to "
+"fill the timeline with it. Ctrl and the wheel, or a pinch, change the scale "
+"under any tool."
+msgstr ""
+"Клик приближает, клик с Alt отдаляет, протяжка растягивает отрезок на весь "
+"таймлайн. Ctrl с колесом мыши или щипок на трекпаде меняют масштаб при любом"
+" инструменте."
 
-#: editor_texts.py:253
+#: editor_texts.py:307
 msgid "Click a line to write its words."
 msgstr "Кликните по реплике, чтобы написать её текст."
 
@@ -1146,11 +1331,11 @@ msgstr "Ещё версия по субтитрам YouTube"
 
 #: models.py:81
 msgid ""
-"When the job is done, a version with the lines' text from the video's YouTube"
-" captions is made next to it"
+"When the job is done, a version with the lines' text from the video's "
+"YouTube captions is made next to it"
 msgstr ""
-"Когда задача готова, рядом создаётся её версия с текстом реплик из субтитров "
-"YouTube"
+"Когда задача готова, рядом создаётся её версия с текстом реплик из субтитров"
+" YouTube"
 
 #: models.py:90
 msgid "Version of"
@@ -1205,7 +1390,7 @@ msgstr "Шаг задачи"
 msgid "Job steps"
 msgstr "Шаги задачи"
 
-#: models.py:146 templates/dubbing/editor.html:161
+#: models.py:146 templates/dubbing/editor.html:162
 msgid "Video"
 msgstr "Видео"
 
@@ -1303,8 +1488,8 @@ msgstr "Последний результат"
 
 #: models.py:202
 msgid ""
-"What the last request to the GPU host did: its steps and how many lines each "
-"changed"
+"What the last request to the GPU host did: its steps and how many lines each"
+" changed"
 msgstr ""
 "Что сделал последний запрос к серверу: его шаги и сколько реплик изменил "
 "каждый"
@@ -1359,7 +1544,7 @@ msgstr "Расход LLM"
 msgid "Give either a video link or an uploaded file."
 msgstr "Нужна либо ссылка на видео, либо загруженный файл."
 
-#: serializers.py:191 views.py:247
+#: serializers.py:191 views.py:246
 msgid "Captions can be used for YouTube links only."
 msgstr "Субтитры доступны только для ссылок YouTube."
 
@@ -1441,8 +1626,8 @@ msgid ""
 "Hear any line of the dub against the original, change its words, its "
 "character or its voice, and build the video again"
 msgstr ""
-"Сравните любую реплику дубляжа с оригиналом, поправьте текст, героя или голос"
-" и соберите видео заново"
+"Сравните любую реплику дубляжа с оригиналом, поправьте текст, героя или "
+"голос и соберите видео заново"
 
 #: templates/dubbing/editor.html:15
 msgid "Dubbing Studio: back to the jobs"
@@ -1488,7 +1673,7 @@ msgstr "Файлы этого языка"
 msgid "Source"
 msgstr "Источник"
 
-#: templates/dubbing/editor.html:49 templates/dubbing/editor.html:140
+#: templates/dubbing/editor.html:49
 msgid "Voice sample"
 msgstr "Образец голоса"
 
@@ -1633,8 +1818,12 @@ msgid "Tools"
 msgstr "Инструменты"
 
 #: templates/dubbing/editor.html:137
-msgid "Selection: pick a line, drag it or its end"
-msgstr "Выделение: выбрать реплику, перетащить её или её край"
+msgid ""
+"Selection: pick a line, drag a box over the tracks to pick several, drag a "
+"line or its end"
+msgstr ""
+"Выделение: выбрать реплику, рамкой по дорожкам выбрать несколько, перетащить"
+" реплику или её край"
 
 #: templates/dubbing/editor.html:137
 msgid "Selection"
@@ -1654,15 +1843,22 @@ msgstr "Бритва"
 
 #: templates/dubbing/editor.html:140
 msgid ""
-"Voice sample: click a line or drag a stretch, and the picked line is cloned "
-"from it"
+"Voice picker: click a line to take its voice, then click the lines to dub "
+"with it"
 msgstr ""
-"Образец голоса: кликнуть по реплике или протянуть отрезок, с него клонируется"
-" выбранная реплика"
+"Пипетка голоса: кликнуть по реплике и взять её голос, затем кликнуть по "
+"репликам, которые нужно им озвучить"
+
+#: templates/dubbing/editor.html:140
+msgid "Voice picker"
+msgstr "Пипетка голоса"
 
 #: templates/dubbing/editor.html:141
-msgid "New line: drag on a character's track where nobody was recognised"
-msgstr "Новая реплика: протянуть по дорожке героя там, где речь не распознана"
+msgid ""
+"New line: click or drag on a character's track where a voice is not dubbed"
+msgstr ""
+"Новая реплика: кликнуть или протянуть по дорожке героя там, где голос "
+"остался без дубляжа"
 
 #: templates/dubbing/editor.html:141
 msgid "New line"
@@ -1677,8 +1873,12 @@ msgid "Hand"
 msgstr "Рука"
 
 #: templates/dubbing/editor.html:143
-msgid "Zoom: click to come closer, Alt and click to step back"
-msgstr "Масштаб: клик приближает, клик с Alt отдаляет"
+msgid ""
+"Zoom: click to come closer, Alt and a click to step back, drag over a "
+"stretch to fill the timeline with it"
+msgstr ""
+"Масштаб: клик приближает, клик с Alt отдаляет, протяжка растягивает отрезок "
+"на весь таймлайн"
 
 #: templates/dubbing/editor.html:143
 msgid "Zoom"
@@ -1709,22 +1909,26 @@ msgid "Zoom out"
 msgstr "Мельче"
 
 #: templates/dubbing/editor.html:155
+msgid "Scale of the timeline"
+msgstr "Масштаб таймлайна"
+
+#: templates/dubbing/editor.html:156
 msgid "Zoom in"
 msgstr "Крупнее"
 
-#: templates/dubbing/editor.html:156
+#: templates/dubbing/editor.html:157
 msgid "Whole video"
 msgstr "Всё видео"
 
-#: templates/dubbing/editor.html:162
+#: templates/dubbing/editor.html:163
 msgid "Original voice"
 msgstr "Голос оригинала"
 
-#: templates/dubbing/editor.html:165
+#: templates/dubbing/editor.html:166
 msgid "Music and effects"
 msgstr "Музыка и шумы"
 
-#: templates/dubbing/editor.html:171
+#: templates/dubbing/editor.html:172
 msgid "Level"
 msgstr "Уровень"
 
@@ -1767,8 +1971,8 @@ msgstr "Субтитры YouTube"
 
 #: templates/dubbing/studio.html:41
 msgid ""
-"Both: two versions next to each other; the captions one is made when ours is "
-"done and reuses its work."
+"Both: two versions next to each other; the captions one is made when ours is"
+" done and reuses its work."
 msgstr ""
 "Оба варианта — две версии рядом; версия по субтитрам создаётся, когда наша "
 "готова, и берёт её готовую работу."
@@ -1791,8 +1995,8 @@ msgid ""
 "A bigger part is translated faster. One language up, the others down; "
 "together 100 %%."
 msgstr ""
-"Чем больше доля, тем быстрее перевод. Один язык вверх, остальные вниз, вместе"
-" 100 %%."
+"Чем больше доля, тем быстрее перевод. Один язык вверх, остальные вниз, "
+"вместе 100 %%."
 
 #: templates/dubbing/studio.html:49
 msgid "Equal parts"
@@ -1817,8 +2021,8 @@ msgid ""
 "the characters' voices → video with the dub. Independent steps and two jobs "
 "run side by side; a failed or stopped job resumes where it stopped."
 msgstr ""
-"Шаги: загрузка → голос отдельно от фона → распознавание → кто когда говорит →"
-" реплики и эмоции → кто есть кто → перевод → озвучка голосами персонажей → "
+"Шаги: загрузка → голос отдельно от фона → распознавание → кто когда говорит "
+"→ реплики и эмоции → кто есть кто → перевод → озвучка голосами персонажей → "
 "видео с дубляжом. Независимые шаги и две задачи идут одновременно; упавшую "
 "или остановленную задачу можно продолжить с того же места."
 
@@ -2041,8 +2245,8 @@ msgstr "Открыть редактор"
 
 #: templates/dubbing/usage.html:8 templates/dubbing/usage.html:62
 msgid ""
-"Tokens are counted from the LLM server's own answers (streamed usage). Usage "
-"stays here after a job is deleted."
+"Tokens are counted from the LLM server's own answers (streamed usage). Usage"
+" stays here after a job is deleted."
 msgstr ""
 "Токены считаются по ответам самого сервера LLM. Расход остаётся в отчёте и "
 "после удаления задачи."
@@ -2103,7 +2307,7 @@ msgstr "Чтобы видеть стоимость, задайте цены за
 msgid "Stop the job first."
 msgstr "Сначала остановите задачу."
 
-#: views.py:133 views.py:249
+#: views.py:133 views.py:248
 msgid "Wait until the job is finished."
 msgstr "Дождитесь окончания задачи."
 
@@ -2111,43 +2315,39 @@ msgstr "Дождитесь окончания задачи."
 msgid "Name the steps."
 msgstr "Укажите шаги."
 
-#: views.py:150
-msgid "Speech is recognised in a stretch of the timeline, not in lines."
-msgstr "Речь распознаётся на отрезке таймлайна, а не в репликах."
-
-#: views.py:152 views.py:154 views.py:213 views.py:215
+#: views.py:150 views.py:152 views.py:212 views.py:214
 msgid "Name the lines."
 msgstr "Укажите реплики."
 
-#: views.py:159 views.py:161
+#: views.py:157 views.py:159
 msgid "Mark the stretch."
 msgstr "Выделите отрезок."
 
-#: views.py:163
+#: views.py:161
 #, python-format
 msgid "Speech is recognised again in at most %(n)s minutes at once."
 msgstr "За один раз речь распознаётся заново не более чем на %(n)s мин."
 
-#: views.py:209
+#: views.py:208
 msgid "The editor is not ready yet."
 msgstr "Редактор ещё не готов."
 
-#: views.py:222
+#: views.py:221
 msgid "Name the line and its take."
 msgstr "Укажите реплику и её дубль."
 
-#: views.py:233
+#: views.py:232
 msgid "cancelled"
 msgstr "остановлено"
 
-#: views.py:251
+#: views.py:250
 msgid "A version by the YouTube captions already exists."
 msgstr "Версия по субтитрам YouTube уже есть."
 
-#: views.py:259
+#: views.py:258
 msgid "The job is already queued or running."
 msgstr "Задача уже в очереди или выполняется."
 
-#: views.py:261
+#: views.py:260
 msgid "The job is finished."
 msgstr "Задача уже завершена."

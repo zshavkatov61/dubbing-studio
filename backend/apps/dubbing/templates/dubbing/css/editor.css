@@ -129,6 +129,7 @@ input[type="range"].sl { width: 100%; min-height: 22px; margin: 0; accent-color:
 .takes li { display: grid; grid-template-columns: 4.6rem minmax(0, 1fr) auto; column-gap: var(--space-xs); align-items: center; min-height: 34px; border-bottom: 1px solid var(--ed-line); color: var(--ed-text-2); }
 .takes li.is-on { color: var(--ed-text); } .takes li.is-on .takes__n { color: var(--ed-accent); }
 .takes__heard { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.voices li { grid-template-columns: minmax(0, 10rem) minmax(0, 1fr) auto; }
 .wave2 { display: block; width: 100%; height: 56px; border-radius: 3px; background: var(--ed-void); cursor: pointer; }
 .wave2--big { height: 84px; cursor: crosshair; touch-action: none; }
 
@@ -184,6 +185,7 @@ input[type="range"].sl { width: 100%; min-height: 22px; margin: 0; accent-color:
 /* ---- the timeline ---- */
 .tl__bar { display: flex; flex: none; align-items: center; gap: var(--space-sm); height: 32px; padding-inline: 8px; }
 .tl__note { min-width: 0; color: var(--ed-warn); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+input[type="range"].tl__zoom { flex: none; width: 7.5rem; }
 .tl__scroll { position: relative; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; background: var(--ed-lane); scrollbar-color: var(--ed-line-2) var(--ed-panel); }
 .tl__scroll:focus-visible { outline-offset: -2px; }
 .tl__inner { position: relative; --label-w: 16rem; min-width: 100%; min-height: 100%; }
@@ -210,6 +212,7 @@ span.th__name { cursor: default; }
 .tl__lane { position: relative; min-width: 0; height: var(--row-h); }
 .tl__lane canvas { position: sticky; left: var(--label-w); display: block; height: var(--row-h); }
 .tl__range { position: absolute; top: 0; bottom: 0; z-index: 1; background: color-mix(in oklab, var(--ed-accent) 20%, transparent); box-shadow: inset 1px 0 0 var(--ed-accent), inset -1px 0 0 var(--ed-accent); pointer-events: none; }
+.tl__box { position: absolute; z-index: 3; border: 1px solid var(--ed-accent); border-radius: 2px; background: color-mix(in oklab, var(--ed-accent) 14%, transparent); pointer-events: none; }
 .tl__playhead { position: absolute; top: 0; bottom: 0; left: var(--label-w); z-index: 3; width: 1px; background: var(--ed-accent); pointer-events: none; }
 .tl__ph { position: absolute; top: 0; bottom: 0; left: 0; z-index: 2; width: 1px; background: var(--ed-accent); pointer-events: none; }
 .tl__row--ruler .tl__ph::before { content: ""; position: absolute; top: 11px; left: -5px; width: 11px; height: 13px; background: var(--ed-accent); clip-path: polygon(0 0, 100% 0, 100% 55%, 50% 100%, 0 55%); }
@@ -234,6 +237,7 @@ span.th__name { cursor: default; }
 .tl[data-tool="select"] .tl__lane { cursor: default; }
 .tl[data-tool="range"] .tl__lane, .tl[data-tool="range"] .clip { cursor: col-resize; }
 .tl[data-tool="pick"] .tl__lane, .tl[data-tool="pick"] .clip { cursor: copy; }
+.tl[data-tool="pick"][data-held] .clip { cursor: alias; }
 .tl[data-tool="razor"] .clip { cursor: crosshair; }
 .tl[data-tool="add"] .tl__lane { cursor: cell; }
 .tl[data-tool="hand"] .tl__lane, .tl[data-tool="hand"] .clip { cursor: grab; }

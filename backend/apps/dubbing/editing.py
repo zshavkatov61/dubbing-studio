@@ -8,8 +8,9 @@ A request is one of
   take     a line goes back to one of its earlier takes
   redo     the studio's own steps again for a part of the episode - a stretch marked on the timeline or the lines
            named: `hear` (recognise the speech of the stretch again: the lines that stand there get the words heard
-           now, and what is said where no line stood becomes new lines), `who` (who says each line is decided again
-           from the script, by the LLM; asked by itself for the lines `hear` added), `translate`, `voice`.
+           now, and what is said where no line stood becomes new lines; lines named are heard by themselves and
+           nothing is added), `who` (who says each line is decided again from the script, by the LLM; asked by
+           itself for the lines `hear` added), `translate`, `voice`.
            Any of them, in that order. What a step finds becomes a change of the person's edits, laid over the edits
            as they are by then (the person may have gone on working), and the page takes it as one more change
   build    mix everything again and replace the job's video, audio and subtitles of this language
@@ -56,7 +57,7 @@ REDO = ("hear", "who", "translate", "voice")  # the steps of a `redo` request, i
 EDIT_TIME_LIMIT = 6 * 60 * 60  # a whole long episode voiced again; a request is minutes as a rule
 VOICE_GPU_GB = 10  # as the job's voicing step (runner.NEEDS)
 HEAR_GPU_GB = 8  # as the job's recognition step
-HEAR_MAX_S = 600  # the longest stretch recognised again at once: the whole episode is a job, not an edit
+HEAR_MAX_S = 600  # the longest stretch (or lines together) recognised again at once: an episode is a job, not an edit
 MAX_LINES = 2000  # lines in one request
 
 
@@ -468,13 +469,13 @@ class Session:
             self.sh(cmd, env=env)
 
     def redo_hear(self, work, part) -> dict:
-        """The speech of the stretch, recognised again: on the sound of the video as the job did it, and on the
-        voice stem (no music, no effects) when nothing is heard there."""
+        """The speech of the stretch (or of the lines named), recognised again: on the sound of the video as the
+        job did it, and on the voice stem (no music, no effects) when nothing is heard there."""
         sounds = [p for p in (self.r.C / "audio_16k.wav", self.DUB / "stems/vocals_16k.wav") if p.exists()]
         if not sounds:
             raise StepError("the job's sound is not on the host any more")
         for sound in sounds:
-            self.redo("cut", work, *part, "--audio", sound)
+            self.redo("cut", work, *part, "--audio", sound, "--most", HEAR_MAX_S)
             self.recognise(work)
             self.redo("heard", work, *part)
             if json.loads((work / "phrases.json").read_text())["phrases"]:

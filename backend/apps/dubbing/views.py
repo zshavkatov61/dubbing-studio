@@ -146,8 +146,6 @@ class JobViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Destro
         steps = [s for s in editing.REDO if s in steps]
         lines = data.get("lines")
         if lines is not None:
-            if "hear" in steps:
-                raise ValidationError({"steps": _("Speech is recognised in a stretch of the timeline, not in lines.")})
             if not isinstance(lines, list) or not lines or len(lines) > editing.MAX_LINES:
                 raise ValidationError({"lines": _("Name the lines.")})
             if not all(isinstance(i, str) and LINE_ID.match(i) for i in lines):
@@ -193,8 +191,9 @@ class JobViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Destro
         voiced again with the changes; place {"lines": [...]} - put in the mix again (moved, louder);
         take {"line": "L012", "n": 2} - the line back to an earlier take; build - the video with all of it;
         redo {"steps": ["hear", "who", "translate", "voice"], "start": 61.2, "end": 75.0} (or "lines": [...]) - the
-        studio's own steps again for a stretch of the timeline or the lines named: recognise the speech there (a
-        stretch only), find who says each line by the voice, translate, voice."""
+        studio's own steps again for a stretch of the timeline or the lines named: recognise the speech there (in
+        lines named: their own words only, nothing is added next to them), find who says each line, translate,
+        voice."""
         editor = self._editor(lang, create=True)
         waiting = {q["action"] for q in editor.queue}
         if verb == "open":

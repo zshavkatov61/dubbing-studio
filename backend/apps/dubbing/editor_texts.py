@@ -23,7 +23,7 @@ TEXTS = {
     "st_voice": _("Voicing"),
     "rHeard": _("Heard anew: new lines {n}, other words in {words}, as before {same}."),
     "rUnheard": _("Not heard this time and left as they were: {n}."),
-    "rHeardNone": _("No speech was heard in the stretch: nothing changed."),
+    "rHeardNone": _("No speech was heard there: nothing changed."),
     "rWho": _("Lines given to another character: {n} of {all}."),
     "rTranslated": _("Lines translated: {n}."),
     "rUntranslated": _("Not translated: {n}."),
@@ -73,13 +73,30 @@ TEXTS = {
     "voiceFrom": _("The voice is cloned from"),
     "hearSample": _("Hear the sample"),
     "pickSample": _("Pick on the timeline"),
-    "pickHint": _("Click the line whose original voice is the sample, or drag a stretch (Esc to stop)."),
-    "pickNeeds": _("Pick a line first, or open a character in Characters: the sample is for one of them."),
+    "pickHint": _("Click a line to take the voice it is dubbed with, or drag a stretch of the original (Esc to stop)."),
     "sampleLen": _("A voice sample is 0.5 to 30 seconds long."),
     "sampleHint": _(
         "A line is cloned from its character's sample. Pick another clip for this line alone, here or with the Voice"
-        " sample tool; for all lines of a character, in Characters."
+        " picker tool; for all lines of a character, in Characters."
     ),
+    "voicesAll": _("The characters' voices, for this line"),
+    "voicesFor": _("The characters' voices, for the {n} picked lines"),
+    "useVoice": _("Use"),
+    "vTaken": _("The voice taken with the picker"),
+    "mnTakeVoice": _("Take this voice for other lines"),
+    "heldNote": _(
+        "Voice taken: {voice}. Click the lines to dub with it; Alt and a click takes another voice, Esc lets it go."
+    ),
+    "heldNone": _("This line has no voice to take: it is not voiced and has no sound of its own."),
+    "heldMade": _(
+        "This voice is made from a description, not cloned from a clip, so another line cannot take it. "
+        "Change who says the line instead."
+    ),
+    "heldSelf": _("The voice was taken from this line itself."),
+    "heldNoWords": _("The voice is set. The line has no words to voice yet."),
+    "heldDrop": _("Let the voice go"),
+    "giveVoice": _("Dub with the taken voice: {voice}"),
+    "mnGiveVoice": _("Dub with the taken voice"),
     "vHers": _("The character's own voice"),
     "vAuto": _("as the studio chose"),
     "vThisLine": _("this line itself, as it sounds in the original"),
@@ -184,6 +201,37 @@ TEXTS = {
     "sVoice": _("Voice again"),
     "sPlace": _("Mix again"),
     "sAll": _("Recognise, translate and voice again"),
+    "stepsPicked": _("The studio's steps for the picked lines"),
+    "stepsHintPicked": _(
+        "Each step is the studio's own, run for these lines only. Recognition gives each of them the words heard in"
+        " it now and adds nothing next to them; who speaks is decided by the LLM that reads the script, in a few"
+        " minutes. What a step changes is one step back with Ctrl+Z."
+    ),
+    "hearTooLong": _("That is {s} s of sound: speech is recognised again in at most {n} minutes at once."),
+    "pickedNote": _("Lines picked: {n}"),
+    "pickedN": _("lines picked: {n}"),
+    "linesPicked": _("For all {n} picked lines"),
+    "clearPicks": _("Back to one line"),
+    "markPicked": _("Mark them as a stretch"),
+    "pickThese": _("Pick these lines"),
+    "askRemovePicked": _("Remove the picked lines ({n})? Ctrl+Z brings them back."),
+    "autoNoWords": _(
+        "This line has no words yet. The studio can hear what is said here in the original, translate it and voice"
+        " it. Or write the translation yourself and voice the line."
+    ),
+    "autoNoText": _("This line is not translated yet."),
+    "autoHear": _("Hear, translate and voice it"),
+    "autoTranslate": _("Translate and voice it"),
+    "playHere": _("Play the original here"),
+    "dubHere": _("Dub this place"),
+    "dubHereAs": _("Dub this place as {name}"),
+    "addEmpty": _("Add an empty line here"),
+    "markHere": _("Mark this place as a stretch"),
+    "gapTitle": _("A voice in the original that nobody dubs. Click to mark it, right-click to dub it."),
+    "gapHint": _(
+        "A voice sounds here in the original and no line stands: the dub passed it by. The main button below hears"
+        " it, finds who speaks, translates and voices it."
+    ),
     "askTranslate": _("Translations you wrote yourself ({n}) will be replaced. Go on?"),
     "rangeNone": _("No stretch marked"),
     "rangeNoneHint": _(
@@ -234,9 +282,9 @@ TEXTS = {
     "dGain": _("Loudness set by the mix"),
     "dSample": _("Sample"),
     "hint_select": _(
-        "Click a line to pick it: its words and Voice it again are in Properties. Double click puts the cursor in its"
-        " words, Enter plays it. Drag a line to move it, its start or end to shorten its dubbed sound, an empty"
-        " track to mark a stretch."
+        "Click a line to pick it; Shift and a click, or a box dragged over the tracks, picks several, and the"
+        " studio's steps then run for those lines alone. Double click puts the cursor in a line's words, Enter plays"
+        " it. Drag a line to move it, its start or end to shorten its dubbed sound."
     ),
     "hint_range": _(
         "Drag over the timeline to mark any part of the video; click a line to mark exactly it. Then choose what to"
@@ -244,11 +292,17 @@ TEXTS = {
     ),
     "hint_razor": _("Click a line at the moment where it is to be cut in two."),
     "hint_pick": _(
-        "Click a line or drag a stretch of the original: the picked line, or the character open in Characters, is"
-        " cloned from it."
+        "Click a line to take the voice it is dubbed with, then click the lines to dub with it. A click on the"
+        " Original voice track takes a line as it sounds there, a drag any stretch of the original."
     ),
-    "hint_add": _("Drag on a character's track to add a line there; a click adds a short one."),
+    "hint_add": _(
+        "Click where a voice is not dubbed (a dashed box on the Dub track) to add a line there, or drag for a line of"
+        " any length. Properties then hears, translates and voices it with one button."
+    ),
     "hint_hand": _("Drag the timeline."),
-    "hint_zoom": _("Click to come closer; hold Alt and click to step back."),
+    "hint_zoom": _(
+        "Click to come closer, Alt and a click to step back, drag over a stretch to fill the timeline with it. Ctrl"
+        " and the wheel, or a pinch, change the scale under any tool."
+    ),
     "hint_text": _("Click a line to write its words."),
 }

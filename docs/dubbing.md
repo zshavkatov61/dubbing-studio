@@ -89,11 +89,12 @@ from, its takes, the numbers of its take); the **program monitor** with the time
 the original, a strip of the whole video and the transport (start and end of a stretch, line to line, a second back
 and on, play the stretch); the **properties** of the picked line (who says it, the voice it is cloned from — a list
 with its character's own samples first, then the other characters' — the translation, voice it again, its place in
-the mix, louder, higher, when) and of the marked **stretch**; the **project** (the lines with a search, the
-characters as bins, what is to be checked); a **tool palette** (selection, stretch, razor, voice sample, new line,
-hand, zoom, text); the **timeline** with track heads (the video, the original voice, the dub, one track per
-character in his colour with mute and solo for listening, music and effects); level meters; a status bar with what
-the tool in hand does. The right button on a line or on the stretch opens the same actions where the pointer is.
+the mix, louder, higher, when), of the lines picked together and of the marked **stretch**; the **project** (the
+lines with a search, the characters as bins, what is to be checked); a **tool palette** (selection, stretch, razor,
+voice picker, new line, hand, zoom, text); the **timeline** with track heads (the video, the original voice, the
+dub, one track per character in his colour with mute and solo for listening, music and effects); level meters; a
+status bar with what the tool in hand does. The right button on a line, on the lines picked together, on the stretch
+or on an empty place opens the actions for it where the pointer is.
 
 A person can change the words of a line and its original words, give it to another character (or a new one), choose
 the clip to clone from — a sample from the list, any other line, any stretch of the original, for one line or for
@@ -116,12 +117,42 @@ each sample "calm voice", "raised voice" (from 1.25 of that pitch) or "shout or 
 calm ones first; the character's longest low calm line is offered as a sample even when the studio did not choose
 it, a shout that is chosen gets a warning, and the Characters bin has "Clone from the calm line" for all his lines.
 
-**Any part of the video can go through the studio's steps again** (`redo`): mark a stretch (drag on the timeline, or
-I and O at the playhead) or pick a line, and run for it alone
+**Several lines can be picked together** (asked for on 2026-12-27: a marked stretch took every character's lines of
+that time, and only one character's were wanted): a box dragged over the tracks picks the lines it touches, Shift or
+Ctrl and a click adds a line or takes one away, in the list Shift picks a run; on the Dub track the box picks the
+takes of that time. The lines picked move as one when one of them is dragged, the properties show them together (who
+says them, the voice they are cloned from, their place in the mix, louder, earlier or later, remove) and the
+studio's steps run for them alone. A drag over the video or the original voice still marks a stretch, and so does
+the Stretch tool anywhere.
+
+**The voice picker** (the tool that was "Voice sample"): a click on a line takes the voice it is dubbed with - the
+clip its take was cloned from, else the one it would be - and every next click dubs a line with it at once (the
+sample is set and the line is voiced); Alt and a click takes another voice, a click on the original voice track
+takes a line as it sounds there, a drag any stretch of the original. The Voice sample tab lists every character's
+voice, to hear one after another and give to the picked line or lines. A voice made from a description has no clip
+to hand on: the page says so, and who says the line can be changed instead.
+
+**Where the dub passed a voice by**: the page lays the outline of the original voice over the lines - a moment counts
+from 0.3 of a dubbed line's usual level, 0.6 s and longer is a place, a pause of 0.3 s is still the same one (138
+places, 188 s, in a 46-minute episode: cries, breath and laughter among them, which nobody dubs) - and draws each as
+a dashed box on the Dub track. A click marks it as a stretch; the right button on any empty place offers to dub it:
+on a character's track a line of his is put there (as long as the voice sounds, else 2.5 s between its neighbours)
+and heard, translated and voiced in one request; elsewhere the stretch goes through the same steps and the studio
+finds who speaks. A line without words has one button in its properties for the same.
+
+**The scale of the timeline is continuous**: Ctrl or Alt and the wheel, a pinch, the keys, the buttons and the zoom
+tool set a scale the timeline glides to (nine tenths of the way in 0.14 s; at once with reduced motion), the moment
+under the pointer staying where it is; a slider sets it directly, and a drag with the zoom tool fills the window
+with a stretch. A frame of the glide lays out 640 lines in 11-12 ms.
+
+**Any part of the video can go through the studio's steps again** (`redo`): mark a stretch (drag on the original
+voice or with the Stretch tool, or I and O at the playhead) or pick lines, and run for them alone
 - **recognise the speech again** — the job's own recognition on the stretch (the sound of the video, then the voice
   stem when nothing is heard there; Ovoz: 9 s for a stretch, 6 of them loading the model). The lines that stand there
   keep their bounds, their character, their translation and their takes and get the words heard now; what is said
-  where no line stood becomes new lines; nothing is taken away. (The first version cut the words into lines anew:
+  where no line stood becomes new lines; nothing is taken away. Lines picked are heard by themselves
+  (`dub_redo.py cut --lines`: each one's own sound, a piece after a piece, so lines minutes apart are one request):
+  each gets the words heard in it and nothing is added next to them. (The first version cut the words into lines anew:
   with no diarization of the stretch a doorman's answer and the heroine's next words, 0.1 s apart, came back as one
   line of his.)
 - **find who speaks** — asked of the LLM that reads the script, the way the cast step asks it (`dub_who.py`: the

@@ -4,18 +4,20 @@ translation and voicing again. The heavy work is the pipeline's own scripts, run
 calls (who speaks: dub_who.py); here the part is cut out for them and what they made becomes a change of the
 person's edits (dub_edits.py):
 
-  cut    --start S --end E --audio <16 kHz wav>
+  cut    (--start S --end E | --lines a,b) --audio <16 kHz wav> [--most 600]
          the stretch as an item the recognition scripts take (asr_words*.py): <work>/audio_16k.wav, segments.json.
-         It grows to the ends of the lines that have their middle in it, so each of them is heard whole
-  heard  --start S --end E [--src uz]
+         It grows to the ends of the lines that have their middle in it, so each of them is heard whole. Lines
+         named are heard by themselves: only their own sound is cut out, one piece after another (they may be
+         minutes apart, and what is said between them was not asked about)
+  heard  (--start S --end E | --lines a,b) [--src uz]
          the words recognised there (<work>/words_*.json), as pieces: the words heard in each line that stands
-         there, and what is said where no line stood -> <work>/phrases.json
-  lines  --start S --end E
+         there, and what is said where no line stood (a stretch only) -> <work>/phrases.json
+  lines  (--start S --end E | --lines a,b)
          -> <work>/delta.json: a line that stands there keeps its bounds, its character, its translation and its
          takes and gets the words heard in it now (no edit when they are the same, none when nothing is heard in it
          this time); words where no line stood are new lines (ids R001, R002 ...), said by whoever speaks next to
          them until dub_who.py decides it from the script. Nothing is taken away: a line that should not be there
-         is removed by hand
+         is removed by hand. For lines named nothing is added: they alone get their words
   target (--lines a,b | --start S --end E) --for translate|voice
          -> <work>/target.json: the ids of the lines that step is for
   texts  --new translations_editor_<lang>.json
@@ -54,6 +56,7 @@ ap.add_argument("--start", type=float, default=None)
 ap.add_argument("--end", type=float, default=None)
 ap.add_argument("--lines", default="")
 ap.add_argument("--audio", default="")
+ap.add_argument("--most", type=float, default=0.0, help="cut: at most this many s of sound at once (0: any)")
 ap.add_argument("--src", default="uz")
 ap.add_argument("--for", dest="step", default="translate", choices=("translate", "voice"))
 ap.add_argument("--new", default="")
@@ -101,34 +104,63 @@ def plain(text):
 
 
 # ---------------------------------------------------------------------------------------------- cut
-if args.action == "cut":
-    # a line is heard whole: the stretch grows to the ends of the lines whose middle is in it (marked across a line,
-    # only half of its words would come back)
-    old = part()
-    lo, hi = min([args.start] + [x["start"] for x in old]), max([args.end] + [x["end"] for x in old])
-    total = sf.info(args.audio).duration
-    s, e = max(0.0, lo - PAD), min(total, hi + PAD)
-    y, sr = sf.read(args.audio, start=int(s * SR), stop=int(e * SR), dtype="float32", always_2d=True)
-    assert sr == SR, f"expected 16 kHz, got {sr}"
-    y = y.mean(1)
-    for stale in W.glob("words_*.json"):                     # of an earlier try on other sound
-        stale.unlink()
-    sf.write(str(W / "audio_16k.wav"), y, SR, subtype="PCM_16")
+def quiet_cuts(y):
+    """A piece of sound as chunks the CTC models take: a long one is cut where it is quietest, 14-24 s on."""
     hop = SR // 50
     n = len(y) // hop
     level = np.sqrt((y[:n * hop].reshape(n, hop) ** 2).mean(1) + 1e-12) if n else np.zeros(0)
     chunks, t, length = [], 0.0, len(y) / SR
-    while length - t > CHUNK:                                # a long stretch: cut where it is quietest, 14-24 s on
+    while length - t > CHUNK:
         a, b = int((t + 14) * 50), int((t + CHUNK) * 50)
         calm = np.convolve(level[a:b], np.ones(10) / 10, mode="valid")       # 0.2 s windows
         at = (a + int(np.argmin(calm)) + 5) / 50
         chunks.append((t, at))
         t = at
     chunks.append((t, length))
+    return chunks
+
+
+if args.action == "cut":
+    old = part()
+    total = sf.info(args.audio).duration
+    if args.lines:
+        # lines named are heard by themselves: only their own sound, a piece for each (one for those that touch)
+        if not old:
+            raise SystemExit("none of the lines named stands in the episode")
+        lo, hi = min(x["start"] for x in old), max(x["end"] for x in old)
+        spans = []
+        for x in sorted(old, key=lambda x: x["start"]):
+            a, b = max(0.0, x["start"] - PAD), min(total, x["end"] + PAD)
+            if spans and a <= spans[-1][1]:
+                spans[-1][1] = max(spans[-1][1], b)
+            else:
+                spans.append([a, b])
+    else:
+        # a line is heard whole: the stretch grows to the ends of the lines whose middle is in it (marked across a
+        # line, only half of its words would come back)
+        lo, hi = min([args.start] + [x["start"] for x in old]), max([args.end] + [x["end"] for x in old])
+        spans = [[max(0.0, lo - PAD), min(total, hi + PAD)]]
+    asked = sum(b - a for a, b in spans)
+    if args.most and asked > args.most + 2 * PAD:
+        raise SystemExit(f"{asked:.0f} s of sound to recognise: at most {args.most:.0f} s at once, pick fewer lines")
+    sound, chunks, pieces, at = [], [], [], 0.0
+    for s, e in spans:
+        y, sr = sf.read(args.audio, start=int(s * SR), stop=int(e * SR), dtype="float32", always_2d=True)
+        assert sr == SR, f"expected 16 kHz, got {sr}"
+        y = y.mean(1)
+        chunks += [(at + a, at + b) for a, b in quiet_cuts(y)]
+        pieces.append([round(at, 3), round(s, 3)])           # where the piece is in the cut sound, and in the episode
+        sound.append(y)
+        at += len(y) / SR
+    for stale in W.glob("words_*.json"):                     # of an earlier try on other sound
+        stale.unlink()
+    sf.write(str(W / "audio_16k.wav"), np.concatenate(sound), SR, subtype="PCM_16")
     save("segments.json", [dict(idx=i, start=round(a, 3), end=round(b, 3), file=f"seg_{i:03d}.wav")
                            for i, (a, b) in enumerate(chunks)])
-    save("cut.json", dict(offset=round(s, 3), start=round(lo, 3), end=round(hi, 3), audio=str(args.audio)))
-    print(f"cut {s:.2f}-{e:.2f} s of {Path(args.audio).name}: {len(chunks)} chunk(s)")
+    save("cut.json", dict(offset=round(spans[0][0], 3), start=round(lo, 3), end=round(hi, 3), audio=str(args.audio),
+                          pieces=pieces))
+    print(f"cut {asked:.2f} s of {Path(args.audio).name} in {len(spans)} piece(s), "
+          f"{spans[0][0]:.2f}-{spans[-1][1]:.2f} s: {len(chunks)} chunk(s)")
     raise SystemExit(0)
 
 
@@ -137,7 +169,14 @@ if args.action == "heard":
     cut = load(W / "cut.json")
     found = [p for p in sorted(W.glob("words_*.json")) if not p.name.endswith("_stats.json")]
     words = load(found[0], []) if found else []
-    ws = [dict(word=w["word"].strip(), start=w["start"] + cut["offset"], end=w["end"] + cut["offset"])
+    pieces = cut.get("pieces") or [[0.0, cut["offset"]]]
+
+    def by(t):
+        """What to add to a moment of the cut sound to get that moment of the episode."""
+        at, start = max((p for p in pieces if p[0] <= t + 0.001), key=lambda p: p[0], default=pieces[0])
+        return start - at
+
+    ws = [dict(word=w["word"].strip(), start=w["start"] + by(w["start"]), end=w["end"] + by(w["start"]))
           for w in sorted(words, key=lambda w: w["start"]) if w.get("word", "").strip()]
     mine = {x["id"] for x in part()}                         # a word of a line outside the part is that line's, not new
     stay = [x for x in lines if not x.get("hidden") and x["id"] not in mine]
@@ -151,6 +190,9 @@ if args.action == "heard":
         """The line that stands where the word is said (None: nobody was recognised there before)."""
         mid = (w["start"] + w["end"]) / 2
         return next((x["id"] for x in old if x["start"] - 0.05 <= mid <= x["end"] + 0.05), None)
+
+    if args.lines:                                           # the lines named were asked about, not what is said
+        ws = [w for w in ws if line_of(w)]                   # next to them
 
     # a line that stands there keeps its bounds and gets the words heard in it: who says what was decided with the
     # diarization and the frames, and a stretch heard alone knows neither (2026-12-26, a doorman's answer and the
