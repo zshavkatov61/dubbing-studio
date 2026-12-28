@@ -611,6 +611,84 @@ def test_the_scripts_make_what_the_editor_plays(tmp_path):
     )  # not stale
 
 
+def test_a_take_is_still_the_voice_of_the_one_it_was_made_for(tmp_path):
+    """A job voiced before the one-sample voicing: its takes say "speaker0" - the first of their character's six
+    clips - and the list of those clips is gone from runs.json once a line was voiced again. A line given to another
+    character keeps the take it has, so the editor must show (and the voice picker take) the clip of the character
+    the take was made for, not the new one's; which line that clip was cut from is told by its length."""
+    import subprocess
+    import sys
+
+    np = pytest.importorskip("numpy")
+    sf = pytest.importorskip("soundfile")
+    scripts = Path(__file__).resolve().parents[2] / "gpu/scripts"
+    if not scripts.is_dir():
+        pytest.skip("gpu/scripts is not in this checkout (backend-only image)")
+    d, sr = tmp_path / "dub", 44100
+    (d / "tts/ru/refs").mkdir(parents=True)  # a line was voiced again since: the language has refs of its own
+    (d / "tts/refs").mkdir()
+    (d / "stems").mkdir()
+    sf.write(d / "stems/vocals_16k.wav", np.zeros(10 * 16000, np.float32), 16000)
+    lines = [("L001", "CHR_01", 1.0, 2.2), ("L002", "CHR_02", 4.0, 5.0), ("L003", "CHR_01", 6.0, 7.5)]
+
+    def write(rows):
+        manifest = {
+            "name": "film",
+            "lang": "uz",
+            "source": {"episode": "Film"},
+            "lines": [{"id": i, "speaker": s, "start": a, "end": b, "text_src": f"soz {i}"} for i, s, a, b in rows],
+        }
+        (d / "manifest.json").write_text(json.dumps(manifest))
+
+    write(lines)
+    (d / "roles.json").write_text(json.dumps({"CHR_01": "Hostage, a woman", "CHR_02": "Barno, a woman"}))
+    log = {"results": [{"id": i, "lang": "ru", "text": f"слова {i}"} for i, *_ in lines]}
+    (d / "translate_glm_ru_log.json").write_text(json.dumps(log))
+    # the hostage's first clip: her line L003 with 0.6 s around it, as the voicing cut it
+    frames = int(0.15 * sr) + int((7.5 + 0.1) * sr) - int((6.0 - 0.05) * sr) + int(0.3 * sr)
+    sf.write(d / "tts/refs/hostage_0.wav", np.zeros(frames, np.float32), sr)
+    run = {"cer": 0.0, "edge_misses": 0, "heard": "слова", "audio_s": 1.0, "error": None}
+    runs = {
+        "translations": "translate_glm_ru_log.json",
+        "max_cer": 0.15,
+        "samples": {"hostage": {"mid": ["L003"]}, "barno": {"mid": ["L002"]}},
+        "runs": [{"id": "L001", "ref": "speaker0", **run}, {"id": "L002", "ref": "mid:L002", **run}],
+    }
+    (d / "tts/ru/runs.json").write_text(json.dumps(runs))
+    (d / "edits_ru.json").write_text(json.dumps({"lines": {"L001": {"speaker": "CHR_02"}}}))  # now Barno says it
+
+    def state():
+        out = subprocess.run(
+            [
+                sys.executable,
+                str(scripts / "dub_editor.py"),
+                "state",
+                str(d),
+                "ru",
+                "--edits",
+                str(d / "edits_ru.json"),
+            ],
+            capture_output=True,
+            text=True,
+            cwd=scripts,
+        )
+        assert out.returncode == 0, out.stderr[-2000:]
+        return json.loads((d / "editor/ru/state.json").read_text())
+
+    got = state()
+    row = next(r for r in got["lines"] if r["id"] == "L001")
+    assert (row["label"], row["label0"]) == ("CHR_02", "CHR_01") and row["take"]["sample"] == "speaker0:hostage"
+    clip = got["samples"]["speaker0:hostage"]
+    assert (clip["line"], clip["start"], clip["end"]) == ("L003", 6.0, 7.5) and (
+        d / "editor/ru" / clip["file"]
+    ).exists()
+    assert "speaker0:barno" not in got["samples"]
+
+    write([*lines, ("L004", "CHR_01", 8.0, 9.5)])  # two of her lines are that long: which one it was cannot be told
+    clip = state()["samples"]["speaker0:hostage"]
+    assert "line" not in clip and (d / "editor/ru" / clip["file"]).exists()
+
+
 # --- the studio's steps again, for a part of the episode ---------------------------------------------------------
 
 

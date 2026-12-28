@@ -125,9 +125,35 @@ def sample_of(ref, line, who):
     if kind.startswith("speaker") and kind[7:].isdigit() and not rest:   # one of the six clips of its character
         n, ids = int(kind[7:]), (info.get("speaker_refs") or {}).get(who) or []
         slug = re.sub(r"[^a-z0-9]+", "_", who)[:40].strip("_") or "spk"
-        x = BY_ID.get(ids[n]) if n < len(ids) else None
-        return f"{kind}:{who}", refs / f"{slug}_{n}.wav", dict(kind="mid", **(span(x) if x else {}))
+        both = (refs / f"{slug}_{n}.wav", TTS.parent / "refs" / f"{slug}_{n}.wav")  # the language has refs of its own
+        wav = next((f for f in both if f.exists()), both[0])           # once a line was voiced again; the six stay
+        x = BY_ID.get(ids[n] if n < len(ids) else clip_line(who, wav))
+        return f"{kind}:{who}", wav, dict(kind="mid", **(span(x) if x else {}))
     return None, None, {}
+
+
+def clip_line(who, wav):
+    """The line one of a character's six clips was cut from (a job voiced before 2026-12-26), None when it cannot be
+    told. That voicing's list of them is not in runs.json any more once a line of the job was voiced again; the clip
+    is the line's voice with 0.6 s around it (dub_episode_tts.clip), so it is his line of exactly that length.
+    2026-12-28, "Rangsiz gullar": 309 of 565 takes were cloned from such clips and the editor could not say from
+    which - of the 63 clips every one has one line of its length to the sample, the next nearest 2 ms off."""
+    if not wav.exists():
+        return None
+    f = sf.info(str(wav))
+    sr = f.samplerate
+
+    def frames(x):
+        return int(0.15 * sr) + int((x["end"] + 0.1) * sr) - int(max(0.0, x["start"] - 0.05) * sr) + int(0.3 * sr)
+
+    off = sorted((abs(frames(x) - f.frames), x["id"]) for x in m["lines"] if then(x["speaker"]) == who)
+    return off[0][1] if off and off[0][0] <= 2 and (len(off) == 1 or off[1][0] > 2) else None
+
+
+def then(label):
+    """The character a label was when the episode was voiced: the cast's name for it (the editor may have given the
+    line to somebody else since, and the label itself may have no line left)."""
+    return dub_edits.character(ROLES.get(label) or ROLES.get(label.rstrip("?")) or "", label.rstrip("?")).lower()
 
 
 if args.action == "take":
@@ -216,7 +242,11 @@ for x in lines:
         unclear = (r.get("cer") is not None and r["cer"] > info.get("max_cer", 0.15)) or bool(r.get("edge_misses"))
         # what the take in use was made from: the page marks the line when that is no longer what the line is
         was = r.get("recipe") or dub_edits.recipe(before.get(i) or x, base.get(i) or "", None, 1.0)
-        row["take"] = dict(n=r.get("version") or 1, ref=r.get("ref"), sample=sample_key(r.get("ref"), i, key),
+        # ... and from whose clip: a take made before the line was given to another character is still the voice of
+        # the one it was made for (2026-12-28: a line moved to Barno showed Barno's clip, the voice picker took that
+        # one, and six lines were dubbed with a voice the line it was "taken from" does not have)
+        whose = OF.get(was["speaker"]) or then(was["speaker"])
+        row["take"] = dict(n=r.get("version") or 1, ref=r.get("ref"), sample=sample_key(r.get("ref"), i, whose),
                            cer=r.get("cer"), heard=r.get("heard"), audio_s=r.get("audio_s"), unclear=unclear,
                            sim=r.get("voice_sim"), recipe=was, again_error=r.get("again_error"))
         row["versions"] = [dict(n=v["n"], file=flac(TTS / "versions" / f"{i}.{v['n']}.wav", "takes", f"{i}.{v['n']}"),

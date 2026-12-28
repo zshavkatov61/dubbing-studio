@@ -711,6 +711,8 @@ function setTool(next) {
 let drag = null, lastClick = {id: null, at: 0};
 const boxEl = document.createElement("div");                           // the box dragged over the tracks to pick lines
 boxEl.className = "tl__box"; boxEl.hidden = true; inner.appendChild(boxEl);
+const ghostEl = document.createElement("div");                         // a new line while it is dragged out, on its track
+ghostEl.className = "tl__ghost"; ghostEl.hidden = true;
 const innerXY = ev => { const b = inner.getBoundingClientRect(); return [ev.clientX - b.left, ev.clientY - b.top]; };
 scroll.addEventListener("pointerdown", ev => {
   if (ev.button !== 0 || !ST) return;
@@ -731,6 +733,7 @@ scroll.addEventListener("pointerdown", ev => {
   else if (tool === "razor") { if (v && !onDub) cutLine(v, t); return; }
   else if (tool === "text") { if (v) { editText(v.id); ev.preventDefault(); } return; }
   else if (tool === "hand") kind = "pan";
+  else if (tool === "add" && v) kind = "tap";                           // a line stands here: it is picked, no new one over it
   else if (tool !== "select") kind = tool;                              // range, pick, add
   const [cx, cy] = innerXY(ev);
   drag = {kind, id: v ? v.id : null, x: ev.clientX, y: ev.clientY, cx, cy, t, at: v && v.at, until: v && v.until, moved: false, onDub, more, alt: ev.altKey,
@@ -745,6 +748,7 @@ scroll.addEventListener("pointerdown", ev => {
     drag.picks0 = picks; drag.before = more ? [...picks] : []; drag.hit = new Set(drag.before);
     drag.auto = setInterval(boxScroll, 30);
   }
+  if (kind === "add") { drag.lane = lane; drag.room = roomAt(t, drag.who); }  // a new line is drawn on its own track, as far as it is free
   scroll.setPointerCapture(ev.pointerId);
 });
 function boxTo(ev) {  // the box as far as the pointer, and the lines it touches: on the Dub track its takes, whoever says them
@@ -775,8 +779,14 @@ function boxScroll() {  // the box lent at an edge of the timeline: the tracks c
   if (dy) scroll.scrollTop += dy;
   if (scroll.scrollLeft !== sl || scroll.scrollTop !== st) boxTo(e);
 }
+function cancelDrag(ev) {  // a drag given up: nothing changes
+  if (drag && drag.kind === "box") { clearInterval(drag.auto); boxEl.hidden = true; picks = drag.picks0; }
+  if (ev && scroll.hasPointerCapture(ev.pointerId)) scroll.releasePointerCapture(ev.pointerId);
+  drag = null; trimShow = null; moveBy = 0; ghostEl.hidden = true; drawClips(); drawWaves(); paintRange(range);
+}
 scroll.addEventListener("pointermove", ev => {
   if (!drag) return;
+  if (ev.pointerType === "mouse" && !ev.buttons) { cancelDrag(ev); return; }  // the button was let go where the page did not see it
   const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
   if (!drag.moved && Math.hypot(dx, dy) < 4) return;
   drag.moved = true;
@@ -803,7 +813,14 @@ scroll.addEventListener("pointermove", ev => {
     if (el) { el.style.left = `${lanePx(trimShow.a)}px`; el.style.width = `${Math.max(3, lanePx(trimShow.b - trimShow.a) - 1)}px`; }
     drawWaves();
   }
-  else { const t = timeAt(ev.clientX); d.a = Math.min(d.t, t); d.b = Math.max(d.t, t); paintRange([d.a, d.b]); }
+  else if (d.kind === "add") {  // the new line as long as it is dragged, and no further than the character's next line
+    if (!d.room) return;
+    const t = timeAt(ev.clientX);
+    d.a = clamp(Math.min(d.t, t), d.room[0], d.room[1]); d.b = clamp(Math.max(d.t, t), d.room[0], d.room[1]);
+    if (ghostEl.parentNode !== d.lane) d.lane.appendChild(ghostEl);
+    ghostEl.style.left = `${lanePx(d.a)}px`; ghostEl.style.width = `${Math.max(2, lanePx(d.b - d.a))}px`; ghostEl.hidden = false;
+  }
+  else if (d.kind !== "tap") { const t = timeAt(ev.clientX); d.a = Math.min(d.t, t); d.b = Math.max(d.t, t); paintRange([d.a, d.b]); }
 });
 function endDrag(ev) {
   const d = drag; drag = null;
@@ -837,9 +854,13 @@ function endDrag(ev) {
     else takeVoice(own ? ownVoice(v) : voiceOf(v));
   }
   else if (d.kind === "add") {
-    paintRange(range);
-    if (d.moved && d.b - d.a >= 0.3) addLine(d.a, d.b, d.who); else addLine(...spotAt(d.t, d.who), d.who);
+    ghostEl.hidden = true;
+    const spot = d.moved && d.room && d.b - d.a >= 0.3 ? [r2(d.a), r2(d.b)] : spotAt(d.t, d.who);
+    if (!spot) { notice(say(T.addNoRoom, {name: (person(lineWho(d.who)) || {name: ""}).name}), true); return; }
+    addLine(...spot, d.who);
+    toolBefore = "select"; setTool("select");                          // the line stands: the next click picks, it adds no other
   }
+  else if (d.kind === "tap") { if (d.more) togglePick(d.id); else select(d.id, true); }
   else if (!d.moved) {
     const now = Date.now(), twice = lastClick.id === d.id && now - lastClick.at < 400;
     lastClick = {id: d.id, at: now};
@@ -877,9 +898,8 @@ function endDrag(ev) {
 }
 scroll.addEventListener("pointerup", endDrag);
 scroll.addEventListener("pointercancel", ev => {
-  if (!drag || !drag.moved) { endDrag(ev); return; }
-  if (drag.kind === "box") { clearInterval(drag.auto); boxEl.hidden = true; picks = drag.picks0; }
-  drag = null; trimShow = null; moveBy = 0; drawClips(); drawWaves(); paintRange(range);
+  if (!drag || (!drag.moved && drag.kind !== "add")) { endDrag(ev); return; }
+  cancelDrag(ev);
 });
 const dubAt = t => lines.find(v => hasDub(v) && t >= v.at - 0.02 && t <= v.at + v.clip.dur + 0.02) || null;
 $("#cDub").addEventListener("pointermove", ev => {  // over a take: it can be picked and moved; at its edge, shortened
@@ -955,7 +975,7 @@ function lineMenu(v, t, x, y) {
     null,
     {label: T.mnCut, off: t < v.at + 0.2 || t > v.until - 0.2, run: () => cutLine(v, t)},
     {label: T.markLine, run: () => setRange(v.at, v.until)},
-    {label: T.dropLine, run: () => removeLines([v.id])},
+    {label: T.dropLine, key: "Del", run: () => removeLines([v.id])},
   ]);
 }
 function stretchMenu(x, y) {
@@ -988,17 +1008,18 @@ function groupMenu(x, y) {  // the lines picked together: the studio's steps for
     ...(lent ? [null, {label: T.mnGiveVoice, run: () => giveVoice(ids)}] : []),
     null,
     {label: T.markPicked, run: () => setRange(a, b)},
-    {label: T.removeLines, run: () => { if (confirm(say(T.askRemovePicked, {n: ids.length}))) removeLines(ids); }},
+    {label: T.removeLines, key: "Del", run: dropPicked},
     {label: T.clearPicks, key: "Esc", run: () => select(sel)},
   ]);
 }
 function placeMenu(t, who, x, y) {  // an empty place of a track: a voice the dub passed by can be added there
-  const [a, b] = spotAt(t, who), p = who && person(who);
+  const spot = spotAt(t, who), gap = gapAt(t), p = who && person(who);  // no spot: the character has a line of his own there
+  const [a, b] = who && spot ? spot : gap ? [r2(Math.max(0, gap[0] - 0.1)), r2(Math.min(DUR, gap[1] + 0.1))] : [r2(Math.max(0, t - 0.2)), r2(Math.min(DUR, t + 2.3))];
   openMenu(x, y, [
     {label: T.playHere, run: () => playRange(a, b, "orig")},
     null,
-    {label: p ? say(T.dubHereAs, {name: p.name}) : T.dubHere, run: () => dubHere(a, b, who)},
-    {label: T.addEmpty, run: () => addLine(a, b, who)},
+    {label: p ? say(T.dubHereAs, {name: p.name}) : T.dubHere, off: !!who && !spot, run: () => dubHere(a, b, who)},
+    {label: T.addEmpty, off: !spot, run: () => addLine(...spot, who)},
     {label: T.markHere, run: () => setRange(a, b)},
   ]);
 }
@@ -1090,9 +1111,12 @@ function sampleAs(key) {  // a sample the studio keeps, as a clip a line can be 
   const spec = line ? {line: s.line} : s.start != null ? {start: r2(s.start), end: r2(s.end), text: s.text || ""} : null;
   return spec && {spec, file: s.file, span: s.start != null ? [s.start, s.end] : line ? [line.start, line.end] : null, ...(line && s.kind !== "dubbed" ? mannerOf(s.line) : {})};
 }
-function voiceOf(v) {  // the voice a line is dubbed with: the clip its take was cloned from, else the one it would be
+// The voice a line is dubbed with: the clip the take that sounds now was cloned from - whatever was chosen for the
+// line since and is not voiced yet, and whoever says the line now (a take made before the line went to another
+// character is the first one's voice); a line with no take: the clip it would be cloned from.
+function voiceOf(v) {
   const p = person(v.who), main = p && p.samples && p.samples[0];
-  const key = v.take && v.take.sample && !(v.stale && v.sample) ? v.take.sample : v.sample ? null : main;
+  const key = v.take && v.take.sample ? v.take.sample : v.sample ? null : main;
   if (key && ((ST.samples || {})[key] || {}).kind === "made") return {made: true};
   const got = (key && sampleAs(key)) || (v.sample ? {spec: v.sample} : null) || (v.src && v.end - v.start >= 0.5 ? {spec: {line: v.id}} : null);
   return got && voiceAs(got, v.id, p ? p.name : v.who);
@@ -1101,10 +1125,10 @@ function ownVoice(v) {  // a line as it sounds in the original
   if (v.end - v.start < 0.5) { notice(T.sampleLen, true); return null; }
   return voiceAs({spec: {line: v.id}}, null, (person(v.who) || {name: v.who}).name);
 }
-function voiceAs(got, from, name) {
+function voiceAs(got, from, name) {  // named by whose line the clip is: it may not be the character of the line it was taken from
   const of = got.spec.line && byId.get(got.spec.line), span = got.span || (of ? [of.start, of.end] : [got.spec.start, got.spec.end]);
-  const words = got.words || mannerOf(got.spec.line).words;
-  return {spec: got.spec, span, file: got.file, from, label: [name, words, fmt(span[0])].filter(Boolean).join(" · ")};
+  const words = got.words || mannerOf(got.spec.line).words, whose = of && person(of.who);
+  return {spec: got.spec, span, file: got.file, from, label: [whose ? whose.name : name, words, fmt(span[0])].filter(Boolean).join(" · ")};
 }
 function spanSample(a, b) {  // a stretch of the original as a voice sample: its words are those of the lines in it
   if (b - a < 0.5) { notice(T.sampleLen, true); return null; }
@@ -1174,16 +1198,22 @@ function addLine(a, b, who, quiet) {
   const id = nextId("N")(1), label = who || (sel && byId.get(sel) ? byId.get(sel).label : people[0].id);
   change(ed => { ed.added[id] = {start: r2(a), end: r2(Math.max(a + 0.3, b)), speaker: label, text: ""}; });
   select(id); setTab("prop", "line");
-  const box = $("#iText"); if (box && !quiet) box.focus();
+  const el = clipEls.get(id); if (el && !quiet) el.focus({preventScroll: true});  // on the timeline still: Delete takes it away, Space plays
   return id;
 }
-function spotAt(t, who) {  // where a new line at this moment stands: the voice nobody dubs there, else 2.5 s between its neighbours
-  const gap = gapAt(t);
-  if (gap) return [r2(Math.max(0, gap[0] - 0.1)), r2(Math.min(DUR, gap[1] + 0.1))];
-  const near = lines.filter(v => !who || v.who === who);
-  const a = Math.max(0, t - 0.2, ...near.filter(v => v.at <= t).map(v => v.at + clipLen(v) + 0.05));
-  const b = Math.min(DUR, a + 2.5, ...near.filter(v => v.at > t).map(v => v.at - 0.05));
-  return [r2(a), r2(Math.max(a + 0.3, b))];
+const lineWho = who => who || (sel && byId.get(sel) ? byId.get(sel).who : (people[0] || {}).id);  // whose a new line is
+function roomAt(t, who) {  // the free time around a moment of a character's track: a new line never lies over another of his
+  const mine = lines.filter(v => v.who === lineWho(who));
+  if (mine.some(v => t >= v.at && t <= v.at + clipLen(v))) return null;
+  const lo = Math.max(0, ...mine.filter(v => v.at <= t).map(v => v.at + clipLen(v) + 0.05));
+  const hi = Math.min(DUR, ...mine.filter(v => v.at > t).map(v => v.at - 0.05));
+  return hi - lo >= 0.3 ? [lo, hi] : null;
+}
+function spotAt(t, who) {  // where a new line at this moment stands: the voice nobody dubs there, else 2.5 s; nowhere when the character speaks
+  const room = roomAt(t, who), gap = gapAt(t);
+  if (!room) return null;
+  const a = clamp(gap ? gap[0] - 0.1 : t - 0.2, room[0], room[1] - 0.3);
+  return [r2(a), r2(clamp(gap ? gap[1] + 0.1 : a + 2.5, a + 0.3, room[1]))];
 }
 function dubHere(a, b, who) {  // a place the dub passed by: its words are heard, translated and voiced
   if (b - a > HEAR_MOST) { notice(say(T.hearTooLong, {s: Math.round(b - a), n: HEAR_MOST / 60}), true); return; }
@@ -1484,6 +1514,14 @@ function drawAudio(box) {
 }
 function removeLines(ids) {  // a pipeline's line is hidden and silent; a line added here is gone
   change(ed => { for (const id of ids) { if (id in ed.added) delete ed.added[id]; else ed.lines[id] = {...(ed.lines[id] || {}), mode: "mute", hidden: true}; } });
+  notice(say(T.removed, {n: ids.length}));
+}
+function dropPicked() {  // Delete: the picked line, or the lines picked together - asked first when there is something in them
+  const got = many() ? group() : sel && byId.get(sel) ? [byId.get(sel)] : [];
+  if (!got.length) return;
+  const bare = v => isAdded(v.id) && !v.text && !v.src && !v.take;      // an empty line just added: nothing goes with it
+  if (got.length > 1 && !got.every(bare) && !confirm(say(T.askRemovePicked, {n: got.length}))) return;
+  removeLines(got.map(v => v.id));
 }
 // Several lines at once - those of the marked stretch, or the ones picked together: the studio's steps for them, and
 // what can be set for all of them.
@@ -1760,8 +1798,9 @@ document.addEventListener("keydown", ev => {
     return;
   }
   if (typing || ev.metaKey || ev.ctrlKey || ev.altKey) return;
-  const k = ev.key.toLowerCase(), onButton = ev.target.tagName === "BUTTON";
+  const k = ev.key.toLowerCase(), onButton = ev.target.tagName === "BUTTON" && !ev.target.classList.contains("clip");  // a line on the timeline is no button to press
   if (ev.key === " " || k === "k") { if (ev.key === " " && onButton) return; ev.preventDefault(); if (playing) pause(); else play(); }
+  else if (ev.key === "Delete" || ev.key === "Backspace") { ev.preventDefault(); dropPicked(); }
   else if (k === "l") { if (!playing) play(); }
   else if (k === "j") seek(M.currentTime - 2);
   else if (ev.key === "ArrowDown") { ev.preventDefault(); step(1); }

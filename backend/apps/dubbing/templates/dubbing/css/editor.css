@@ -213,6 +213,7 @@ span.th__name { cursor: default; }
 .tl__lane canvas { position: sticky; left: var(--label-w); display: block; height: var(--row-h); }
 .tl__range { position: absolute; top: 0; bottom: 0; z-index: 1; background: color-mix(in oklab, var(--ed-accent) 20%, transparent); box-shadow: inset 1px 0 0 var(--ed-accent), inset -1px 0 0 var(--ed-accent); pointer-events: none; }
 .tl__box { position: absolute; z-index: 3; border: 1px solid var(--ed-accent); border-radius: 2px; background: color-mix(in oklab, var(--ed-accent) 14%, transparent); pointer-events: none; }
+.tl__ghost { position: absolute; top: 2px; height: calc(var(--row-h) - 4px); z-index: 3; border: 1px dashed var(--ed-accent); border-radius: 3px; background: color-mix(in oklab, var(--ed-accent) 22%, transparent); pointer-events: none; }
 .tl__playhead { position: absolute; top: 0; bottom: 0; left: var(--label-w); z-index: 3; width: 1px; background: var(--ed-accent); pointer-events: none; }
 .tl__ph { position: absolute; top: 0; bottom: 0; left: 0; z-index: 2; width: 1px; background: var(--ed-accent); pointer-events: none; }
 .tl__row--ruler .tl__ph::before { content: ""; position: absolute; top: 11px; left: -5px; width: 11px; height: 13px; background: var(--ed-accent); clip-path: polygon(0 0, 100% 0, 100% 55%, 50% 100%, 0 55%); }
@@ -252,7 +253,8 @@ span.th__name { cursor: default; }
 /* ---- the status bar, the export box, the gate ---- */
 .status2 { display: flex; align-items: center; gap: var(--space-md); padding-inline: 12px; background: var(--ed-panel); font-size: 0.9rem; color: var(--ed-text-3); white-space: nowrap; overflow: hidden; }
 .status2 #hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.status2 #status { max-width: 60%; overflow: hidden; text-overflow: ellipsis; color: var(--ed-text-2); }
+.status2 #saved { flex: none; }
+.status2 #status { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; color: var(--ed-text-2); }
 .status2 #status.is-busy { color: var(--ed-accent); } .status2 #status.is-error { color: var(--ed-bad); }
 .pop { position: absolute; top: 40px; left: 96px; display: grid; gap: var(--space-sm); width: 24rem; padding: 12px; border: 1px solid var(--ed-line); border-radius: 4px; background: var(--ed-panel); box-shadow: 0 16px 32px -12px color-mix(in oklab, var(--ed-void) 80%, transparent); }
 .pop ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }

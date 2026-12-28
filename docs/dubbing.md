@@ -130,7 +130,14 @@ clip its take was cloned from, else the one it would be - and every next click d
 sample is set and the line is voiced); Alt and a click takes another voice, a click on the original voice track
 takes a line as it sounds there, a drag any stretch of the original. The Voice sample tab lists every character's
 voice, to hear one after another and give to the picked line or lines. A voice made from a description has no clip
-to hand on: the page says so, and who says the line can be changed instead.
+to hand on: the page says so, and who says the line can be changed instead. The voice taken is the one that SOUNDS:
+the clip the take in use was cloned from, whatever was chosen for the line since and is not voiced yet, and whoever
+says the line now - a take made before the line was given to another character is still the voice of the one it was
+made for (2026-12-28: a line moved to another character was shown with that character's clip, the picker took it,
+and six lines were dubbed with a voice the line they were "taken from" does not have). In a job voiced before
+2026-12-26 a take says only "the first of its character's six clips"; the editor's state finds the line each of
+those clips was cut from by the clip's length (`dub_editor.clip_line`), and the voicing keeps the old list in
+runs.json when it has one.
 
 **Where the dub passed a voice by**: the page lays the outline of the original voice over the lines - a moment counts
 from 0.3 of a dubbed line's usual level, 0.6 s and longer is a place, a pause of 0.3 s is still the same one (138
@@ -139,6 +146,16 @@ a dashed box on the Dub track. A click marks it as a stretch; the right button o
 on a character's track a line of his is put there (as long as the voice sounds, else 2.5 s between its neighbours)
 and heard, translated and voiced in one request; elsewhere the stretch goes through the same steps and the studio
 finds who speaks. A line without words has one button in its properties for the same.
+
+**The New line tool adds one line and hands back to Selection** (2026-12-28: it stayed in hand, so every click meant
+to pick the new line put another one next to it, a dozen on one track, some over each other; and a drag showed its
+length as a band over every track, which read as a marked stretch). A click on a free place of a character's track
+adds the line, a drag draws it as a dashed box on that track alone; neither goes over another line of the character -
+the drag stops at his next line, and where less than 0.3 s is free nothing is added and the status bar says so. A
+click on a line that stands there picks it. **Delete or Backspace removes what is picked** (nothing did before): one
+line at once, several after a question unless all of them are empty lines just added; the status bar says how many
+went and that Ctrl+Z brings them back. A press whose release the page never saw (the window lost the mouse) is given
+up at the next move instead of going on by itself.
 
 **The scale of the timeline is continuous**: Ctrl or Alt and the wheel, a pinch, the keys, the buttons and the zoom
 tool set a scale the timeline glides to (nine tenths of the way in 0.14 s; at once with reduced motion), the moment

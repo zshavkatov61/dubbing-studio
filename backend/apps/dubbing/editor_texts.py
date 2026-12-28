@@ -215,6 +215,8 @@ TEXTS = {
     "markPicked": _("Mark them as a stretch"),
     "pickThese": _("Pick these lines"),
     "askRemovePicked": _("Remove the picked lines ({n})? Ctrl+Z brings them back."),
+    "removed": _("Lines removed: {n}. Ctrl+Z brings them back."),
+    "addNoRoom": _("No room for a new line here: {name} already speaks at this moment or right next to it."),
     "autoNoWords": _(
         "This line has no words yet. The studio can hear what is said here in the original, translate it and voice"
         " it. Or write the translation yourself and voice the line."
@@ -284,7 +286,7 @@ TEXTS = {
     "hint_select": _(
         "Click a line to pick it; Shift and a click, or a box dragged over the tracks, picks several, and the"
         " studio's steps then run for those lines alone. Double click puts the cursor in a line's words, Enter plays"
-        " it. Drag a line to move it, its start or end to shorten its dubbed sound."
+        " it, Delete removes what is picked. Drag a line to move it, its start or end to shorten its dubbed sound."
     ),
     "hint_range": _(
         "Drag over the timeline to mark any part of the video; click a line to mark exactly it. Then choose what to"
@@ -296,8 +298,9 @@ TEXTS = {
         " Original voice track takes a line as it sounds there, a drag any stretch of the original."
     ),
     "hint_add": _(
-        "Click where a voice is not dubbed (a dashed box on the Dub track) to add a line there, or drag for a line of"
-        " any length. Properties then hears, translates and voices it with one button."
+        "Click a free place of a character's track to add a line there, or drag for a line of any length; a dashed"
+        " box on the Dub track shows a voice nobody dubs. The Selection tool then comes back, and Properties hears,"
+        " translates and voices the line with one button."
     ),
     "hint_hand": _("Drag the timeline."),
     "hint_zoom": _(

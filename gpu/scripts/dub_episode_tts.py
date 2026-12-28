@@ -605,7 +605,7 @@ for i, x in enumerate(lines[: args.limit or None]):
                      short=roomy < 1.5, turn=0, pitch=dub_edits.tuning(x, EDITS)[1],
                      recipe=dub_edits.recipe(x, tr[x["id"]], spec, dub_edits.tuning(x, EDITS)[1])))
 
-old = {}
+old, _before = {}, {}
 if (OUT / "runs.json").exists():
     _before = json.loads((OUT / "runs.json").read_text())
     old = {**(_before.get("shelved") or {}), **{r["id"]: r for r in _before["runs"]}}
@@ -1124,6 +1124,8 @@ info = dict(
     gen_s=round(time.perf_counter() - t1, 1),
     samples={c: {r: [x["id"] for x in xs] for r, xs in got.items()} for c, got in SAMPLES.items()},
     tuned={c: v["first"] for c, v in TUNED.items() if v.get("first")},
+    # a job voiced before 2026-12-26: the six clips of each character its takes still say they were cloned from
+    **({"speaker_refs": _before["speaker_refs"]} if _before.get("speaker_refs") else {}),
     runs=sorted(runs.values(), key=lambda r: r["id"]),
 )
 (OUT / "runs.json").write_text(json.dumps(info, ensure_ascii=False, indent=1))
