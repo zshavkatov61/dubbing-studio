@@ -43,6 +43,8 @@ there (TTS reads them as letters and Whisper hallucinates on them).
 A word written long ("Нееееет!!", "Не-е-ет!") goes to the model as the word ("Нет!!", dub_text.unstretched) and is
 compared with what was heard the same way: read letter by letter it came out as "Не едет." in every take, and the
 letter count then preferred that to the one take that said "Нет." (2026-12-29, a line added in the editor).
+The length such a word was written with is given to the take afterwards: its vowel is held (drawn, dub_pitch.held) -
+the model does not hold one, whatever time it is given - so that a line of one such word lasts as long as the line.
 2026-12-04, comedy episode: short lines from one noisy speaker reference had CER 0.55 (44 of 65 unclear).
 Resumable: lines already voiced and checked are kept; lines voiced by an older version (no check) are checked first
 and redone only if unclear.
@@ -73,9 +75,9 @@ import torch
 sys.path.insert(0, str(Path(__file__).parent))
 import dub_edits  # noqa: E402
 import dub_warm  # noqa: E402
-from dub_pitch import (FOLLOW, OFF, THIN_DB, aimed, halves, jump, lows_db, on_phone, quarters, repitch,  # noqa: E402
-                       step_to, thin_lines, voice_pitch, wanted)
-from dub_text import RATE, same_name, units, unstretched  # noqa: E402
+from dub_pitch import (FOLLOW, OFF, THIN_DB, aimed, halves, held, jump, lows_db, on_phone, quarters,  # noqa: E402
+                       repitch, step_to, thin_lines, voice_pitch, vowel, wanted)
+from dub_text import RATE, long_vowels, same_name, units, unstretched  # noqa: E402
 from dub_tone import apart, colour, recolour  # noqa: E402
 
 ap = argparse.ArgumentParser()
@@ -603,6 +605,9 @@ for i, x in enumerate(lines[: args.limit or None]):
     need = need * (1.3 if need < 1.5 else 1.15) if need else slot    # the rate is a median: short shouts need more
     base = max(0.8, slot)                                            # 2 words in 0.6 s came out garbled
     roomy = max(0.8, min(window + OVERRUN, max(base, need)))         # more time when the text needs it and it fits
+    long = long_vowels(tr[x["id"]], args.lang)                       # "Нееееет!!": the vowel is held after the take
+    if long and len({n for n, *_ in long}) == long[0][1]:            # only such words: the time the words take, and
+        roomy = max(0.8, min(window + OVERRUN, need))                # the rest of the line is the held vowels'
     spec = dub_edits.picked(x, EDITS)
     if ONLY and x["id"] not in ONLY:
         # The editor voices a line or two and the rest stay as they are: their samples are not cut again. 2026-12-28,
@@ -616,7 +621,7 @@ for i, x in enumerate(lines[: args.limit or None]):
     if refs is not None and not refs:
         continue
     jobs.append(dict(id=x["id"], text=tr[x["id"]], refs=refs, base=base, roomy=roomy, window=round(window, 2),
-                     short=roomy < 1.5, turn=0, pitch=dub_edits.tuning(x, EDITS)[1],
+                     short=roomy < 1.5, turn=0, pitch=dub_edits.tuning(x, EDITS)[1], long=long, slot=round(slot, 2),
                      recipe=dub_edits.recipe(x, tr[x["id"]], spec, dub_edits.tuning(x, EDITS)[1])))
 
 old, _before = {}, {}
@@ -719,6 +724,55 @@ def heard(y):
     long = {"return_timestamps": True} if len(y16) > 30 * 16000 else {}  # Whisper takes 30 s, longer = long-form
     return asr({"raw": y16, "sampling_rate": 16000}, **long,
                generate_kwargs={"language": WL.get(args.lang, args.lang), "task": "transcribe"})["text"].strip()
+
+
+def heard_words(y):
+    """What is heard in a take, and where each of its words is: (text, [(start, end)] or None when the check cannot
+    tell - Ovoz and GigaAM give no times)."""
+    if asr is None or len(y) > 30 * SR:
+        return heard(y), None
+    y16 = librosa.resample(y, orig_sr=SR, target_sr=16000) if SR != 16000 else y
+    try:
+        out = asr({"raw": y16, "sampling_rate": 16000}, return_timestamps="word",
+                  generate_kwargs={"language": WL.get(args.lang, args.lang), "task": "transcribe"})
+    except Exception as e:                                            # no word times from this model: the text alone
+        print(f"  no word times ({type(e).__name__}: {str(e)[:100]})", flush=True)
+        return heard(y), None
+    spans = [c["timestamp"] for c in out.get("chunks") or [] if re.search(r"\w", c["text"])]
+    ok = spans and all(a is not None and b is not None for a, b in spans)
+    return out["text"].strip(), ([(float(a), float(b)) for a, b in spans] if ok else None)
+
+
+HOLD_LETTER = 0.12       # s a vowel is held for every letter over the word's own, in a line that has other words too
+
+
+def drawn(j, y, words):
+    """A take of a line with a word written long, that word's vowel held -> (audio, seconds added, seconds it is
+    still short of what was asked: the vowels of the model's takes are 0.09-0.16 s long and none is made more than
+    dub_pitch.HOLD_MOST times longer, so a take with a longer vowel is worth another try). Only a word of
+    one vowel ("Нееет", "Стооой", "Дааа"): in a longer word ("Мамааа") the vowel is not found, and the word stays
+    as the model said it. A line of such words alone lasts as long as the line (the take's own sound is counted the
+    way the mix cuts it); in a line with other words the vowel gets HOLD_LETTER for each letter it was written
+    over; never more than the time until the next line. words: where the take's words are (heard_words), needed
+    when the line has more than one."""
+    marks = [k for k in j["long"] if k[2] == "only" and (k[1] == 1 or (words and len(words) == k[1]))]
+    if not marks:
+        return y, 0.0, 0.0
+    on = np.flatnonzero(np.abs(y) > 10 ** (-50 / 20))
+    speech = (on[-1] - on[0]) / SR if len(on) else 0.0
+    alone = len({n for n, *_ in j["long"]}) == j["long"][0][1]
+    spans = []
+    for n, of, _, letters in marks:
+        a, b = (0.0, None) if of == 1 else (max(0.0, words[n][0] - 0.05), words[n][1] + 0.05)
+        at = vowel(y, SR, a, b)
+        if at:
+            spans.append((at, (j["slot"] - speech) / len(marks) if alone else HOLD_LETTER * letters))
+    more = sum(max(0.0, w) for _, w in spans)
+    room = max(0.0, j["window"] - speech)
+    if more < 0.05 or not room:
+        return y, 0.0, 0.0
+    y, added = held(y, SR, [(at, max(0.0, w) * min(1.0, room / more)) for at, w in spans])
+    return y, added, round(max(0.0, min(more, room) - added), 3)
 
 
 SRC = m.get("lang")
@@ -831,18 +885,25 @@ def voice(j, tries, best=None):
                 print(f"  pitch of {j['id']} not moved by hand ({type(e).__name__}: {str(e)[:100]})", flush=True)
         if j["id"] in PHONE and (lows_db(y, SR) or 0.0) > THIN_DB - 5:  # cloned from a cut voice it can be thin
             y = on_phone(y, SR)                                       # already: cut twice it had 18 dB less than hers
-        hyp = heard(y)
+        hyp, where = heard_words(y) if j["long"] else (heard(y), None)
         c, e = cer(j["text"], hyp), edge_misses(j["text"], hyp)
         fg = foreign(y)
         accent = fg is not None and fg > ACCENT_LOG10
         cry = cry or sq > 0
         takes.append(dict(ref=name, dur=round(dur, 2), cer=round(c, 3), edge_misses=e, heard=hyp[:200], foreign=fg,
                           squeak=sq, shift=step, moved=moved))
+        short = 0.0
+        if j["long"]:                                                 # after the check: Whisper writes a held vowel as
+            try:                                                      # it likes ("НЕЕЕЕЕ..."); the words are the same
+                y, takes[-1]["held"], short = drawn(j, y, where)
+            except Exception as err:                                  # no Praat: the take as the model said it
+                print(f"  vowel of {j['id']} not held ({type(err).__name__}: {str(err)[:100]})", flush=True)
         score = c + 0.1 * e + (0.1 + 0.05 * (fg - ACCENT_LOG10) if accent else 0)  # lost edge word 10 %, accent 10 %+
         score += (0.05 + 0.5 * sq if sq else 0) + 0.1 * abs(float(np.log2(step)))  # a pitch out of reach; a long step
+        score += 0.3 * short                                          # a held vowel short of its line: 3 % for 0.1 s
         if best is None or score < best[5]:
             best = (c, y, name, dur, hyp, score, e, fg, sq)
-        if c <= args.max_cer and not e and not accent and not cry:
+        if c <= args.max_cer and not e and not accent and not cry and short < 0.1:
             break
     return best, takes
 

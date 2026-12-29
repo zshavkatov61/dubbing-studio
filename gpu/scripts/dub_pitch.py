@@ -121,6 +121,112 @@ def repitch(y, sr, ratio, lo=None, hi=None):
     return call(man, "Get resynthesis (overlap-add)").values[0].astype(np.float32)
 
 
+# A vowel held. The voice model says a word in the time a word takes: asked for more, it pads the take with silence
+# and a quiet whistle and the vowel stays 0.2-0.3 s long (2026-12-29, "Нет!!" asked for 1.0-4.0 s, 42 takes). So a word
+# written long - "Нееееет!!" - gets its length here: the vowel of the finished take is lengthened.
+HOLD_LOUD = 10.0    # dB under the loudest voiced moment: down to here a voiced stretch is the voice sounding
+HOLD_MOST = 6.0     # a vowel is made this many times longer at most: its sound is the same few periods over again
+
+
+def loud_voice(y, sr, a=0.0, b=None):
+    """Where the voice sounds between a and b s of a take: [(start, end)], in order - voiced, and within HOLD_LOUD
+    of the loudest voiced moment there. A whistle far above the voice (the model leaves one in a silence now and
+    then) is not it. Syllables are not told apart: a voiced consonant between two vowels dips too little to count
+    them by (2026-12-29: right for 27 of 56 short takes at best, whatever band and dip)."""
+    import parselmouth
+
+    snd = parselmouth.Sound(np.asarray(y, np.float64), sr)
+    step = 0.005
+    pitch = snd.to_pitch(time_step=step, pitch_floor=75.0, pitch_ceiling=800.0)
+    f0, t = pitch.selected_array["frequency"], pitch.xs()
+    loud = snd.to_intensity(minimum_pitch=100.0, time_step=step)
+    db = np.interp(t, loud.xs(), loud.values[0])
+    voiced = (f0 > 0) & (t >= a) & (t <= (snd.xmax if b is None else b))
+    if not voiced.any():
+        return []
+    top = db[voiced].max()
+    usual = float(np.median(f0[voiced & (db >= top - HOLD_LOUD)]))
+    ok = voiced & (db >= top - HOLD_LOUD) & (f0 < 1.8 * usual)
+    for i in range(1, len(ok) - 2):                                   # 10 ms without a pitch is not a break
+        if ok[i - 1] and not ok[i] and (ok[i + 1] or ok[i + 2]):
+            ok[i] = True
+    out, i, n = [], 0, len(ok)
+    while i < n:
+        if not ok[i]:
+            i += 1
+            continue
+        j = i
+        while j + 1 < n and ok[j + 1]:
+            j += 1
+        if (j - i) * step >= 0.04:
+            out.append((float(t[i]), float(t[j])))
+        i = j + 1
+    return out
+
+
+def vowel(y, sr, a=0.0, b=None):
+    """The vowel of a word that has one vowel, the word between a and b s of a take -> (start, end): its longest
+    stretch of loud voice; None when no voice is found there. The vowels of a longer word are not told apart here
+    (2026-12-29: the last stretch of loud voice in "Помогите!" was its stressed "ги", the last syllable too quiet
+    to count; held there, "Беги!" was heard as "Бигги!")."""
+    runs = loud_voice(y, sr, a, b)
+    return max(runs, key=lambda r: r[1] - r[0]) if runs else None
+
+
+def held(y, sr, spans, most=HOLD_MOST):
+    """The take with every stretch of spans = [((start, end), seconds to add)] that much longer, at most `most` times
+    as long: the vowel's pitch periods are laid out again over the longer time (Praat, overlap-add), its pitch and
+    its colour as they were. A seventh of the stretch at each of its ends keeps its pace, so the vowel begins and
+    ends as it did, and only the vowel is taken from Praat's sound: what is before and after it stays the take's
+    own samples (the overlap-add writes every sound of a take anew, a hiss too), joined over 8 ms where the two
+    waves agree. -> (audio, seconds added)."""
+    import parselmouth
+    from parselmouth.praat import call
+
+    y = np.asarray(y, np.float32)
+    plan = []
+    for (a, b), more in sorted(spans):
+        edge = (b - a) / 7
+        a, b = a + edge, b - edge
+        ramp = min(0.01, edge / 2)
+        if more > 0 and b - a >= 0.02 and not (plan and a - ramp - 0.03 < plan[-1][1]):
+            plan.append((a, b, ramp, min(float(most), 1.0 + more / (b - a + ramp))))
+    if not plan:
+        return y, 0.0
+    snd = parselmouth.Sound(y.astype(np.float64), sr)
+    tier = call("Create DurationTier", "held", snd.xmin, snd.xmax)
+    for a, b, ramp, k in plan:
+        for x, v in ((a - ramp, 1.0), (a, k), (b, k), (b + ramp, 1.0)):
+            call(tier, "Add point", float(x), float(v))
+    man = call(snd, "To Manipulation", 0.01, 65, 800)
+    call([tier, man], "Replace duration tier")
+    z = call(man, "Get resynthesis (overlap-add)").values[0].astype(np.float32)
+    xf, reach = int(0.004 * sr), int(sr / 150)                        # half a join; a pitch period to look around in
+    fade = np.linspace(0.0, 1.0, 2 * xf, dtype=np.float32)
+
+    def meet(i, at):
+        """Where around z[at] Praat's wave agrees best with the take's around y[i] (the periods it laid out need not
+        fall where the take's own were)."""
+        u = y[i - xf:i + xf]
+        scores = [float(u @ z[at + d - xf:at + d + xf]) for d in range(-reach, reach + 1)]
+        return at + int(np.argmax(scores)) - reach
+
+    out, done, shift = [], 0, 0.0                                     # done: samples of y used; shift: s added so far
+    for a, b, ramp, k in plan:
+        more = (k - 1.0) * (b - a + ramp)
+        i0, i1 = int((a - ramp - 0.01) * sr), int((b + ramp + 0.01) * sr)
+        z0, z1 = i0 + int(round(shift * sr)), i1 + int(round((shift + more) * sr))
+        if i0 - xf < done or i1 + xf > len(y) or z0 - xf - reach < 0 or z1 + xf + reach > len(z):
+            return z, round(sum((k - 1.0) * (b - a + ramp) for a, b, ramp, k in plan), 3)   # at an edge: Praat's sound
+        z0, z1 = meet(i0, z0), meet(i1, z1)
+        out += [y[done:i0 - xf], y[i0 - xf:i0 + xf] * (1 - fade) + z[z0 - xf:z0 + xf] * fade, z[z0 + xf:z1 - xf],
+                z[z1 - xf:z1 + xf] * (1 - fade) + y[i1 - xf:i1 + xf] * fade]
+        done, shift = i1 + xf, shift + more
+    out.append(y[done:])
+    out = np.concatenate(out)
+    return out, round((len(out) - len(y)) / sr, 3)
+
+
 def quarters(y, sr):
     """Pitch of each quarter of a stretch of voice, Hz (None where it is not measured); []: under 1.2 s."""
     if len(y) < 1.2 * sr:

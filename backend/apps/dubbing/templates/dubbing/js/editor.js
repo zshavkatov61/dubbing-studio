@@ -147,7 +147,8 @@ function rebuild() {  // lines, characters and where the original voice is silen
   const open = [];
   for (const v of lines) {
     const dubbedNow = v.state !== "original" && v.state !== "none";
-    if (dubbedNow && v.muted === false && v.src) spans.push([v.start - 0.12, v.end + 0.12]);
+    // ... also under a line added by hand once it has a take: it was put over a voice the recognition has no words for
+    if (dubbedNow && v.muted === false && (v.src || (isAdded(v.id) && hasDub(v)))) spans.push([v.start - 0.12, v.end + 0.12]);
     if (!dubbedNow && v.muted) open.push([v.start - 0.05, v.end + 0.12]);
   }
   spans.sort((x, y) => x[0] - y[0]);

@@ -164,9 +164,28 @@ takes of that line were heard as "Не едет." in two or three quick beats, a
 spells it (`dub_text.unstretched`: a vowel three and more times in a row, hyphens between or not, and "е", "ё", "ю",
 "я" doubled through a hyphen) and what was heard is compared the same way; the line keeps its words as they were
 typed, for the page and the subtitles, and runs.json says what the model was given (`say`). The same line then took
-one take instead of nine: "Нет.", clear, 12 s of the voicing script instead of 27. How long the word is said is the
-line's time and the take's own tempo (the Stretch tab); how it is said is the voice model's, and it does not scream:
-at that place the actress screams at 770 Hz and the take is a word at her calm 230 Hz, 14 dB quieter in the mix.
+one take instead of nine: "Нет.", clear, 12 s of the voicing script instead of 27. How it is said is the voice
+model's, and it does not scream: at that place the actress screams at 770 Hz and the take is a word at her calm
+230 Hz, 14 dB quieter in the mix.
+**... and it lasts as long as it was written** (the same day: "why is «нееееет» not drawn out?"). The model says a
+word in the time a word takes: asked for 1.0-4.0 s for «Нет!!» (42 takes) it padded the take with silence and a
+quiet whistle, and the vowel stayed 0.1-0.3 s long. So the length is given to the finished take: the vowel of a
+word written long is lengthened (`dub_pitch.held`: Praat's overlap-add lays the vowel's pitch periods out over the
+longer time; only the vowel is taken from it, the take's own samples stay around it and are joined where the two
+waves agree), after the hearing check, which so hears the word as the model said it. A line of such words alone
+lasts as long as the line - and is asked of the model in the time its words take, not the line's; in a line with
+other words the vowel gets 0.12 s for every letter it was written over (where the word is in the take: Whisper's
+word times). A vowel is made six times longer at most, so a word reaches about a second; of up to six takes the
+one whose vowel fills the line best is kept. On the line above: the vowel 0.16 s -> 0.70 s, the word as long as
+its line of 1.01 s, the pitch falling from 340 to 200 Hz over it as it fell over the short one. Only a word of one
+vowel ("Нееет", "Стооой", "Дааа"): in a longer word ("Мамааа", "Помогитеее") the vowels cannot be told apart by
+their loudness (syllables counted right in 27 of 56 short takes at best), so it is said as the model says it. A
+take's tempo as a whole is the Dub audio tab's.
+**The original voice goes under a dubbed line that was added**, as it does under the pipeline's lines: the
+recognition has no words where a line was added by hand, so nothing muted the voice it was put over - on that line
+the dubbed word was followed by what was left of the actress's scream, 8 dB louder than the word. The mix now mutes
+the stretch of such a line once it has a take (with the same run-on while the voice goes on: there to 176.06 s
+instead of 175.53), and the page does it at once, before the next full mix.
 **An added line can be left as the original sound** ("In the mix: Original"): nothing is voiced there and the mute
 of the words around it stops at its edges, so a scream over the end of a dubbed line is heard as the actress gave
 it. The page already played the original for such a line; the built video went on dubbing it (an added line was

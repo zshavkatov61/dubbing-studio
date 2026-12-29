@@ -1716,6 +1716,12 @@ def test_a_word_written_long_goes_to_the_voice_as_the_word(monkeypatch):
     )
     assert text.unstretched(same) == same
     assert text.unstretched("Schifffahrt, Seeelefant", "de") == "Schifffahrt, Seelefant"
+    # ... and where it was long is kept, for the take: its only vowel, its last one, or one inside it (not found there)
+    assert text.long_vowels("Нееееет!!") == [(0, 1, "only", 4)]
+    assert text.long_vowels("Мамааа, нееет!") == [(0, 2, "last", 2), (1, 2, "only", 2)]
+    assert text.long_vowels("Ну пожааалуйста, отпуститеее!") == [(1, 3, "inside", 2), (2, 3, "last", 2)]  # noqa: RUF001
+    assert text.long_vowels("Не-ет! Yoʻoooq!") == [(0, 2, "only", 1), (1, 2, "only", 3)]  # noqa: RUF001
+    assert text.long_vowels(same) == []
 
 
 # --- songs keep their sound, voices do not squeak (2026-12-23) ---------------------------------------------------
@@ -1794,6 +1800,42 @@ def test_a_take_is_moved_to_the_pitch_and_keeps_its_length(monkeypatch):
     moved = pitch.repitch(y, 24000, 240 / 185)
     assert len(moved) == len(y)
     assert pitch.voice_pitch(moved, 24000) == pytest.approx(240, rel=0.03)
+
+
+def test_the_vowel_of_a_word_written_long_is_held(monkeypatch):
+    """2026-12-29, «Нееееет!!»: the model says the word in the time a word takes, whatever time it is given - the
+    length is given to the take: its vowel is found and lengthened, the pitch and the sounds around it as they were."""
+    pytest.importorskip("parselmouth")
+    import numpy as np
+
+    pitch = _gpu_script("dub_pitch", monkeypatch)
+    sr = 24000
+    t = np.arange(sr) / sr
+    tone = sum(np.sin(2 * np.pi * 230 * k * t) / k for k in range(1, 9)).astype(np.float32) * 0.1
+    quiet = sum(np.sin(2 * np.pi * 230 * k * t) / k for k in range(1, 3)).astype(np.float32) * 0.02
+    rng = np.random.default_rng(1)
+    hiss = (rng.standard_normal(sr) * 0.02).astype(np.float32)
+    # 0.2 s of silence, a consonant, "ма-ма" (the second vowel 0.2 s long), a hiss, silence
+    y = np.concatenate([np.zeros(4800, np.float32), hiss[:1200], tone[:3600], quiet[:1200], tone[:4800], hiss[:2400]])
+    y = np.concatenate([y, np.zeros(4800, np.float32)])
+    runs = pitch.loud_voice(y, sr)
+    assert len(runs) == 2
+    assert runs[0][0] == pytest.approx(0.25, abs=0.03) and runs[1][1] == pytest.approx(0.65, abs=0.03)
+    one = pitch.vowel(y, sr)  # a word of one vowel: its longest stretch of voice
+    assert one == runs[1] and pitch.vowel(y, sr, 0.0, 0.42) == runs[0]  # ... of the word that is there
+    assert pitch.vowel(np.zeros(sr, np.float32), sr) is None and pitch.vowel(y, sr, a=0.75) is None
+    longer, added = pitch.held(y, sr, [(one, 0.4)])
+    assert added == pytest.approx(0.4, abs=0.01) and len(longer) == len(y) + round(added * sr)
+    assert pitch.voice_pitch(longer, sr) == pytest.approx(230, rel=0.03)
+    # only the vowel is another sound: what is before it and after it is the take, sample for sample
+    assert np.array_equal(longer[:9600], y[:9600]) and np.array_equal(longer[-7000:], y[-7000:])
+    middle = longer[int(0.5 * sr) : int(0.95 * sr)]  # the held vowel: as loud all along, no hole where it was joined
+    level = np.array([np.sqrt(np.mean(middle[i : i + 480] ** 2)) for i in range(0, len(middle) - 480, 240)])
+    assert level.min() > 0.7 * level.max()
+    most, added = pitch.held(y, sr, [(one, 9.0)])  # never more than so many times its length
+    assert added < pitch.HOLD_MOST * (one[1] - one[0]) and len(most) < len(y) + sr
+    same, added = pitch.held(y, sr, [(one, 0.0)])
+    assert added == 0 and np.array_equal(same, y)
 
 
 def test_a_voice_on_the_phone_is_told_by_its_missing_lows(monkeypatch):

@@ -56,24 +56,61 @@ def units(text, lang):
 # three times ("Seeelefant": two stay). "е", "ё", "ю", "я" also when doubled through a hyphen ("Не-ет"), which no
 # compound word is.
 _VOWEL = "".join(sorted(set("aeiouyаеёиоуыэюяў" + "".join(VOWELS.values()))))
-_LONG = re.compile(rf"([{_VOWEL}])(?:-?\1){{2,}}", re.IGNORECASE)
-_LONG_IOTATED = re.compile(r"([еёюя])-\1", re.IGNORECASE)
+_LONG = re.compile(rf"([{_VOWEL}])(?:-?\1){{2,}}|([еёюя])-\2", re.IGNORECASE)
 _LONG_UZ = re.compile(r"([oO][ʻʼ‘’`'])[oO]{2,}")                 # "Yoʻoooq": the letter is oʻ
 _WORD = re.compile(r"[^\W\d_]+(?:-[^\W\d_]+)*")
 _ROMAN = re.compile(r"[IVXLCDM]+")
+_MARK = "\ue000"                                                  # stands for a letter taken out (long_vowels)
 
 
-def unstretched(text, lang=None):
-    """The text with every word written long as the word itself: "Нееееет!!" -> "Нет!!"."""
+def _folded(text, lang=None, mark=""):
     keep = 2 if lang == "de" else 1
+
+    def one(g):
+        run = g.group(0).replace("-", "")
+        kept = run[:keep] if g.group(1) else run[:1]
+        return kept + mark * (len(run) - len(kept))
 
     def word(m):
         w = m.group(0)
         if _ROMAN.fullmatch(w) or len(set(w.lower()) - {"-"}) < 2:     # "VIII"; "ООО", "а-а-а": one letter is all of it
             return w
-        return _LONG_IOTATED.sub(r"\1", _LONG.sub(lambda g: g.group(0).replace("-", "")[:keep], w))
+        return _LONG.sub(one, w)
 
-    return _WORD.sub(word, _LONG_UZ.sub(r"\1", text))
+    return _WORD.sub(word, _LONG_UZ.sub(lambda g: g.group(1) + mark * (len(g.group(0)) - len(g.group(1))), text))
+
+
+def unstretched(text, lang=None):
+    """The text with every word written long as the word itself: "Нееееет!!" -> "Нет!!"."""
+    return _folded(text, lang)
+
+
+def long_vowels(text, lang=None):
+    """The vowels a text was written long with, for the voice to hold them (dub_pitch.held): [(word, of, where,
+    letters)] - the word's number among the text's words and how many these are, "only" / "last" / "inside" by
+    where the vowel stands among the vowels of its word, and how many letters over the word's own it had.
+    "Мамааа, нееет!" -> [(0, 2, "last", 2), (1, 2, "only", 2)]."""
+    tokens = [w for w in text.split() if re.search(r"\w", w)]
+    out = []
+    for n, token in enumerate(tokens):
+        s = _folded(token, lang, _MARK)
+        if _MARK not in s:
+            continue
+        groups = [m.span() for m in re.finditer(f"[{_VOWEL}]+", s.replace(_MARK, ""), re.IGNORECASE)]
+        i = at = 0                                                     # at: letters of the word passed so far
+        while i < len(s):
+            if s[i] != _MARK:
+                i, at = i + 1, at + 1
+                continue
+            j = i
+            while j < len(s) and s[j] == _MARK:
+                j += 1
+            g = next((k for k, (a, b) in enumerate(groups) if a <= at - 1 < b or a <= at - 2 < b == at - 1), None)
+            if g is not None:
+                where = "only" if len(groups) == 1 else "last" if g == len(groups) - 1 else "inside"
+                out.append((n, len(tokens), where, j - i))
+            i = j
+    return out
 
 
 GENDER = re.compile(r"\ba (man|woman|boy|girl)\b")

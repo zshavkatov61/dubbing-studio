@@ -137,9 +137,14 @@ def speech_gain(kept_lines):
     # ... and so does a line the editor added and left as the original (a scream over the end of a dubbed line): the
     # mute of the words around it stops at its edges
     stay = [(x["start"], x["end"]) for x in lines if x["id"] in kept_lines]
+    # A line the editor added and dubbed: the voice it was put over goes, like the words under any dubbed line -
+    # the recognition has no words there, so nothing muted it (2026-12-29: a word dubbed over a scream was followed
+    # by what was left of the scream, 8 dB louder than the word).
+    over = [(x["start"], x["end"]) for x in lines if x.get("added") and x["id"] not in kept_lines
+            and x["mode"] != "mute" and (TTS / f"{x['id']}.wav").exists()]
     if not words_path.exists():
         spans = [[max(0.0, x["start"] - 0.12), x["end"] + 0.12] for x in m["lines"]   # no word file: the whole lines
-                 if x["id"] not in kept_lines]
+                 if x["id"] not in kept_lines] + [[max(0.0, a - 0.12), b + 0.12] for a, b in over]
         for a, b in ((x["start"], x["end"]) for x in lines if x.get("added") and x["id"] in kept_lines):
             spans = [q for s, e in spans for q in ([s, min(e, a)], [max(s, b), e]) if q[1] - q[0] > 0.01]
         for a, b in spans:
@@ -147,7 +152,7 @@ def speech_gain(kept_lines):
             MUTES.append([a, b])
         return g, "lines"
     words = [(w["start"], plausible_end(w)) for w in json.loads(words_path.read_text())
-             if not w.get("song") and not any(a <= (w["start"] + w["end"]) / 2 <= b for a, b in stay)]
+             if not w.get("song") and not any(a <= (w["start"] + w["end"]) / 2 <= b for a, b in stay)] + over
     merged = mute_spans(words, vo, SR, stay)
     MUTES.extend([round(a, 3), round(b, 3)] for a, b in merged)
     ramp = int(0.04 * SR)
