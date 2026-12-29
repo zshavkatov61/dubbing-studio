@@ -17,7 +17,8 @@ dub_editor.py). The manifest and the translation stay as the pipeline made them;
                                 "speed": 1.1, "fade_in": 0.05, "fade_out": 0.2},   (dub_place.place)
                       "hidden": true},                      (with "mode": "mute") the line is gone: split in two, or its
                                                             stretch was recognised again and other lines stand there
-   "added": {"N001": {"start": 70.0, "end": 72.5, "speaker": "CHR_03", "text": "...", "text_src": "..."}},
+   "added": {"N001": {"start": 70.0, "end": 72.5, "speaker": "CHR_03", "text": "...", "text_src": "...",
+                      "mode": "original"}},                 (optional) not dubbed: the original sound stays there
                                                             lines the recognition missed (N: added by hand, R: a stretch
                                                             recognised again, dub_redo.py); "text" is empty until the
                                                             line is translated
@@ -44,8 +45,9 @@ def load(path):
 def apply(lines, tr, edits, untranslated=False):
     """(the episode's lines with the edits on them, sorted by where their words are; {line id: its words to voice}).
     Every line gets `at` / `until` (where its dub sits) and `mode` (None: dubbed); an added line is a line like the
-    others, marked "added". untranslated: the added lines that have no words in this language yet are lines too (the
-    translation is what is asked for; nothing can voice them). Neither argument is changed."""
+    others, marked "added": dubbed, or left as the original sound of its stretch. untranslated: the added lines that
+    have no words in this language yet are lines too (the translation is what is asked for; nothing can voice them).
+    Neither argument is changed."""
     out, words = [], dict(tr)
     for x in lines:
         e = edits["lines"].get(x["id"]) or {}
@@ -66,11 +68,15 @@ def apply(lines, tr, edits, untranslated=False):
         out.append(x)
     for i, e in sorted(edits["added"].items()):
         start, end, said = float(e["start"]), float(e["end"]), (e.get("text") or "").strip()
-        if end - start < 0.2 or e.get("mode") == "mute" or not (said or untranslated):
+        # left as the original: the sound of the episode stays there - a scream the voice cannot give - with or
+        # without words (2026-12-29: the page played the original for such a line and the mix went on dubbing it)
+        as_it_is = e.get("mode") == "original"
+        if end - start < 0.2 or e.get("mode") == "mute" or not (said or untranslated or as_it_is):
             continue
         out.append({"id": i, "speaker": e.get("speaker") or "NEW", "start": start, "end": end,
                     "dur": round(end - start, 2), "text_src": e.get("text_src") or "", "text_uz": e.get("text_src") or "",
-                    "added": True, "at": start, "until": end, "mode": None, "force": True})
+                    "added": True, "at": start, "until": end, "mode": "original" if as_it_is else None,
+                    "force": not as_it_is})
         if said:
             words[i] = said
     return sorted(out, key=lambda x: (x["start"], x["id"])), words

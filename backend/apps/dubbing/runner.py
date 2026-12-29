@@ -432,7 +432,9 @@ class Runner:
         DUBBING_GPU_MAX_WAIT_MIN, not counting the time other studio steps hold it (they finish by themselves)."""
         deadline = time.monotonic() + settings.DUBBING_GPU_MAX_WAIT_MIN * 60
         while (free := self.gpu_free_gb()) is not None and free < gb:
-            if len(resources.holders("gpu")) > 1:  # besides this step: our own steps, not a stranger
+            if resources.evict("gpu"):  # the editor's voice model, kept ready and not in use: it gives way
+                continue
+            if len([h for h in resources.holders("gpu") if not h.get("evictable")]) > 1:  # our own steps, no stranger
                 deadline = time.monotonic() + settings.DUBBING_GPU_MAX_WAIT_MIN * 60
             elif time.monotonic() > deadline:
                 raise StepError(

@@ -31,6 +31,7 @@ import json
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import time
 import uuid
@@ -56,6 +57,10 @@ ACTIONS = ("prepare", "voice", "place", "take", "redo", "build")
 REDO = ("hear", "who", "translate", "voice")  # the steps of a `redo` request, in the order they run
 EDIT_TIME_LIMIT = 6 * 60 * 60  # a whole long episode voiced again; a request is minutes as a rule
 VOICE_GPU_GB = 10  # as the job's voicing step (runner.NEEDS)
+# Of them the process that keeps the voice model loaded between requests holds this much all the time (2026-12-28:
+# 4.3 GB with OmniVoice and Whisper in it, a line being voiced; Ovoz for Uzbek is 3.4 GB of its own)
+KEPT_GPU_GB = 6
+KEPT_OWNER = "editor/voice model"
 HEAR_GPU_GB = 8  # as the job's recognition step
 HEAR_MAX_S = 600  # the longest stretch (or lines together) recognised again at once: an episode is a job, not an edit
 MAX_LINES = 2000  # lines in one request
@@ -256,13 +261,16 @@ class Session:
                 env=self.r.environ(extra=env),
                 start_new_session=True,
             )
+            told = time.monotonic()
             while p.poll() is None:
-                time.sleep(1)
+                time.sleep(0.2)  # a line voiced again is seconds of work: not a second more for noticing its end
                 if self.stopping:
                     with contextlib.suppress(ProcessLookupError):
                         os.killpg(p.pid, signal.SIGTERM)
                     raise WorkerStopping
-                self.say(self.tail(6))
+                if time.monotonic() - told >= 1:
+                    told = time.monotonic()
+                    self.say(self.tail(6))
         if p.returncode != 0:
             raise StepError(f"exit code {p.returncode}\n{self.tail(25)}")
 
@@ -272,10 +280,11 @@ class Session:
         return "\n".join(self.logfile.read_text(errors="replace").splitlines()[-n:])
 
     @contextlib.contextmanager
-    def holding(self, kind: str, amount: float):
-        """A part of the host (GPU memory in GB, a CPU slot), shared with the jobs; the page says what it waits for."""
+    def holding(self, kind: str, amount: float, uses: int | None = None):
+        """A part of the host (GPU memory in GB, a CPU slot), shared with the jobs; the page says what it waits for.
+        uses: the process with the kept voice model this request works through."""
         owner = f"editor/{self.job.uid.hex[:8]}/{self.lang}"
-        resources.acquire(kind, amount, owner, on_wait=self.say)
+        resources.acquire(kind, amount, owner, on_wait=self.say, uses=uses)
         try:
             yield
         finally:
@@ -349,25 +358,143 @@ class Session:
         self.upload()
 
     def voice(self, lines: list[str]) -> None:
-        """Voice these lines again as the edits have them, and put them in the mix."""
-        with self.holding("gpu", VOICE_GPU_GB):
-            self.sh(
-                [
-                    self.py("omnivoice"),
-                    self.S / "dub_episode_tts.py",
-                    self.DUB,
-                    self.lang,
-                    "--translations",
-                    self.translations,
-                    "--check-python",
-                    self.py("hf4" if self.lang in ("ky", "tg", "tk") else "hf5"),
-                    "--edits",
-                    self.edits,
-                    "--only",
-                    ",".join(lines),
-                ]
-            )
+        """Voice these lines again as the edits have them, and put them in the mix. The script runs in the process
+        that keeps the voice model loaded when there is one (or one can be started), else by itself."""
+        cmd = [
+            self.py("omnivoice"),
+            self.S / "dub_episode_tts.py",
+            self.DUB,
+            self.lang,
+            "--translations",
+            self.translations,
+            "--check-python",
+            self.py("hf4" if self.lang in ("ky", "tg", "tk") else "hf5"),
+            "--edits",
+            self.edits,
+            "--only",
+            ",".join(lines),
+        ]
+        kept, done = self.kept_voice(cmd[0]) if settings.DUBBING_KEEP_VOICE else None, False
+        if kept:
+            with self.holding("gpu", VOICE_GPU_GB - KEPT_GPU_GB, uses=kept):
+                done = self.ask_kept(cmd, kept)
+        if not done:
+            with self.holding("gpu", VOICE_GPU_GB):
+                self.sh(cmd)
         self.mix("--only", ",".join(lines))
+
+    # The voice model kept in memory (gpu/scripts/dub_voice_server.py). 2026-12-28: one line voiced again took 17 s in
+    # the script, 2 s of them the line itself; with the model kept and only the asked lines prepared it is 3-4 s.
+    @property
+    def kept_socket(self):
+        return self.r.B / "run" / "voice.sock"
+
+    def kept_ping(self) -> int | bool | None:
+        """The pid of the process that keeps the voice model; None: nothing listens; False: it does not answer (it
+        is in the middle of another run)."""
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as c:
+                c.settimeout(5)
+                c.connect(str(self.kept_socket))
+                c.sendall(b'{"ping": true}\n')
+                return int(json.loads(c.makefile("r").readline())["pid"])
+        except (FileNotFoundError, ConnectionRefusedError):
+            return None
+        except (OSError, ValueError, KeyError):
+            return False
+
+    def kept_voice(self, python) -> int | None:
+        """The process that keeps the voice model: its pid - started when none listens - or None when it cannot be
+        had: it does not start, it is busy, or the GPU's budget has no room to keep a model in (the script then
+        runs by itself and takes what it needs for as long as it runs)."""
+        pid = self.kept_ping()
+        if pid is None:
+            self.kept_socket.parent.mkdir(parents=True, exist_ok=True)
+            idle = str(settings.DUBBING_KEEP_VOICE_IDLE_MIN)
+            start = [str(python), str(self.S / "dub_voice_server.py"), str(self.kept_socket), "--idle-min", idle]
+            try:
+                with open(self.kept_socket.with_name("voice.log"), "a") as f:  # it leaves its starter at once
+                    subprocess.run(
+                        start,
+                        stdout=f,
+                        stderr=subprocess.STDOUT,
+                        cwd=str(self.r.B),
+                        env=self.r.environ(),
+                        start_new_session=True,
+                        timeout=60,
+                        check=True,
+                    )
+            except (OSError, subprocess.SubprocessError) as exc:
+                log.warning("dubbing_kept_voice_not_started", error=str(exc)[:300])
+                return None
+            for _ in range(100):  # it listens before it loads anything
+                pid = self.kept_ping()
+                if pid:
+                    break
+                time.sleep(0.1)
+        if not pid:
+            return None
+        if not resources.hold("gpu", KEPT_GPU_GB, KEPT_OWNER, pid, evictable=True):
+            self.stop_kept(pid)  # jobs hold the budget: no model is kept now
+            return None
+        return pid
+
+    @staticmethod
+    def stop_kept(pid: int) -> None:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(pid, signal.SIGTERM)  # with what it started (the hearing check of Uzbek)
+
+    def ask_kept(self, cmd, pid: int) -> bool:
+        """Run a script in the process that keeps the voice model, its output in the editor's log as from sh().
+        False: it was gone before it took the request, or the run failed in it (the caller runs the script by
+        itself)."""
+        mine = {k: v for k, v in self.r.environ().items() if os.environ.get(k) != v}
+        request = {"argv": [str(c) for c in cmd[1:]], "log": str(self.logfile), "cwd": str(self.r.B), "env": mine}
+        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            conn.settimeout(5)
+            conn.connect(str(self.kept_socket))
+            with open(self.logfile, "a") as f:
+                f.write(f"\n$ {' '.join(map(str, cmd))}\n")
+            conn.sendall((json.dumps(request) + "\n").encode())
+        except OSError:
+            conn.close()
+            return False
+        got, buf, told = {}, b"", time.monotonic()
+        try:
+            conn.settimeout(0.2)
+            while "code" not in got:  # {"pid": ...} at once, {"code": ...} when the script has ended
+                try:
+                    chunk = conn.recv(4096)
+                except TimeoutError:
+                    chunk = None
+                if chunk == b"":
+                    break  # it stopped in the middle
+                if chunk:
+                    *whole, buf = (buf + chunk).split(b"\n")
+                    for line in whole:
+                        got.update(json.loads(line))
+                if self.stopping:
+                    raise WorkerStopping
+                if time.monotonic() - told >= 1:
+                    told = time.monotonic()
+                    self.say(self.tail(6))
+        except BaseException:  # the worker is stopped, the time is up: the run does not go on without its request
+            self.stop_kept(pid)
+            raise
+        finally:
+            conn.close()
+        if got.get("code") != 0:
+            # It ran and failed, or stopped in the middle. What it kept may be why, so the process goes and the caller
+            # runs the script by itself: with a model kept a line is never worse off than it was without one. A script
+            # that fails for a reason of its own fails there again, and that is the error the page shows.
+            what = f"exit code {got['code']}" if "code" in got else "it stopped before the script ended"
+            log.warning("dubbing_kept_voice_failed", what=what, said=self.tail(6)[-600:])
+            self.stop_kept(pid)
+            with open(self.logfile, "a") as f:
+                f.write(f"\n(the process that keeps the voice model: {what}; the script now runs by itself)\n")
+            return False
+        return True
 
     def do_place(self, item: dict) -> None:
         lines = [str(i) for i in item.get("lines", [])][:MAX_LINES]

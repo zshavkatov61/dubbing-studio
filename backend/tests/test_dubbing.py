@@ -1702,6 +1702,22 @@ def test_the_pitch_tells_the_gender_only_when_the_cast_does_not(monkeypatch):
     assert text.heard_gender("Fan", None) is None
 
 
+def test_a_word_written_long_goes_to_the_voice_as_the_word(monkeypatch):
+    """2026-12-29: the voice model read such a word letter by letter, and all nine takes were heard as two words."""
+    text = _gpu_script("dub_text", monkeypatch)
+    assert text.unstretched("Нееееет!!") == "Нет!!"
+    assert text.unstretched("Не-е-ет! Сто-о-ой! Не-ет!") == "Нет! Стой! Нет!"  # noqa: RUF001
+    assert text.unstretched("НЕЕЕТ, пожааалуйста") == "НЕТ, пожалуйста"  # noqa: RUF001
+    assert text.unstretched("Nooo! Yoʻoooq! Hayııır!") == "No! Yoʻq! Hayır!"  # noqa: RUF001
+    # two in a row are words, a hyphen joins words, and numbers, numerals and a name of one letter are what they are
+    same = (
+        "Длиннее сообщение, пресс-секретарь и мини-игра: 1000 рублей, Генрих VIII, "
+        "ООО «Ааа». А-а-а! Я-я не знаю."  # noqa: RUF001
+    )
+    assert text.unstretched(same) == same
+    assert text.unstretched("Schifffahrt, Seeelefant", "de") == "Schifffahrt, Seelefant"
+
+
 # --- songs keep their sound, voices do not squeak (2026-12-23) ---------------------------------------------------
 
 

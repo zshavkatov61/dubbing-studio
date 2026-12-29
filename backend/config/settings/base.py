@@ -305,6 +305,11 @@ DUBBING_DELETE_WORK_DIRS = config("DUBBING_DELETE_WORK_DIRS", default=True, cast
 DUBBING_ORPHAN_GRACE_MIN = config("DUBBING_ORPHAN_GRACE_MIN", default=10, cast=float)
 DUBBING_PARALLEL_STEPS = config("DUBBING_PARALLEL_STEPS", default=True, cast=bool)
 DUBBING_GPU_BUDGET_GB = config("DUBBING_GPU_BUDGET_GB", default=40, cast=float)
+# The editor keeps the voice model in the GPU's memory between its requests (gpu/scripts/dub_voice_server.py: a line
+# voiced again does not wait for the model to load). It leaves when the workers restart, when a job needs the memory,
+# or after DUBBING_KEEP_VOICE_IDLE_MIN idle minutes (0: it stays). False: the voicing script runs by itself each time.
+DUBBING_KEEP_VOICE = config("DUBBING_KEEP_VOICE", default=True, cast=bool)
+DUBBING_KEEP_VOICE_IDLE_MIN = config("DUBBING_KEEP_VOICE_IDLE_MIN", default=0.0, cast=float)
 DUBBING_CPU_SLOTS = config("DUBBING_CPU_SLOTS", default=2, cast=int)
 # Self-healing (runner.py, tasks.watchdog): what a job does instead of failing.
 # LLM unreachable: wait, checking every DUBBING_LLM_CHECK_S, up to DUBBING_LLM_MAX_WAIT_H, then retry the step.

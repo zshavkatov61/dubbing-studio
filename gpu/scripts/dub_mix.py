@@ -14,7 +14,8 @@ Non-verbal lines ("о-о-о", "э-э") and songs (dub_episode_tts.py kept_origin
 there, a song with all its words.
 The whole mix is kept under -1 dBFS.
 The studio's editor (dub_edits.py): --edits lays a person's changes over the lines (a line moved, louder, left as the
-original or silent, a line added, the sound of its take cut, silenced in places, slower or faster); --editor also
+original or silent, a line added - dubbed, or left as the original sound of its stretch -, the sound of its take
+cut, silenced in places, slower or faster); --editor also
 writes what the editor plays - every line as it sits in the mix
 (editor/<lang>/clips/<id>.<crc>.flac, 24 kHz) and, in editor/<lang>/placed.json, where each one sits and where the
 original voice is muted - so the page mixes the dub itself and a line voiced again is heard in its place at once;
@@ -133,14 +134,18 @@ def speech_gain(kept_lines):
     g = np.ones(N, np.float32)
     words_path = Path(m["source"].get("transcript", ""))
     words_path = words_path if words_path.is_absolute() else Path.home() / "stt_bench" / words_path
+    # ... and so does a line the editor added and left as the original (a scream over the end of a dubbed line): the
+    # mute of the words around it stops at its edges
+    stay = [(x["start"], x["end"]) for x in lines if x["id"] in kept_lines]
     if not words_path.exists():
-        for x in m["lines"]:                              # no word file: mute the whole lines
-            if x["id"] in kept_lines:
-                continue
-            g[int(max(0, x["start"] - 0.12) * SR):int((x["end"] + 0.12) * SR)] = 0
-            MUTES.append([max(0.0, x["start"] - 0.12), x["end"] + 0.12])
+        spans = [[max(0.0, x["start"] - 0.12), x["end"] + 0.12] for x in m["lines"]   # no word file: the whole lines
+                 if x["id"] not in kept_lines]
+        for a, b in ((x["start"], x["end"]) for x in lines if x.get("added") and x["id"] in kept_lines):
+            spans = [q for s, e in spans for q in ([s, min(e, a)], [max(s, b), e]) if q[1] - q[0] > 0.01]
+        for a, b in spans:
+            g[int(a * SR):int(b * SR)] = 0
+            MUTES.append([a, b])
         return g, "lines"
-    stay = [(x["start"], x["end"]) for x in m["lines"] if x["id"] in kept_lines]
     words = [(w["start"], plausible_end(w)) for w in json.loads(words_path.read_text())
              if not w.get("song") and not any(a <= (w["start"] + w["end"]) / 2 <= b for a, b in stay)]
     merged = mute_spans(words, vo, SR, stay)

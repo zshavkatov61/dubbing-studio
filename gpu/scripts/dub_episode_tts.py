@@ -40,6 +40,9 @@ lows there) from the character's full lines, and the take is cut to the phone's 
 Songs (the cast step marks sung phrases): not voiced, the mix keeps the original.
 Non-verbal lines (only "о-о-о", "э-э", "ах", ... in the translation): not voiced - the mix keeps the original sound
 there (TTS reads them as letters and Whisper hallucinates on them).
+A word written long ("Нееееет!!", "Не-е-ет!") goes to the model as the word ("Нет!!", dub_text.unstretched) and is
+compared with what was heard the same way: read letter by letter it came out as "Не едет." in every take, and the
+letter count then preferred that to the one take that said "Нет." (2026-12-29, a line added in the editor).
 2026-12-04, comedy episode: short lines from one noisy speaker reference had CER 0.55 (44 of 65 unclear).
 Resumable: lines already voiced and checked are kept; lines voiced by an older version (no check) are checked first
 and redone only if unclear.
@@ -69,9 +72,10 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).parent))
 import dub_edits  # noqa: E402
+import dub_warm  # noqa: E402
 from dub_pitch import (FOLLOW, OFF, THIN_DB, aimed, halves, jump, lows_db, on_phone, quarters, repitch,  # noqa: E402
                        step_to, thin_lines, voice_pitch, wanted)
-from dub_text import RATE, same_name, units  # noqa: E402
+from dub_text import RATE, same_name, units, unstretched  # noqa: E402
 from dub_tone import apart, colour, recolour  # noqa: E402
 
 ap = argparse.ArgumentParser()
@@ -544,6 +548,9 @@ def said(a, b):
     return " ".join(w["word"] for w in _words if a - 0.05 <= (w["start"] + w["end"]) / 2 <= b + 0.05).strip()
 
 
+_picked = {}             # clip name -> ((wav, words), its pitch): a clip chosen for a whole character is cut once
+
+
 def picked_sample(i, spec):
     """The clip a person chose for line i -> (name, (wav, words)): a whole line ("line:<id>") or any stretch of the
     original ("clip:<start>-<end>"), cut as the samples are and left in its own colour."""
@@ -554,12 +561,14 @@ def picked_sample(i, spec):
         a, b = float(spec["start"]), float(spec["end"])
         x = {"start": a, "end": b}
         name, words = f"clip:{a:.2f}-{b:.2f}", (spec.get("text") or "").strip() or said(a, b)
-    y = clip(x)
-    p = OUT / "refs" / "picked" / f"{name.replace(':', '_')}.wav"
-    p.parent.mkdir(parents=True, exist_ok=True)
-    sf.write(p, y, SR_REF)
-    PICKED_HZ[i] = voice_pitch(y, SR_REF)
-    return name, (str(p), words or ".")
+    if name not in _picked:
+        y = clip(x)
+        p = OUT / "refs" / "picked" / f"{name.replace(':', '_')}.wav"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        sf.write(p, y, SR_REF)
+        _picked[name] = ((str(p), words or "."), voice_pitch(y, SR_REF))
+    PICKED_HZ[i] = _picked[name][1]
+    return name, _picked[name][0]
 
 
 jobs, kept, silent = [], [], []
@@ -595,11 +604,16 @@ for i, x in enumerate(lines[: args.limit or None]):
     base = max(0.8, slot)                                            # 2 words in 0.6 s came out garbled
     roomy = max(0.8, min(window + OVERRUN, max(base, need)))         # more time when the text needs it and it fits
     spec = dub_edits.picked(x, EDITS)
-    if spec:
+    if ONLY and x["id"] not in ONLY:
+        # The editor voices a line or two and the rest stay as they are: their samples are not cut again. 2026-12-28,
+        # one line of a 565-line episode: 8.5 s of the script's 17 went on cutting, colouring and measuring the
+        # samples of the other 564 (a clip chosen for a character 157 times over), 2 s on voicing the line.
+        refs = None if spec or CHAR[x["id"]] in MADE or SAMPLES.get(CHAR[x["id"]]) else []
+    elif spec:
         refs = [picked_sample(x["id"], spec)]
     else:
         refs = [("made", None)] if CHAR[x["id"]] in MADE else samples_for(x["id"])  # made: when the model is loaded
-    if not refs:
+    if refs is not None and not refs:
         continue
     jobs.append(dict(id=x["id"], text=tr[x["id"]], refs=refs, base=base, roomy=roomy, window=round(window, 2),
                      short=roomy < 1.5, turn=0, pitch=dub_edits.tuning(x, EDITS)[1],
@@ -615,33 +629,41 @@ from omnivoice import OmniVoice  # noqa: E402
 from transformers import pipeline  # noqa: E402
 
 t0 = time.perf_counter()
-tts = OmniVoice.from_pretrained("k2-fsa/OmniVoice", device_map="cuda:0", dtype=torch.float16)
+_fresh = not dub_warm.has("omnivoice")                               # dub_warm: models stay between the editor's asks
+tts = dub_warm.keep("omnivoice", lambda: OmniVoice.from_pretrained("k2-fsa/OmniVoice", device_map="cuda:0",
+                                                                    dtype=torch.float16))
 SR = tts.sampling_rate
 LANG = {"ar": "arb"}.get(args.lang, args.lang)
 OVOZ = None
 if args.lang in ("uz", "ky", "tg", "tk") and args.check_python:     # languages Whisper does not know (well)
-    bench_bin = str(Path.home() / "stt_bench/bin")                  # Ovoz decodes audio with ffmpeg
-    OVOZ = subprocess.Popen([args.check_python, str(Path(__file__).parent / "asr_check_server.py"), args.lang],
-                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
-                            env={**os.environ, "PATH": bench_bin + os.pathsep + os.environ.get("PATH", "")})
-    while (line := OVOZ.stdout.readline()) and not line.startswith("@@ready"):
-        pass
-    if not line:
-        raise SystemExit("the hearing check (asr_check_server.py) did not start")
-    TMP = Path(tempfile.mkdtemp())
+    def _check():
+        bench_bin = str(Path.home() / "stt_bench/bin")              # Ovoz decodes audio with ffmpeg
+        p = subprocess.Popen([args.check_python, str(Path(__file__).parent / "asr_check_server.py"), args.lang],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
+                             env={**os.environ, "PATH": bench_bin + os.pathsep + os.environ.get("PATH", "")})
+        while (line := p.stdout.readline()) and not line.startswith("@@ready"):
+            pass
+        if not line:
+            raise SystemExit("the hearing check (asr_check_server.py) did not start")
+        return p
+
+    OVOZ = dub_warm.keep(f"check {args.lang} {args.check_python}", _check, alive=lambda p: p.poll() is None)
+    TMP = dub_warm.keep("check folder", lambda: Path(tempfile.mkdtemp()), alive=lambda d: d.is_dir())
     asr = None
 else:
-    asr = pipeline("automatic-speech-recognition", model="openai/whisper-large-v3-turbo", torch_dtype=torch.float16,
-                   device="cuda:0")
+    asr = dub_warm.keep("whisper", lambda: pipeline("automatic-speech-recognition",
+                                                    model="openai/whisper-large-v3-turbo", torch_dtype=torch.float16,
+                                                    device="cuda:0"))
 WL = {"ru": "russian", "en": "english", "uz": "uzbek", "kk": "kazakh", "tr": "turkish", "zh": "chinese",
       "ar": "arabic", "es": "spanish", "fr": "french", "de": "german", "hi": "hindi"}
-print(f"OmniVoice + {('Ovoz' if args.lang == 'uz' else 'GigaAM') if OVOZ else 'Whisper'} loaded in {time.perf_counter() - t0:.1f} s", flush=True)
+print(f"OmniVoice + {('Ovoz' if args.lang == 'uz' else 'GigaAM') if OVOZ else 'Whisper'} "
+      f"{'loaded' if _fresh else 'kept in memory, ready'} in {time.perf_counter() - t0:.1f} s", flush=True)
 HALLUCINATION = re.compile(r"(?i)субтитр|редактор субтитров|dimatorzok|amara\.org|subtitles by|thanks for watching"
                            r"|продолжение следует")
 
 
 def norm(s):
-    s = unicodedata.normalize("NFKC", s).lower().replace("ё", "е")
+    s = unstretched(unicodedata.normalize("NFKC", s), args.lang).lower().replace("ё", "е")  # "Нееет" is "Нет"
     s = re.sub(r"[ʻʼ‘’`']", "", s)                                 # Uzbek o' / gʻ: written either way
     s = "".join(" " if unicodedata.category(c)[0] in "PS" else c for c in s)
     return re.sub(r"\s+", " ", s).strip()
@@ -668,7 +690,7 @@ def edge_misses(ref, hyp):
     from difflib import SequenceMatcher
 
     def words(s):                                                     # Uzbek o' / oʻ: the same letter
-        s = re.sub(r"[ʻʼ‘’`']", "", s.lower().replace("ё", "е"))
+        s = re.sub(r"[ʻʼ‘’`']", "", unstretched(s, args.lang).lower().replace("ё", "е"))
         return [w for w in re.findall(r"\w+", s) if not FILLER.match(w)]
 
     def same(a, b):
@@ -723,9 +745,10 @@ def foreign(y):
 
 
 def synth(text, ref, dur, seed):
+    """A take. A word written long goes to the model as the word: how long it is said is the take's time."""
     torch.manual_seed(seed)
-    return np.asarray(tts.generate(text=text, language=LANG, ref_audio=ref[0], ref_text=ref[1], duration=dur,
-                                   fade_duration=0.01)[0], dtype=np.float32).reshape(-1)
+    return np.asarray(tts.generate(text=unstretched(text, args.lang), language=LANG, ref_audio=ref[0], ref_text=ref[1],
+                                   duration=dur, fade_duration=0.01)[0], dtype=np.float32).reshape(-1)
 
 
 def make_voice(c, n):
@@ -748,6 +771,7 @@ def make_voice(c, n):
             break
         if len(text) + len(t) <= 160 or not text:
             text = f"{text} {t}".strip()
+    text = unstretched(text, args.lang)                               # the words the voice says, and is cloned with
     want_hz, best = MADE_HZ[gender][n % 3], None
     how = f"male, {age}, very low pitch" if gender == "man" else f"female, {age}, moderate pitch"
     for seed in range(100 * n, 100 * n + 6):
@@ -833,6 +857,7 @@ def record(j, best, takes, t):
         cer=round(best[0], 3) if best else None, edge_misses=best[6] if best else None,
         foreign=best[7] if best else None, squeak=best[8] if best else None,
         heard=best[4][:200] if best else None, takes=takes, text=j["text"], recipe=j["recipe"],
+        **({"say": said_as} if (said_as := unstretched(j["text"], args.lang)) != j["text"] else {}),  # the model's text
         gen_s=round(time.perf_counter() - t, 2), error=None if best else (takes[-1]["error"] if takes else "no take"),
     )
 
@@ -872,7 +897,7 @@ def native_refs(j, n=2):
         q = OUT.parent / "nativerefs" / args.lang / f"{r['id']}.wav"
         q.parent.mkdir(parents=True, exist_ok=True)
         sf.write(q, np.concatenate([np.zeros(int(0.15 * SR), np.float32), y, np.zeros(int(0.3 * SR), np.float32)]), SR)
-        out.append((f"native:{r['id']}", (str(q), tr[r["id"]])))
+        out.append((f"native:{r['id']}", (str(q), unstretched(tr[r["id"]], args.lang))))
     return out
 
 
@@ -882,7 +907,7 @@ runs = {}
 t1 = time.perf_counter()
 for c in MADE:
     mine = [j for j in jobs if CHAR[j["id"]] == c]
-    if mine:
+    if mine and (not ONLY or any(j["id"] in ONLY for j in mine)):
         n = [k for k in MADE if MADE[k][0] == MADE[c][0]].index(c)
         ref = make_voice(c, n)
         made = librosa.load(ref[0], sr=SR, mono=True)[0]
@@ -954,9 +979,9 @@ def keep_voices():
     VOICES.write_text(json.dumps(TUNED, ensure_ascii=False, indent=1))
 
 
-for c in sorted(SAMPLES):
+for c in sorted(SAMPLES) if not ONLY else ():                         # the editor does not tune: its lines are few
     mine = [j for j in jobs if CHAR[j["id"]] == c and j["refs"][0][0].partition(":")[0] in ("mid", "high", "low")]
-    if len(mine) >= TUNE_LINES and not (TUNED.get(c) or {}).get("first") and not ONLY:
+    if len(mine) >= TUNE_LINES and not (TUNED.get(c) or {}).get("first"):
         tune(c, mine)
         for j in mine:
             j["refs"] = samples_for(j["id"])
@@ -1011,7 +1036,9 @@ again = [j for j in jobs if j["id"] in BEST and (BEST[j["id"]] is None or
                                                 BEST[j["id"]][0] > args.max_cer or BEST[j["id"]][6]
                                                 or (BEST[j["id"]][7] or -99) > ACCENT_LOG10 or BEST[j["id"]][8])]
 for j in again:
-    refs = native_refs(j)
+    # ... but not a line whose clip a person chose: it is that clip's voice he asked for, and the character's own lines
+    # are another one (2026-12-29: a line given the voice of one clip came out in the voice of two other lines)
+    refs = [] if j["id"] in PICKED_HZ else native_refs(j)
     if not refs and BEST[j["id"]] is not None:
         continue
     t = time.perf_counter()
@@ -1061,7 +1088,7 @@ if args.voiceprint_python and not ONLY:                               # the edit
         sims = {i: float(prints[i] @ cen) for i in ids}
         for i in ids:
             runs[i]["voice_sim"] = round(sims[i], 3)
-        odd = [i for i in ids if sims[i] < VOICE_OUTLIER]
+        odd = [i for i in ids if sims[i] < VOICE_OUTLIER and i not in PICKED_HZ]  # a chosen clip: its voice stays
         anchors = [i for i in sorted(ids, key=lambda i: -sims[i])
                    if i not in odd and (runs[i].get("cer") if runs[i].get("cer") is not None else 1) <= 0.05][:2]
         if not odd or not anchors:
@@ -1072,7 +1099,7 @@ if args.voiceprint_python and not ONLY:                               # the edit
             q = OUT.parent / "anchorrefs" / args.lang / f"{a}.wav"
             q.parent.mkdir(parents=True, exist_ok=True)
             sf.write(q, np.concatenate([np.zeros(int(0.15 * SR), np.float32), y, np.zeros(int(0.3 * SR), np.float32)]), SR)
-            refs.append((f"anchor:{a}", (str(q), tr[a])))
+            refs.append((f"anchor:{a}", (str(q), unstretched(tr[a], args.lang))))
         for i in odd:
             j, t = JOB[i], time.perf_counter()
             best, takes = voice(j, [(n, r, j["roomy"], 0) for n, r in refs] + [(refs[0][0], refs[0][1], j["roomy"], 1)])

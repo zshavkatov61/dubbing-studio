@@ -112,6 +112,26 @@ def test_edits_change_words_speaker_place_and_mode(monkeypatch, tmp_path):
     assert was == {"text": "здравствуй", "speaker": "CHR_02", "sample": {"line": "L003"}, "pitch": 0.94}
 
 
+def test_an_added_line_can_be_left_as_the_original_sound(monkeypatch):
+    """2026-12-29, a scream the voice model cannot give: the page played the original for such a line, the mix went on
+    dubbing it - an added line was always a dubbed one."""
+    edits = gpu_script("dub_edits", monkeypatch)
+    e = edits.load("")
+    e["added"] = {
+        "N001": {"start": 8.0, "end": 9.0, "speaker": "CHR_01", "text": "Нееет!", "mode": "original"},
+        "N002": {"start": 10.0, "end": 11.0, "speaker": "CHR_01", "mode": "original"},  # no words: only the sound
+        "N003": {"start": 12.0, "end": 13.0, "speaker": "CHR_01", "text": "да"},
+        "N004": {"start": 14.0, "end": 15.0, "speaker": "CHR_01", "text": "нет", "mode": "mute"},  # taken away
+    }
+    lines, words = edits.apply(LINES, {}, e)
+    by = {x["id"]: x for x in lines}
+    assert [i for i in by if i.startswith("N")] == ["N001", "N002", "N003"]
+    assert (by["N001"]["mode"], by["N001"]["force"]) == ("original", False)  # not voiced, its stretch is not muted
+    assert (by["N002"]["mode"], by["N002"]["force"]) == ("original", False) and "N002" not in words
+    assert (by["N003"]["mode"], by["N003"]["force"]) == (None, True)
+    assert words == {"N001": "Нееет!", "N003": "да"}  # the words stay: the subtitles show them
+
+
 def test_only_what_the_scripts_understand_is_kept():
     got = clean_edits(
         {
@@ -1161,3 +1181,224 @@ def test_a_tempo_set_by_hand_replaces_the_fit_to_the_window(monkeypatch):
         and note["speed"] == 0.8
         and note["take"]["dur"] == pytest.approx(2.0, abs=0.05)
     )
+
+
+# --- the voice model kept in memory between requests (gpu/scripts/dub_voice_server.py) ---------------------------
+
+
+def kept_pids(bench):
+    """The keeping processes started on this host, by what each wrote when it began to listen."""
+    import re
+
+    logs = [f for f in (bench / "voice.log", bench / "run/voice.log") if f.exists()]
+    return [int(n) for f in logs for n in re.findall(r"process (\d+) is listening", f.read_text())]
+
+
+def gone(pid, wait=5.0):
+    import os
+    import time
+
+    until = time.monotonic() + wait
+    while time.monotonic() < until:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+@pytest.fixture
+def kept():
+    """A host with the process that keeps the voice model, and a stand-in for the voicing script that counts how
+    often its "model" was made. Under /tmp: a socket's path is at most ~100 characters."""
+    import contextlib
+    import os
+    import shutil
+    import signal
+    import sys
+    import tempfile
+
+    scripts = Path(__file__).resolve().parents[2] / "gpu/scripts"
+    if not scripts.is_dir():
+        pytest.skip("gpu/scripts is not in this checkout (backend-only image)")
+    bench = Path(tempfile.mkdtemp(prefix="kv", dir="/tmp"))
+    mine = bench / "scripts"
+    mine.mkdir()
+    for name in ("dub_voice_server.py", "dub_warm.py"):
+        shutil.copy(scripts / name, mine / name)
+    (mine / "dub_helper.py").write_text('WORD = "one"\n')
+    (mine / "dub_episode_tts.py").write_text(
+        "import os, subprocess, sys\n"
+        "import dub_helper, dub_warm\n"
+        "made = dub_warm.keep('model', lambda: [])\n"
+        "made.append(1)\n"
+        "print('run', len(made), dub_helper.WORD, os.environ.get('ASKED'), os.getcwd(), sys.argv[1:], flush=True)\n"
+        "subprocess.run(['echo', 'from a program it started'])\n"
+        "if 'three' in sys.argv: sys.exit(3)\n"
+        "if 'fail' in sys.argv: raise SystemExit('it failed')\n"
+    )
+    for env in ("omnivoice", "hf5"):
+        (bench / f"envs/{env}/bin").mkdir(parents=True)
+        (bench / f"envs/{env}/bin/python").symlink_to(sys.executable)
+    try:
+        yield bench, mine
+    finally:
+        for pid in kept_pids(bench):  # none is left running by a test that failed half-way
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGTERM)
+        shutil.rmtree(bench, ignore_errors=True)
+
+
+def kept_ask(sock, request):
+    import socket
+
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as c:
+        c.settimeout(20)
+        c.connect(str(sock))
+        c.sendall((json.dumps(request) + "\n").encode())
+        return [json.loads(line) for line in c.makefile("r").read().splitlines()]
+
+
+def test_the_kept_process_runs_a_script_again_with_what_it_kept(kept):
+    """One process, the script run in it again and again: what the script keeps is made once, its helpers are read
+    from disk every time, each run has its own arguments, folder, environment and log, and its exit code comes back."""
+    import os
+    import signal
+    import subprocess
+    import sys
+    import time
+
+    bench, scripts = kept
+    sock, log = bench / "run/voice.sock", bench / "out.log"
+    with open(bench / "voice.log", "w") as f:
+        subprocess.run(
+            [sys.executable, str(scripts / "dub_voice_server.py"), str(sock)],
+            stdout=f,
+            stderr=subprocess.STDOUT,
+            check=True,
+            timeout=30,
+        )  # it leaves its starter at once
+    for _ in range(100):
+        if sock.exists():
+            break
+        time.sleep(0.05)
+    pid = kept_ask(sock, {"ping": True})[0]["pid"]
+    assert pid != os.getpid() and kept_pids(bench) == [pid]
+    script = str(scripts / "dub_episode_tts.py")
+    request = {"argv": [script, "a", "--only", "L001"], "log": str(log), "cwd": str(bench), "env": {"ASKED": "yes"}}
+    assert kept_ask(sock, request) == [{"pid": pid}, {"code": 0}]
+    (scripts / "dub_helper.py").write_text('WORD = "two"\n')  # a `git pull` between two requests
+    assert kept_ask(sock, {**request, "env": {}})[-1] == {"code": 0}
+    assert kept_ask(sock, {**request, "argv": [script, "three"]})[-1] == {"code": 3}
+    assert kept_ask(sock, {**request, "argv": [script, "fail"]})[-1] == {"code": 1}
+    said = log.read_text().splitlines()
+    runs = [line for line in said if line.startswith("run ")]
+    assert runs[0] == f"run 1 one yes {bench.resolve()} ['a', '--only', 'L001']"
+    assert runs[1] == f"run 2 two None {bench.resolve()} ['a', '--only', 'L001']"  # kept; the helper read again
+    assert [r.split()[1] for r in runs] == ["1", "2", "3", "4"]
+    assert said.count("from a program it started") == 4 and "it failed" in said
+    assert "kept: model" in (bench / "voice.log").read_text()
+    os.kill(pid, signal.SIGTERM)
+    assert gone(pid)
+    with pytest.raises(OSError):
+        kept_ask(sock, {"ping": True})
+
+
+def test_a_run_that_fails_in_the_kept_process_is_run_by_itself(kept, done_job):
+    """Whatever goes wrong in the process that keeps the model, a line is voiced as it was before a model was kept:
+    the script runs once more by itself, and the process goes - what it kept may be why."""
+    bench, scripts = kept
+    (scripts / "dub_episode_tts.py").write_text(
+        "import sys\n"
+        "import dub_warm\n"
+        "print('kept' if dub_warm.KEPT is not None else 'alone', sys.argv[-1], flush=True)\n"
+        "if dub_warm.KEPT is not None and sys.argv[-1] == 'L002': sys.exit(4)\n"
+        "if sys.argv[-1] == 'L003': sys.exit(5)\n"
+    )
+    e = Editor.objects.create(job=done_job, lang="ru", state=Editor.State.READY)
+    with (
+        override_settings(DUBBING_BENCH_DIR=str(bench), DUBBING_SCRIPTS_DIR=str(scripts), DUBBING_KEEP_VOICE=True),
+        mock.patch("dubbing.editing.notify_editor"),
+    ):
+        s = editing.Session(e)
+        s.DUB.mkdir(parents=True)
+        s.r.LOGS.mkdir(parents=True)
+        s.mix = lambda *more: None
+
+        def ran():
+            return [line for line in s.logfile.read_text().splitlines() if line.startswith(("kept ", "alone "))]
+
+        s.voice(["L001"])
+        first = s.kept_ping()
+        assert first and ran() == ["kept L001"]
+        s.voice(["L002"])  # fails in the keeping process only: voiced all the same
+        assert ran() == ["kept L001", "kept L002", "alone L002"]
+        assert gone(first) and s.kept_ping() is None
+        with pytest.raises(editing.StepError, match="exit code 5"):  # fails either way: the script's own error
+            s.voice(["L003"])
+        assert ran()[-2:] == ["kept L003", "alone L003"]
+        assert all(gone(pid) for pid in kept_pids(bench)) and s.kept_ping() is None
+
+
+def test_a_line_is_voiced_in_the_kept_process_and_the_process_gives_way(kept, done_job):
+    """The editor's worker starts the keeping process with the first line voiced, uses it for the next ones, counts
+    its memory in the GPU's ledger - and it leaves when somebody needs that memory and nobody is using it."""
+    import os
+
+    from dubbing import resources
+
+    bench, scripts = kept
+    e = Editor.objects.create(job=done_job, lang="ru", state=Editor.State.READY)
+    with (
+        override_settings(DUBBING_BENCH_DIR=str(bench), DUBBING_SCRIPTS_DIR=str(scripts), DUBBING_KEEP_VOICE=True),
+        mock.patch("dubbing.editing.notify_editor"),
+    ):
+        s = editing.Session(e)
+        s.DUB.mkdir(parents=True)
+        s.r.LOGS.mkdir(parents=True)
+        s.mix = lambda *more: None
+        plain = []
+        real_sh = s.sh
+        s.sh = lambda cmd, env=None: plain.append([str(c) for c in cmd]) or real_sh(cmd, env)
+
+        s.voice(["L001"])
+        pid = s.kept_ping()
+        assert pid and pid != os.getpid() and not plain  # nothing was run by itself
+        s.voice(["L002", "L003"])
+        said = [line for line in s.logfile.read_text().splitlines() if line.startswith(("run ", "$ "))]
+        assert said[0].startswith("$ ") and said[0].endswith("--only L001") and said[1].startswith("run 1 one")
+        assert said[3].startswith("run 2 one") and said[3].endswith("'--only', 'L002,L003']")  # the model: made once
+        held = resources.holders("gpu")
+        assert [(h["owner"], h["amount"], h["pid"], h["evictable"]) for h in held] == [
+            ("editor/voice model", editing.KEPT_GPU_GB, pid, True)
+        ]  # the request's own part is given back; what the process keeps stays counted
+
+        # a request in the middle of its run: the process is not asked to leave
+        assert resources.try_acquire("gpu", 1, "editor/x/ru", uses=pid) and not resources.evict("gpu", wait=0.5)
+        resources.release("gpu", "editor/x/ru")
+        assert s.kept_ping() == pid
+
+        # a job's step needs more than is left: the kept model gives way
+        resources.acquire("gpu", 38, "job/step")
+        assert gone(pid) and s.kept_ping() is None
+        assert [h["owner"] for h in resources.holders("gpu")] == ["job/step"]
+
+        # no room in the budget to keep a model: none is kept (the request then waits for its part like any other)
+        assert s.kept_voice(s.py("omnivoice")) is None
+        assert all(gone(p) for p in kept_pids(bench)) and s.kept_ping() is None
+        resources.release("gpu", "job/step")
+
+        # the keeping process cannot be had (its script is missing here): the script runs by itself, as before
+        (scripts / "dub_voice_server.py").rename(scripts / "away.py")
+        s.voice(["L004"])
+        assert len(plain) == 1 and plain[0][-1] == "L004" and s.kept_ping() is None
+        assert s.logfile.read_text().splitlines()[-2].startswith("run 1 one")  # a model of its own, made and gone
+        (scripts / "away.py").rename(scripts / "dub_voice_server.py")
+
+        # the worker is stopped in the middle of a run: the run does not go on without its request
+        (scripts / "dub_episode_tts.py").write_text("import time\nprint('long', flush=True)\ntime.sleep(60)\n")
+        s.say = lambda text: setattr(s, "stopping", "long" in text)
+        with pytest.raises(editing.WorkerStopping):
+            s.voice(["L005"])
+        assert all(gone(p) for p in kept_pids(bench)) and s.kept_ping() is None

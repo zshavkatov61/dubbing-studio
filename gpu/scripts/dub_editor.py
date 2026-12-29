@@ -132,6 +132,9 @@ def sample_of(ref, line, who):
     return None, None, {}
 
 
+_clip_lines = {}         # a clip's file -> its line: 309 takes of one episode named 63 clips
+
+
 def clip_line(who, wav):
     """The line one of a character's six clips was cut from (a job voiced before 2026-12-26), None when it cannot be
     told. That voicing's list of them is not in runs.json any more once a line of the job was voiced again; the clip
@@ -140,6 +143,8 @@ def clip_line(who, wav):
     which - of the 63 clips every one has one line of its length to the sample, the next nearest 2 ms off."""
     if not wav.exists():
         return None
+    if str(wav) in _clip_lines:
+        return _clip_lines[str(wav)]
     f = sf.info(str(wav))
     sr = f.samplerate
 
@@ -147,7 +152,8 @@ def clip_line(who, wav):
         return int(0.15 * sr) + int((x["end"] + 0.1) * sr) - int(max(0.0, x["start"] - 0.05) * sr) + int(0.3 * sr)
 
     off = sorted((abs(frames(x) - f.frames), x["id"]) for x in m["lines"] if then(x["speaker"]) == who)
-    return off[0][1] if off and off[0][0] <= 2 and (len(off) == 1 or off[1][0] > 2) else None
+    _clip_lines[str(wav)] = off[0][1] if off and off[0][0] <= 2 and (len(off) == 1 or off[1][0] > 2) else None
+    return _clip_lines[str(wav)]
 
 
 def then(label):

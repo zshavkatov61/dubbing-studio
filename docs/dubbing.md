@@ -157,6 +157,26 @@ line at once, several after a question unless all of them are empty lines just a
 went and that Ctrl+Z brings them back. A press whose release the page never saw (the window lost the mouse) is given
 up at the next move instead of going on by itself.
 
+**A word written long is voiced as the word** (2026-12-29: a line added as «Нееееет!!» sounded like a robot). The
+voice model reads such a word letter by letter - in Russian every "е" after a vowel begins with a "й" - so all nine
+takes of that line were heard as "Не едет." in two or three quick beats, and the check, which counts letters, held
+"Не едет." closer to «Нееееет» than the one take that did say "Нет.". Now the model gets the word as the dictionary
+spells it (`dub_text.unstretched`: a vowel three and more times in a row, hyphens between or not, and "е", "ё", "ю",
+"я" doubled through a hyphen) and what was heard is compared the same way; the line keeps its words as they were
+typed, for the page and the subtitles, and runs.json says what the model was given (`say`). The same line then took
+one take instead of nine: "Нет.", clear, 12 s of the voicing script instead of 27. How long the word is said is the
+line's time and the take's own tempo (the Stretch tab); how it is said is the voice model's, and it does not scream:
+at that place the actress screams at 770 Hz and the take is a word at her calm 230 Hz, 14 dB quieter in the mix.
+**An added line can be left as the original sound** ("In the mix: Original"): nothing is voiced there and the mute
+of the words around it stops at its edges, so a scream over the end of a dubbed line is heard as the actress gave
+it. The page already played the original for such a line; the built video went on dubbing it (an added line was
+always a dubbed one in `dub_edits.apply`, and the mix looked for kept lines among the pipeline's own). Without any
+line there the scream is cut: the mute of the last word runs 0.35 s on while the voice sounds, and what is left of
+the scream comes through after it.
+**A clip chosen for a line stays its voice**: a take that came out unclear was voiced once more from the character's
+own clear lines in this language, also when a person had chosen the clip - that line was given one clip's voice and
+came out in the voice of two other lines. A line with a chosen clip now keeps it in every pass.
+
 **The scale of the timeline is continuous**: Ctrl or Alt and the wheel, a pinch, the keys, the buttons and the zoom
 tool set a scale the timeline glides to (nine tenths of the way in 0.14 s; at once with reduced motion), the moment
 under the pointer staying where it is; a slider sets it directly, and a drag with the zoom tool fills the window
@@ -254,6 +274,32 @@ make gpu-check      # what is in place, what is missing and the command that fix
 Two workers run on the host, both kept alive by `make gpu-cron` (scripts/gpu_worker_watchdog.sh, tmux sessions
 `gpuworker` and `editworker`) and both restarted by `make gpu-restart`: the jobs' worker (`scripts/gpu_worker.sh`,
 queue `gpu`) and the editor's (`scripts/gpu_worker.sh edit`, queue `edit`, logs in `edit_worker.log`).
+
+**The editor's voice model stays in memory.** 2026-12-28, one line voiced again in the editor: 17 s in
+`dub_episode_tts.py` - 8.5 s cutting, colouring and measuring the samples of all 565 lines of the episode, 5.5 s
+imports and weights, 2 s the line itself. Now, with `--only`, the script prepares the samples of the asked lines
+alone (identical takes; 11-12 s), and the editor's worker runs it in a process that keeps the models:
+`gpu/scripts/dub_voice_server.py` runs the script again and again, and what the script asks `dub_warm.keep()` for -
+OmniVoice, Whisper, the hearing check of Uzbek / Kyrgyz / Tajik / Turkmen - is loaded by the first request and found
+loaded by the next ones (a line: 2.5 s; the whole request with the mix, the state and the upload 3.3-4.6 s). The
+takes are the same file byte for byte as from the script run by itself. The process
+
+- is started by the first line voiced when nothing answers on `~/stt_bench/run/voice.sock` (its own log:
+  `~/stt_bench/run/voice.log`), and leaves its starter at once;
+- reads the voicing script and the `dub_*.py` modules from disk for every request, so a `git pull` of `gpu/scripts`
+  needs no restart; `make gpu-restart` stops it with the workers (a change of the process itself, or of an
+  environment), and the next line voiced starts it again;
+- holds about 4 GB of GPU memory, counted as 6 in the ledger (`resources.hold`, owner "editor/voice model"); a
+  request then takes the other 4 of the voicing's 10 for as long as it runs;
+- gives way: a job's step or another request that cannot get its memory - in the ledger, or really free on the GPU -
+  tells it to leave when no request is using it (`resources.evict`; measured: gone in 0.2 s), and the next line
+  voiced loads the model again (11 s once). `make gpu-status` says whether it is loaded.
+
+`DUBBING_KEEP_VOICE=False` runs the script by itself every time, as before; `DUBBING_KEEP_VOICE_IDLE_MIN=30` lets the
+model go after half an hour without a request (default 0: it stays). When the process cannot be had - it does not
+start, the budget has no room to keep a model - the script runs by itself, and so it does when a run fails in the
+process or the process stops in the middle (it is then told to leave: what it kept may be why). A request never
+fails for the kept model: at worst a line is voiced as it was before, and the editor's log says so.
 
 Part of it only: `make gpu-setup ARGS="--only envs,tools"` (steps `tools envs diar models`). The LLM key is set by
 hand (step 3 below); the setup prints the commands. `make gpu-check ARGS=--quick` skips the import tests.

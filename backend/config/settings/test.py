@@ -37,6 +37,8 @@ EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
 
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 
+DUBBING_KEEP_VOICE = False  # no process is left running by the tests (those of it start their own)
+
 # Run Celery tasks synchronously in-process.
 CELERY_TASK_ALWAYS_EAGER = True
 CELERY_TASK_EAGER_PROPAGATES = True

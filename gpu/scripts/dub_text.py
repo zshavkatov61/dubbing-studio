@@ -46,6 +46,36 @@ def units(text, lang):
     return None
 
 
+# A word written long - "Нееееет!!", "Не-е-ет!", "Nooo" - is the word, said long. OmniVoice reads the letters: every
+# "е" after a vowel begins with a "й". 2026-12-29, a line added in the editor: «Нееееет!!» was not heard as the word
+# in any of 12 takes ("Не едет." / "Не едь." in 8 of them) and «Не-ет!» in 1 of 4; «Нет!» was "Нет." in 32 of 32.
+# And the check, which counts letters, took "Не едет." for the closest to «Нееееет». So the voice gets the word as
+# the dictionary spells it, and how long it is said is the line's time. A vowel three and more times in a row,
+# hyphens between or not ("пожааалуйста", "Стоооой", "Что-о-о": said the same either way, 16 takes); two are words
+# ("длиннее", "сообщение", "saat"), a consonant's three are too ("Schifffahrt"), and German writes even a vowel
+# three times ("Seeelefant": two stay). "е", "ё", "ю", "я" also when doubled through a hyphen ("Не-ет"), which no
+# compound word is.
+_VOWEL = "".join(sorted(set("aeiouyаеёиоуыэюяў" + "".join(VOWELS.values()))))
+_LONG = re.compile(rf"([{_VOWEL}])(?:-?\1){{2,}}", re.IGNORECASE)
+_LONG_IOTATED = re.compile(r"([еёюя])-\1", re.IGNORECASE)
+_LONG_UZ = re.compile(r"([oO][ʻʼ‘’`'])[oO]{2,}")                 # "Yoʻoooq": the letter is oʻ
+_WORD = re.compile(r"[^\W\d_]+(?:-[^\W\d_]+)*")
+_ROMAN = re.compile(r"[IVXLCDM]+")
+
+
+def unstretched(text, lang=None):
+    """The text with every word written long as the word itself: "Нееееет!!" -> "Нет!!"."""
+    keep = 2 if lang == "de" else 1
+
+    def word(m):
+        w = m.group(0)
+        if _ROMAN.fullmatch(w) or len(set(w.lower()) - {"-"}) < 2:     # "VIII"; "ООО", "а-а-а": one letter is all of it
+            return w
+        return _LONG_IOTATED.sub(r"\1", _LONG.sub(lambda g: g.group(0).replace("-", "")[:keep], w))
+
+    return _WORD.sub(word, _LONG_UZ.sub(r"\1", text))
+
+
 GENDER = re.compile(r"\ba (man|woman|boy|girl)\b")
 
 

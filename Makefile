@@ -225,6 +225,7 @@ gpu-cron:
 gpu-status:
 	@pgrep -u "$$(id -u)" -af '[c]elery -A config worker -Q' || echo "GPU worker: NOT running (cron starts it within a minute if make gpu-cron was run)"
 	@pgrep -u "$$(id -u)" -f '[c]elery -A config worker -Q .* -n edit@' >/dev/null || echo "The editor's worker: NOT running (cron starts it within a minute)"
+	@pgrep -u "$$(id -u)" -f '[d]ub_voice_server.py' >/dev/null && echo "The editor's voice model: kept in memory (pid $$(pgrep -u "$$(id -u)" -f '[d]ub_voice_server.py' | head -1))" || echo "The editor's voice model: not loaded (the first line voiced in the editor loads it)"
 	@tail -n 3 gpu_worker_watchdog.log 2>/dev/null || true
 
 # Restart the GPU worker, e.g. after `git pull`: a warm shutdown (a running job is put back in the queue and
@@ -236,6 +237,8 @@ gpu-setup:  ## GPU host: model environments, tools, diarization files and model 
 gpu-check:  ## GPU host: is everything the pipeline steps need in place? (ARGS=--quick skips the import tests)
 	@python3 scripts/gpu_check.py $(ARGS)
 
+# The process that keeps the editor's voice model in memory (gpu/scripts/dub_voice_server.py) is stopped too: it is
+# started again by the first line voiced, and reads the voicing script anew for every request anyway.
 # The first signal makes the worker take no new jobs, but by itself it would wait for the running ones (hours). The
 # second one goes to the processes that run them (setproctitle: "[celeryd: gpu@host:ForkPoolWorker-1]"): their steps
 # stop and the new worker continues the jobs from what is saved.
@@ -244,3 +247,5 @@ gpu-restart:
 	  sleep 3; pkill -TERM -u "$$(id -u)" -f '[c]eleryd: (gpu|edit)@.*ForkPoolWorker' || true; \
 	  echo "Stopping the GPU worker and the editor's worker; cron starts them again within a minute, running jobs and requests continue by themselves (make gpu-status)."; \
 	else echo "No GPU worker was running; cron starts one within a minute."; fi
+	@if pkill -TERM -u "$$(id -u)" -f '[d]ub_voice_server.py'; then \
+	  echo "The editor's voice model is unloaded: the next line voiced in the editor loads it again, with the new code."; fi
